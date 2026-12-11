@@ -532,13 +532,15 @@ export function PageCanvas({
     const now = performance.now();
     const hoverState = sPenHoverRef.current;
     const hoverArmed =
-      sPenButtonAction !== 'off' &&
-      sPenButtonAction !== 'hover-toggle' &&
+      sPenButtonAction === 'hover-erase' &&
       native.pointerType === 'pen' &&
       (hoverState.active || now <= hoverState.armedUntil);
     const continuedHoverErase = hoverArmed && hoverState.erasing;
     const sPenErase = isSPenSideButtonEraser(native) || hoverArmed;
     if (native.pointerType !== 'pen' && e.button !== 0 && !sPenErase) return;
+    if (native.pointerType === 'pen') {
+      e.preventDefault();
+    }
 
     if (hoverState.active || hoverArmed) {
       sPenHoverRef.current = {

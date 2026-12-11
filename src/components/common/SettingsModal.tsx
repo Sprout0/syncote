@@ -217,10 +217,9 @@ export function SettingsModal() {
           <div className="segmented-control" id="spen-action-selector">
             {(
               [
-                { value: 'auto', label: '자동' },
-                { value: 'hover-toggle', label: '딸깍 전환' },
-                { value: 'hover-erase', label: '호버 지우기' },
                 { value: 'off', label: '끄기' },
+                { value: 'hover-toggle', label: '호버 딸깍' },
+                { value: 'hover-erase', label: '호버 지우기' },
               ] as { value: SPenButtonAction; label: string }[]
             ).map((opt) => (
               <button
@@ -235,7 +234,7 @@ export function SettingsModal() {
             ))}
           </div>
           <div style={{ fontSize: 11.5, color: 'var(--text-muted)', lineHeight: 1.45 }}>
-            안드로이드 크롬에서는 화면 접촉 중 측면 버튼이 텍스트 선택으로 가로채기므로, 공중(호버)에서 버튼을 딸깍 눌러 펜↔지우개를 전환하거나 누른 채 문질러 지울 수 있습니다.
+            기본값은 '끄기'로 호버 중 버튼이 눌려도 지우개가 오작동하지 않습니다. 웹에서 S펜 버튼으로 전환하려면 '호버 딸깍'을 선택하세요. (갤럭시 탭 '설정 → 유용한 기능 → S펜'의 에어 액션/빠른 노트 단축키와 충돌할 수 있습니다.)
           </div>
         </div>
 

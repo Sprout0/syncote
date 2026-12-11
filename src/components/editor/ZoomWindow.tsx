@@ -352,13 +352,15 @@ export function ZoomWindow({ pageRef, pdfDoc, strokes }: ZoomWindowProps) {
     const nowMs = performance.now();
     const hoverState = sPenHoverRef.current;
     const hoverArmed =
-      settings.sPenButtonAction !== 'off' &&
-      settings.sPenButtonAction !== 'hover-toggle' &&
+      settings.sPenButtonAction === 'hover-erase' &&
       native.pointerType === 'pen' &&
       (hoverState.active || nowMs <= hoverState.armedUntil);
     const continuedHoverErase = hoverArmed && hoverState.erasing;
     const sPenErase = isSPenSideButtonEraser(native) || hoverArmed;
     if (native.pointerType !== 'pen' && e.button !== 0 && !sPenErase) return;
+    if (native.pointerType === 'pen') {
+      e.preventDefault();
+    }
 
     if (hoverState.active || hoverArmed) {
       sPenHoverRef.current = {

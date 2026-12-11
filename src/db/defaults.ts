@@ -152,7 +152,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   highlighterOnlyEraser: false,
   straightLineHighlighter: true,
   shapeSnapEnabled: true,
-  sPenButtonAction: 'auto',
+  sPenButtonAction: 'off',
   zoomWindowScale: 2.2,
   tapeColor: '#f59e0b',
   tapePattern: 'study',

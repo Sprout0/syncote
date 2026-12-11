@@ -8,6 +8,7 @@ import {
   type PageElement,
   type PageRef,
   type PaperTemplate,
+  type SPenButtonAction,
   type StickerItem,
   type Stroke,
   type ViewMode,
@@ -73,9 +74,15 @@ export async function loadAppSettings(): Promise<AppSettings> {
     return DEFAULT_SETTINGS;
   }
   const saved = row.value as Partial<AppSettings>;
+  const rawAction = (saved as { sPenButtonAction?: string }).sPenButtonAction;
+  const sPenButtonAction: SPenButtonAction =
+    rawAction === 'hover-toggle' || rawAction === 'hover-erase' || rawAction === 'off'
+      ? rawAction
+      : 'off';
   return {
     ...DEFAULT_SETTINGS,
     ...saved,
+    sPenButtonAction,
     textDefaults: {
       ...DEFAULT_SETTINGS.textDefaults,
       ...(saved.textDefaults ?? {}),

@@ -280,6 +280,7 @@
 
 .canvas-viewport.is-writing {
   touch-action: none;
+  overscroll-behavior: none;
 }
 
 .pages-stack-vertical {

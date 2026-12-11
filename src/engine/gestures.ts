@@ -96,7 +96,7 @@ export function stepSPenHoverMove(
     state.active &&
     e.buttons > 0 &&
     e.pressure > 0 &&
-    (mode === 'auto' || mode === 'hover-erase');
+    mode === 'hover-erase';
 
   if (isHoverBtn || isContinuedContact) {
     if (!state.active) {
@@ -116,7 +116,7 @@ export function stepSPenHoverMove(
         startTime: now,
         movedPx: 0,
         erasing,
-        armedUntil: now + SPEN_HOVER_CONTACT_ARM_MS,
+        armedUntil: erasing ? now + SPEN_HOVER_CONTACT_ARM_MS : 0,
       };
       return {
         nextState,
@@ -128,29 +128,24 @@ export function stepSPenHoverMove(
       state.movedPx,
       Math.hypot(e.clientX - state.startX, e.clientY - state.startY),
     );
-    const armedUntil = now + SPEN_HOVER_CONTACT_ARM_MS;
+    const armedUntil = mode === 'hover-erase' ? now + SPEN_HOVER_CONTACT_ARM_MS : 0;
 
-    if (state.erasing) {
-      return {
-        nextState: { ...state, movedPx, armedUntil },
-        action: { kind: 'erase-move' },
-      };
-    }
-
-    if (
-      (mode === 'auto' || mode === 'hover-erase') &&
-      (isContinuedContact ||
-        movedPx >= SPEN_HOVER_ERASE_MOVE_PX ||
-        now - state.startTime >= SPEN_HOVER_ERASE_HOLD_MS)
-    ) {
+    if (mode === 'hover-erase') {
+      if (state.erasing) {
+        return {
+          nextState: { ...state, movedPx, armedUntil },
+          action: { kind: 'erase-move' },
+        };
+      }
       return {
         nextState: { ...state, movedPx, armedUntil, erasing: true },
         action: { kind: 'erase-start' },
       };
     }
 
+    // Explicit 'hover-toggle' mode: never enters erase-start/move
     return {
-      nextState: { ...state, movedPx, armedUntil },
+      nextState: { ...state, movedPx, armedUntil: 0 },
       action: { kind: 'hover-armed' },
     };
   }
@@ -172,12 +167,7 @@ export function stepSPenHoverMove(
   }
 
   const elapsed = now - state.startTime;
-  const withinClick =
-    mode === 'hover-toggle'
-      ? elapsed <= 900 && state.movedPx < 36
-      : elapsed <= SPEN_HOVER_CLICK_MAX_MS && state.movedPx < SPEN_HOVER_CLICK_MAX_MOVE_PX;
-
-  if ((mode === 'auto' || mode === 'hover-toggle') && withinClick) {
+  if (mode === 'hover-toggle' && elapsed <= 900 && state.movedPx < 36) {
     return { nextState, action: { kind: 'toggle-eraser' } };
   }
 

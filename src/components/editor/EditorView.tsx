@@ -96,10 +96,35 @@ export function EditorView({ notebook }: EditorViewProps) {
   const [linkHoldPos, setLinkHoldPos] = useState<{ x: number; y: number } | null>(null);
 
   const touchesRef = useRef<Map<number, TouchTrack>>(new Map());
+  const activePenIdsRef = useRef<Set<number>>(new Set());
+  const lastPenHoverTsRef = useRef<number>(0);
   const maxTouchCountRef = useRef<number>(0);
   const pinchStartDistRef = useRef<number | null>(null);
   const pinchStartZoomRef = useRef<number>(1);
   const panPrevRef = useRef<{ x: number; y: number } | null>(null);
+
+  useEffect(() => {
+    const handleWindowPointerEnd = (e: PointerEvent) => {
+      if (e.pointerType === 'pen') {
+        activePenIdsRef.current.delete(e.pointerId);
+        lastPenHoverTsRef.current = performance.now();
+        return;
+      }
+      if (e.pointerType === 'touch') {
+        touchesRef.current.delete(e.pointerId);
+        if (touchesRef.current.size === 0) {
+          pinchStartDistRef.current = null;
+          panPrevRef.current = null;
+        }
+      }
+    };
+    window.addEventListener('pointerup', handleWindowPointerEnd);
+    window.addEventListener('pointercancel', handleWindowPointerEnd);
+    return () => {
+      window.removeEventListener('pointerup', handleWindowPointerEnd);
+      window.removeEventListener('pointercancel', handleWindowPointerEnd);
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -311,90 +336,125 @@ export function EditorView({ notebook }: EditorViewProps) {
     return () => el.removeEventListener('wheel', onWheel);
   }, [setZoom]);
 
-  const isStylusTouch = (t: React.Touch) =>
-    (t as unknown as { touchType?: string }).touchType === 'stylus';
-
-  const getFingerTouches = (list: React.TouchList): React.Touch[] => {
-    const out: React.Touch[] = [];
-    for (let i = 0; i < list.length; i += 1) {
-      const t = list[i];
-      if (!isStylusTouch(t)) out.push(t);
-    }
-    return out;
-  };
-
-  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+  const handleViewportPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     const now = performance.now();
-    let addedFinger = false;
-    for (let i = 0; i < e.changedTouches.length; i += 1) {
-      const t = e.changedTouches[i];
-      if (isStylusTouch(t)) continue;
-      addedFinger = true;
-      touchesRef.current.set(t.identifier, {
-        startX: t.clientX,
-        startY: t.clientY,
-        currX: t.clientX,
-        currY: t.clientY,
-        downAt: now,
-      });
+    if (e.pointerType === 'pen') {
+      activePenIdsRef.current.add(e.pointerId);
+      lastPenHoverTsRef.current = now;
+      panPrevRef.current = null;
+      return;
     }
-    if (!addedFinger && touchesRef.current.size === 0) return;
+    if (e.pointerType !== 'touch') return;
 
-    const fingerTouches = getFingerTouches(e.touches);
+    const target = e.target as HTMLElement | null;
+    if (
+      target &&
+      (target.tagName === 'INPUT' ||
+        target.tagName === 'TEXTAREA' ||
+        target.tagName === 'BUTTON' ||
+        target.tagName === 'SELECT')
+    ) {
+      return;
+    }
+
+    touchesRef.current.set(e.pointerId, {
+      startX: e.clientX,
+      startY: e.clientY,
+      currX: e.clientX,
+      currY: e.clientY,
+      downAt: now,
+    });
+
     const count = touchesRef.current.size;
     if (count > maxTouchCountRef.current) {
       maxTouchCountRef.current = count;
     }
 
-    if (count === 1 && settings.palmRejection && !readOnlyMode && fingerTouches[0]) {
-      const t = fingerTouches[0];
-      panPrevRef.current = { x: t.clientX, y: t.clientY };
-    } else if (count === 2 && fingerTouches.length >= 2) {
+    const penNearby =
+      activePenIdsRef.current.size > 0 || now - lastPenHoverTsRef.current < 300;
+
+    if (
+      count === 1 &&
+      settings.palmRejection &&
+      !readOnlyMode &&
+      activeTool !== 'hand' &&
+      !penNearby
+    ) {
+      panPrevRef.current = { x: e.clientX, y: e.clientY };
+    } else if (count === 2) {
       panPrevRef.current = null;
-      pinchStartDistRef.current = getTouchDistance(fingerTouches[0], fingerTouches[1]);
-      pinchStartZoomRef.current = zoom;
+      const pts = Array.from(touchesRef.current.values());
+      if (pts.length >= 2) {
+        pinchStartDistRef.current = getTouchDistance(
+          { clientX: pts[0].currX, clientY: pts[0].currY },
+          { clientX: pts[1].currX, clientY: pts[1].currY },
+        );
+        pinchStartZoomRef.current = zoom;
+      }
     }
   };
 
-  const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
-    for (let i = 0; i < e.changedTouches.length; i += 1) {
-      const t = e.changedTouches[i];
-      if (isStylusTouch(t)) continue;
-      const existing = touchesRef.current.get(t.identifier);
-      if (existing) {
-        existing.currX = t.clientX;
-        existing.currY = t.clientY;
-      }
+  const handleViewportPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const now = performance.now();
+    if (e.pointerType === 'pen') {
+      lastPenHoverTsRef.current = now;
+      panPrevRef.current = null;
+      return;
+    }
+    if (e.pointerType !== 'touch') return;
+
+    const existing = touchesRef.current.get(e.pointerId);
+    if (existing) {
+      existing.currX = e.clientX;
+      existing.currY = e.clientY;
     }
 
-    const fingerTouches = getFingerTouches(e.touches);
-    if (fingerTouches.length === 2 && pinchStartDistRef.current) {
-      const dist = getTouchDistance(fingerTouches[0], fingerTouches[1]);
-      if (Math.abs(dist - pinchStartDistRef.current) > 8) {
-        const ratio = dist / pinchStartDistRef.current;
-        setZoom(pinchStartZoomRef.current * ratio);
+    if (touchesRef.current.size === 2 && pinchStartDistRef.current) {
+      const pts = Array.from(touchesRef.current.values());
+      if (pts.length >= 2) {
+        const dist = getTouchDistance(
+          { clientX: pts[0].currX, clientY: pts[0].currY },
+          { clientX: pts[1].currX, clientY: pts[1].currY },
+        );
+        if (Math.abs(dist - pinchStartDistRef.current) > 8) {
+          const ratio = dist / pinchStartDistRef.current;
+          setZoom(pinchStartZoomRef.current * ratio);
+        }
       }
       return;
     }
 
+    const penNearby =
+      activePenIdsRef.current.size > 0 || now - lastPenHoverTsRef.current < 300;
     if (
-      fingerTouches.length === 1 &&
+      touchesRef.current.size === 1 &&
       settings.palmRejection &&
       !readOnlyMode &&
+      activeTool !== 'hand' &&
+      !penNearby &&
       panPrevRef.current &&
       viewportRef.current
     ) {
-      const t = fingerTouches[0];
-      const dx = t.clientX - panPrevRef.current.x;
-      const dy = t.clientY - panPrevRef.current.y;
+      const dx = e.clientX - panPrevRef.current.x;
+      const dy = e.clientY - panPrevRef.current.y;
       viewportRef.current.scrollLeft -= dx;
       viewportRef.current.scrollTop -= dy;
-      panPrevRef.current = { x: t.clientX, y: t.clientY };
+      panPrevRef.current = { x: e.clientX, y: e.clientY };
     }
   };
 
-  const handleTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+  const handleViewportPointerEnd = (
+    e: React.PointerEvent<HTMLDivElement>,
+    cancelled = false,
+  ) => {
     const now = performance.now();
+    if (e.pointerType === 'pen') {
+      activePenIdsRef.current.delete(e.pointerId);
+      lastPenHoverTsRef.current = now;
+      return;
+    }
+    if (e.pointerType !== 'touch') return;
+
     let maxDrift = 0;
     let oldestDown = now;
     touchesRef.current.forEach((tr) => {
@@ -403,15 +463,11 @@ export function EditorView({ notebook }: EditorViewProps) {
       if (tr.downAt < oldestDown) oldestDown = tr.downAt;
     });
 
-    for (let i = 0; i < e.changedTouches.length; i += 1) {
-      const t = e.changedTouches[i];
-      if (isStylusTouch(t)) continue;
-      touchesRef.current.delete(t.identifier);
-    }
+    touchesRef.current.delete(e.pointerId);
 
     if (touchesRef.current.size === 0) {
       const duration = now - oldestDown;
-      if (maxTouchCountRef.current > 0 && duration < 320 && maxDrift < 16) {
+      if (!cancelled && maxTouchCountRef.current > 0 && duration < 320 && maxDrift < 16) {
         if (maxTouchCountRef.current === 2) {
           undo();
         } else if (maxTouchCountRef.current === 3) {
@@ -563,10 +619,10 @@ export function EditorView({ notebook }: EditorViewProps) {
           className={`canvas-viewport ${isWritingActive ? 'is-writing' : ''} ${
             zoomWindowOpen ? 'has-zoom-dock' : ''
           }`}
-          onTouchStart={handleTouchStart}
-          onTouchMove={handleTouchMove}
-          onTouchEnd={handleTouchEnd}
-          onTouchCancel={handleTouchEnd}
+          onPointerDown={handleViewportPointerDown}
+          onPointerMove={handleViewportPointerMove}
+          onPointerUp={(e) => handleViewportPointerEnd(e, false)}
+          onPointerCancel={(e) => handleViewportPointerEnd(e, true)}
         >
           <div className={stageClass}>
             {visiblePages.map((pg) => {
