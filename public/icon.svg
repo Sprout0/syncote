@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <rect width="512" height="512" rx="112" fill="#1E293B"/>
+  <rect x="44" y="44" width="424" height="424" rx="88" fill="#0F172A" fill-opacity="0.45"/>
+  <!-- Minimalist sync ring -->
+  <path
+    d="M366 196A126 126 0 0 0 156 164M146 316A126 126 0 0 0 356 348"
+    stroke="#60A5FA"
+    stroke-width="22"
+    stroke-linecap="round"
+  />
+  <path d="M376 154L370 208L318 196" stroke="#60A5FA" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M136 358L142 304L194 316" stroke="#60A5FA" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Fountain pen nib -->
+  <path
+    d="M256 142L322 252L284 362H228L190 252L256 142Z"
+    fill="#F8FAFC"
+  />
+  <path d="M256 142V258" stroke="#1E293B" stroke-width="14" stroke-linecap="round"/>
+  <circle cx="256" cy="264" r="16" fill="#3B82F6"/>
+  <rect x="218" y="346" width="76" height="28" rx="10" fill="#94A3B8"/>
+</svg>

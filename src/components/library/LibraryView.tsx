@@ -1,0 +1,500 @@
+import { useMemo, useRef, useState, type DragEvent } from 'react';
+import {
+  BookOpen,
+  Calendar,
+  FileUp,
+  Folder as FolderIcon,
+  FolderPlus,
+  Menu,
+  Moon,
+  Plus,
+  Search,
+  Settings,
+  Sparkles,
+  Star,
+  Sun,
+  Trash2,
+} from 'lucide-react';
+import { useAppStore } from '../../store/useAppStore.ts';
+import { getTodayDateKey } from '../../utils/pageOps.ts';
+import { NewNotebookModal } from './NewNotebookModal.tsx';
+import { NotebookCard } from './NotebookCard.tsx';
+
+export function LibraryView() {
+  const {
+    folders,
+    notebooks,
+    selectedFolderId,
+    libraryFilter,
+    selectedTag,
+    searchQuery,
+    loading,
+    settings,
+    setSelectedFolderId,
+    setLibraryFilter,
+    setSelectedTag,
+    setSearchQuery,
+    addFolder,
+    removeFolder,
+    createNewNotebook,
+    importPdfFile,
+    createAndOpenSampleDiary,
+    openNotebook,
+    openTodayDiaryPage,
+    renameNotebook,
+    moveNotebookToFolder,
+    toggleNotebookFavorite,
+    pinPrimaryDiary,
+    updateNotebookTags,
+    removeNotebook,
+    setThemeMode,
+    setSettingsOpen,
+  } = useAppStore();
+
+  const [newModalOpen, setNewModalOpen] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [newFolderName, setNewFolderName] = useState('');
+  const [addingFolder, setAddingFolder] = useState(false);
+  const pdfInputRef = useRef<HTMLInputElement>(null);
+
+  const primaryDiary = useMemo(
+    () => notebooks.find((n) => n.isPrimaryDiary) ?? null,
+    [notebooks],
+  );
+
+  const allTags = useMemo(() => {
+    const tagSet = new Set<string>();
+    notebooks.forEach((nb) => nb.tags.forEach((t) => tagSet.add(t)));
+    return Array.from(tagSet).sort((a, b) => a.localeCompare(b, 'ko'));
+  }, [notebooks]);
+
+  const filteredNotebooks = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return notebooks.filter((nb) => {
+      if (libraryFilter === 'favorites' && !nb.favorite) return false;
+      if (selectedFolderId !== null && nb.folderId !== selectedFolderId) return false;
+      if (selectedTag && !nb.tags.includes(selectedTag)) return false;
+      if (q) {
+        const matchTitle = nb.title.toLowerCase().includes(q);
+        const matchTag = nb.tags.some((t) => t.toLowerCase().includes(q));
+        if (!matchTitle && !matchTag) return false;
+      }
+      return true;
+    });
+  }, [notebooks, libraryFilter, selectedFolderId, selectedTag, searchQuery]);
+
+  const activeFolderTitle = useMemo(() => {
+    if (selectedTag) return `#${selectedTag}`;
+    if (libraryFilter === 'favorites') return '즐겨찾기';
+    if (selectedFolderId) {
+      return folders.find((f) => f.id === selectedFolderId)?.name ?? '폴더';
+    }
+    return '전체 노트북';
+  }, [selectedTag, libraryFilter, selectedFolderId, folders]);
+
+  const handleCreateFolder = async () => {
+    const name = newFolderName.trim();
+    if (!name) return;
+    await addFolder(name);
+    setNewFolderName('');
+    setAddingFolder(false);
+  };
+
+  const handleLibraryDrop = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const file = e.dataTransfer.files?.[0];
+    if (file && (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf'))) {
+      void importPdfFile(file, selectedFolderId);
+    }
+  };
+
+  const todayDisplay = getTodayDateKey();
+  const isDark =
+    settings.themeMode === 'dark' ||
+    (settings.themeMode === 'system' &&
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-color-scheme: dark)').matches);
+
+  return (
+    <div
+      className="library-shell"
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={handleLibraryDrop}
+    >
+      {sidebarOpen && (
+        <div
+          className="sidebar-mobile-backdrop"
+          onClick={() => setSidebarOpen(false)}
+        />
+      )}
+
+      <aside className={`library-sidebar ${sidebarOpen ? 'is-open' : ''}`}>
+        <div className="library-brand">
+          <div className="library-brand-title">
+            <img src="./icon.svg" alt="" className="library-brand-logo" />
+            <h1>Syncote</h1>
+          </div>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={() => setSettingsOpen(true)}
+            aria-label="설정 열기"
+            title="설정"
+          >
+            <Settings size={17} />
+          </button>
+        </div>
+
+        {/* Today's Diary One-Tap Card */}
+        <div className="today-diary-card">
+          <div className="today-diary-card-header">
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+              <Calendar size={14} /> 오늘의 다이어리
+            </span>
+            <span>{todayDisplay}</span>
+          </div>
+
+          {primaryDiary ? (
+            <>
+              <div className="today-diary-card-title">{primaryDiary.title}</div>
+              <button
+                type="button"
+                id="btn-today-diary"
+                className="btn btn-primary"
+                onClick={() => {
+                  setSidebarOpen(false);
+                  void openTodayDiaryPage();
+                }}
+              >
+                오늘 페이지 바로 열기
+              </button>
+            </>
+          ) : (
+            <>
+              <div style={{ fontSize: '12.5px', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+                대표 다이어리를 지정하면 오늘 날짜 페이지로 바로 진입할 수 있습니다.
+              </div>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  setSidebarOpen(false);
+                  void createAndOpenSampleDiary();
+                }}
+              >
+                <Sparkles size={14} /> 샘플 다이어리로 시작
+              </button>
+            </>
+          )}
+        </div>
+
+        {/* Core Filters */}
+        <nav className="sidebar-section" aria-label="기본 보기">
+          <button
+            type="button"
+            className={`sidebar-nav-item ${
+              libraryFilter === 'all' && selectedFolderId === null && selectedTag === null
+                ? 'is-active'
+                : ''
+            }`}
+            onClick={() => {
+              setLibraryFilter('all');
+              setSelectedFolderId(null);
+              setSelectedTag(null);
+              setSidebarOpen(false);
+            }}
+          >
+            <span className="sidebar-nav-left">
+              <BookOpen size={15} />
+              <span className="sidebar-nav-label">전체 노트</span>
+            </span>
+            <span className="sidebar-nav-count">{notebooks.length}</span>
+          </button>
+
+          <button
+            type="button"
+            className={`sidebar-nav-item ${libraryFilter === 'favorites' ? 'is-active' : ''}`}
+            onClick={() => {
+              setLibraryFilter('favorites');
+              setSelectedFolderId(null);
+              setSelectedTag(null);
+              setSidebarOpen(false);
+            }}
+          >
+            <span className="sidebar-nav-left">
+              <Star size={15} />
+              <span className="sidebar-nav-label">즐겨찾기</span>
+            </span>
+            <span className="sidebar-nav-count">
+              {notebooks.filter((n) => n.favorite).length}
+            </span>
+          </button>
+        </nav>
+
+        {/* Folders */}
+        <div className="sidebar-section">
+          <div className="sidebar-section-header">
+            <span>폴더</span>
+            <button
+              type="button"
+              className="icon-btn"
+              style={{ width: 24, height: 24 }}
+              onClick={() => setAddingFolder((v) => !v)}
+              aria-label="새 폴더 추가"
+              title="새 폴더"
+            >
+              <FolderPlus size={14} />
+            </button>
+          </div>
+
+          {addingFolder && (
+            <div style={{ display: 'flex', gap: '6px', padding: '4px 6px' }}>
+              <input
+                className="text-input"
+                style={{ height: 32, fontSize: 13 }}
+                value={newFolderName}
+                onChange={(e) => setNewFolderName(e.target.value)}
+                placeholder="폴더 이름"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') void handleCreateFolder();
+                }}
+                autoFocus
+              />
+              <button
+                type="button"
+                className="btn btn-primary"
+                style={{ height: 32, padding: '0 10px', fontSize: 12 }}
+                onClick={() => void handleCreateFolder()}
+              >
+                추가
+              </button>
+            </div>
+          )}
+
+          {folders.map((fld) => {
+            const count = notebooks.filter((n) => n.folderId === fld.id).length;
+            const isActive = selectedFolderId === fld.id;
+            return (
+              <div
+                key={fld.id}
+                style={{ display: 'flex', alignItems: 'center', gap: '2px' }}
+              >
+                <button
+                  type="button"
+                  className={`sidebar-nav-item ${isActive ? 'is-active' : ''}`}
+                  onClick={() => {
+                    setLibraryFilter('all');
+                    setSelectedTag(null);
+                    setSelectedFolderId(fld.id);
+                    setSidebarOpen(false);
+                  }}
+                >
+                  <span className="sidebar-nav-left">
+                    <FolderIcon size={15} />
+                    <span className="sidebar-nav-label">{fld.name}</span>
+                  </span>
+                  <span className="sidebar-nav-count">{count}</span>
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  style={{ width: 26, height: 26 }}
+                  onClick={() => {
+                    if (window.confirm(`"${fld.name}" 폴더를 삭제할까요?`)) {
+                      void removeFolder(fld.id);
+                    }
+                  }}
+                  aria-label={`${fld.name} 폴더 삭제`}
+                  title="폴더 삭제"
+                >
+                  <Trash2 size={13} />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Tags */}
+        {allTags.length > 0 && (
+          <div className="sidebar-section">
+            <div className="sidebar-section-header">
+              <span>태그</span>
+            </div>
+            <div className="tag-cloud">
+              {allTags.map((tag) => (
+                <button
+                  key={tag}
+                  type="button"
+                  className={`tag-chip ${selectedTag === tag ? 'is-active' : ''}`}
+                  onClick={() => {
+                    setLibraryFilter('all');
+                    setSelectedFolderId(null);
+                    setSelectedTag(selectedTag === tag ? null : tag);
+                    setSidebarOpen(false);
+                  }}
+                >
+                  #{tag}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </aside>
+
+      <main className="library-main">
+        <header className="library-topbar">
+          <div className="library-search-wrap">
+            <button
+              type="button"
+              className="icon-btn mobile-menu-btn"
+              onClick={() => setSidebarOpen(true)}
+              aria-label="사이드바 열기"
+            >
+              <Menu size={18} />
+            </button>
+
+            <div className="library-search-box">
+              <Search size={15} className="library-search-icon" />
+              <input
+                id="input-library-search"
+                className="library-search-input"
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="노트 제목 또는 태그 검색..."
+              />
+            </div>
+          </div>
+
+          <div className="library-actions">
+            <input
+              ref={pdfInputRef}
+              type="file"
+              accept="application/pdf,.pdf"
+              className="sr-only"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) {
+                  void importPdfFile(file, selectedFolderId);
+                  e.target.value = '';
+                }
+              }}
+            />
+
+            <button
+              type="button"
+              id="btn-sample-diary"
+              className="btn"
+              disabled={loading}
+              onClick={() => void createAndOpenSampleDiary()}
+            >
+              <Sparkles size={15} /> 샘플 다이어리
+            </button>
+
+            <button
+              type="button"
+              id="btn-import-pdf"
+              className="btn"
+              disabled={loading}
+              onClick={() => pdfInputRef.current?.click()}
+            >
+              <FileUp size={15} /> PDF 불러오기
+            </button>
+
+            <button
+              type="button"
+              id="btn-new-notebook"
+              className="btn btn-primary"
+              disabled={loading}
+              onClick={() => setNewModalOpen(true)}
+            >
+              <Plus size={15} /> 새 노트북
+            </button>
+
+            <button
+              type="button"
+              id="btn-library-theme"
+              className="icon-btn"
+              onClick={() => setThemeMode(isDark ? 'light' : 'dark')}
+              aria-label="테마 전환"
+              title={isDark ? '라이트 모드' : '다크 모드'}
+            >
+              {isDark ? <Sun size={17} /> : <Moon size={17} />}
+            </button>
+          </div>
+        </header>
+
+        <section className="library-content">
+          <div className="library-section-heading">
+            <h2>{activeFolderTitle}</h2>
+            <span className="library-section-meta">{filteredNotebooks.length}개 항목</span>
+          </div>
+
+          {filteredNotebooks.length === 0 ? (
+            <div className="empty-library-state">
+              <h3>아직 열린 노트가 없습니다</h3>
+              <p>
+                외부 하이퍼링크 PDF 다이어리를 불러오거나, 기본 속지 노트북 또는
+                하이퍼링크가 포함된 <strong>샘플 다이어리</strong>로 바로 필기를 시작해 보세요.
+              </p>
+              <div className="empty-library-cta">
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => void createAndOpenSampleDiary()}
+                >
+                  <Sparkles size={15} /> 샘플 다이어리 만들기
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => pdfInputRef.current?.click()}
+                >
+                  <FileUp size={15} /> PDF 불러오기
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => setNewModalOpen(true)}
+                >
+                  <Plus size={15} /> 빈 노트북 만들기
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="notebook-grid">
+              {filteredNotebooks.map((nb) => (
+                <NotebookCard
+                  key={nb.id}
+                  notebook={nb}
+                  folders={folders}
+                  onOpen={(id) => void openNotebook(id)}
+                  onToggleFavorite={(id) => void toggleNotebookFavorite(id)}
+                  onPinPrimaryDiary={(id) => void pinPrimaryDiary(id)}
+                  onRename={(id, title) => void renameNotebook(id, title)}
+                  onMoveFolder={(id, fId) => void moveNotebookToFolder(id, fId)}
+                  onUpdateTags={(id, tags) => void updateNotebookTags(id, tags)}
+                  onDelete={(id) => void removeNotebook(id)}
+                />
+              ))}
+            </div>
+          )}
+        </section>
+      </main>
+
+      {newModalOpen && (
+        <NewNotebookModal
+          folders={folders}
+          defaultFolderId={selectedFolderId}
+          onClose={() => setNewModalOpen(false)}
+          onCreateTemplate={async (params) => {
+            await createNewNotebook(params);
+          }}
+          onImportPdf={async (file, folderId, tags) => {
+            await importPdfFile(file, folderId, tags);
+          }}
+        />
+      )}
+    </div>
+  );
+}

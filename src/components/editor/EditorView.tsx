@@ -1,0 +1,574 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Bookmark,
+  ChevronLeft,
+  ChevronRight,
+  CornerUpLeft,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
+import type { PDFDocumentProxy } from 'pdfjs-dist/types/src/display/api';
+import { getNotebookPdfBlob } from '../../db/storage.ts';
+import { getTouchDistance } from '../../engine/gestures.ts';
+import { downloadNotebookPdf } from '../../engine/pdfExport.ts';
+import { extractPdfOutline, loadPdfDocument } from '../../engine/pdfLoader.ts';
+import { useAppStore } from '../../store/useAppStore.ts';
+import type {
+  NotebookMeta,
+  PageData,
+  PageRef,
+  PdfLinkAnnotation,
+  PdfOutlineItem,
+} from '../../types/schema.ts';
+import { getEffectivePageDimensionsPt } from '../../utils/pageOps.ts';
+import { EditorToolbar } from './EditorToolbar.tsx';
+import { PageCanvas } from './PageCanvas.tsx';
+import { PageDrawer } from './PageDrawer.tsx';
+
+interface EditorViewProps {
+  notebook: NotebookMeta;
+}
+
+interface TouchTrack {
+  startX: number;
+  startY: number;
+  currX: number;
+  currY: number;
+  downAt: number;
+}
+
+export function EditorView({ notebook }: EditorViewProps) {
+  const {
+    currentPageId,
+    pagesData,
+    zoom,
+    readOnlyMode,
+    pageDrawerOpen,
+    linkReturnStack,
+    activeTool,
+    settings,
+    setCurrentPageId,
+    popLinkReturn,
+    setZoom,
+    togglePageBookmark,
+    commitNewStroke,
+    replacePageStrokes,
+    undo,
+    redo,
+    showToast,
+  } = useAppStore();
+
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const frameRefsMap = useRef<Map<string, HTMLDivElement>>(new Map());
+
+  const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null);
+  const [outline, setOutline] = useState<PdfOutlineItem[]>([]);
+  const [viewportWidth, setViewportWidth] = useState<number>(920);
+  const [exporting, setExporting] = useState(false);
+  const [linkHoldPos, setLinkHoldPos] = useState<{ x: number; y: number } | null>(null);
+
+  // Touch gesture tracking for 2-finger pinch zoom, 1-finger scroll (palm rejection), 2/3-finger tap undo/redo
+  const touchesRef = useRef<Map<number, TouchTrack>>(new Map());
+  const maxTouchCountRef = useRef<number>(0);
+  const pinchStartDistRef = useRef<number | null>(null);
+  const pinchStartZoomRef = useRef<number>(1);
+  const panPrevRef = useRef<{ x: number; y: number } | null>(null);
+
+  // Load PDF document & outline when notebook opens
+  useEffect(() => {
+    let active = true;
+    if (!notebook.hasSourcePdf) return;
+
+    void (async () => {
+      const blob = await getNotebookPdfBlob(notebook.id);
+      if (!blob || !active) return;
+      const doc = await loadPdfDocument(notebook.id, blob);
+      if (!active) return;
+      setPdfDoc(doc);
+      const items = await extractPdfOutline(doc);
+      if (active) setOutline(items);
+    })().catch(() => {
+      if (active) showToast('PDF 문서를 로드하지 못했습니다.');
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [notebook.id, notebook.hasSourcePdf, showToast]);
+
+  // Observe viewport size for responsive page sizing
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+    const updateSize = () => setViewportWidth(el.clientWidth || 920);
+    updateSize();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(updateSize);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const currentIndex = useMemo(() => {
+    const idx = notebook.pages.findIndex((p) => p.pageId === currentPageId);
+    return idx >= 0 ? idx : 0;
+  }, [notebook.pages, currentPageId]);
+
+  const currentPage = notebook.pages[currentIndex] ?? notebook.pages[0];
+
+  const visiblePages: PageRef[] = useMemo(() => {
+    if (notebook.pages.length === 0) return [];
+    if (notebook.viewMode === 'vertical') return notebook.pages;
+    if (notebook.viewMode === 'single') return [currentPage];
+
+    // Spread mode: pairs [0,1], [2,3], ...
+    const pairStart = Math.floor(currentIndex / 2) * 2;
+    return notebook.pages.slice(pairStart, pairStart + 2);
+  }, [notebook.pages, notebook.viewMode, currentIndex, currentPage]);
+
+  const jumpToPageByIndex = useCallback(
+    (targetIdx: number, pushReturnFrom?: string) => {
+      const clamped = Math.max(0, Math.min(notebook.pages.length - 1, targetIdx));
+      const target = notebook.pages[clamped];
+      if (!target) return;
+      setCurrentPageId(target.pageId, pushReturnFrom);
+      if (notebook.viewMode === 'vertical') {
+        requestAnimationFrame(() => {
+          const frame = frameRefsMap.current.get(target.pageId);
+          frame?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        });
+      } else if (viewportRef.current) {
+        viewportRef.current.scrollTo({ top: 0 });
+      }
+    },
+    [notebook.pages, notebook.viewMode, setCurrentPageId],
+  );
+
+  const handleNavigateLink = useCallback(
+    (link: PdfLinkAnnotation, fromPageId: string) => {
+      if (link.targetPdfPageNumber) {
+        const targetIdx = notebook.pages.findIndex(
+          (p) => p.sourceType === 'pdf' && p.pdfPageNumber === link.targetPdfPageNumber,
+        );
+        if (targetIdx >= 0) {
+          jumpToPageByIndex(targetIdx, fromPageId);
+          showToast(`${targetIdx + 1}페이지로 이동했습니다.`);
+          return;
+        }
+      }
+      if (link.url) {
+        window.open(link.url, '_blank', 'noopener,noreferrer');
+      }
+    },
+    [notebook.pages, jumpToPageByIndex, showToast],
+  );
+
+  const handleJumpToPageId = useCallback(
+    (pageId: string) => {
+      const idx = notebook.pages.findIndex((p) => p.pageId === pageId);
+      if (idx >= 0) jumpToPageByIndex(idx);
+    },
+    [notebook.pages, jumpToPageByIndex],
+  );
+
+  const handleJumpToPdfPageNumber = useCallback(
+    (pdfPageNumber: number) => {
+      const idx = notebook.pages.findIndex(
+        (p) => p.sourceType === 'pdf' && p.pdfPageNumber === pdfPageNumber,
+      );
+      if (idx >= 0) jumpToPageByIndex(idx);
+    },
+    [notebook.pages, jumpToPageByIndex],
+  );
+
+  // Keyboard shortcuts: Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z, Arrow Left/Right
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT')
+      ) {
+        return;
+      }
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) {
+          redo();
+        } else {
+          undo();
+        }
+        return;
+      }
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'y') {
+        e.preventDefault();
+        redo();
+        return;
+      }
+
+      if (notebook.viewMode !== 'vertical') {
+        const step = notebook.viewMode === 'spread' ? 2 : 1;
+        if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          jumpToPageByIndex(currentIndex - step);
+        } else if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          jumpToPageByIndex(currentIndex + step);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [notebook.viewMode, currentIndex, jumpToPageByIndex, undo, redo]);
+
+  // Ctrl + Wheel zoom
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        const delta = e.deltaY > 0 ? -0.1 : 0.1;
+        setZoom(useAppStore.getState().zoom + delta);
+      }
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [setZoom]);
+
+  // Track touch gestures on viewport for pinch-zoom, 1-finger pan (when palmRejection on), and 2/3-finger tap Undo/Redo
+  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    const now = performance.now();
+    for (let i = 0; i < e.changedTouches.length; i += 1) {
+      const t = e.changedTouches[i];
+      touchesRef.current.set(t.identifier, {
+        startX: t.clientX,
+        startY: t.clientY,
+        currX: t.clientX,
+        currY: t.clientY,
+        downAt: now,
+      });
+    }
+    const count = touchesRef.current.size;
+    if (count > maxTouchCountRef.current) {
+      maxTouchCountRef.current = count;
+    }
+
+    if (count === 1 && settings.palmRejection && !readOnlyMode) {
+      const t = e.touches[0];
+      panPrevRef.current = { x: t.clientX, y: t.clientY };
+    } else if (count === 2) {
+      panPrevRef.current = null;
+      pinchStartDistRef.current = getTouchDistance(e.touches[0], e.touches[1]);
+      pinchStartZoomRef.current = zoom;
+    }
+  };
+
+  const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    for (let i = 0; i < e.changedTouches.length; i += 1) {
+      const t = e.changedTouches[i];
+      const existing = touchesRef.current.get(t.identifier);
+      if (existing) {
+        existing.currX = t.clientX;
+        existing.currY = t.clientY;
+      }
+    }
+
+    if (e.touches.length === 2 && pinchStartDistRef.current) {
+      const dist = getTouchDistance(e.touches[0], e.touches[1]);
+      if (Math.abs(dist - pinchStartDistRef.current) > 8) {
+        const ratio = dist / pinchStartDistRef.current;
+        setZoom(pinchStartZoomRef.current * ratio);
+      }
+      return;
+    }
+
+    if (
+      e.touches.length === 1 &&
+      settings.palmRejection &&
+      !readOnlyMode &&
+      panPrevRef.current &&
+      viewportRef.current
+    ) {
+      const t = e.touches[0];
+      const dx = t.clientX - panPrevRef.current.x;
+      const dy = t.clientY - panPrevRef.current.y;
+      viewportRef.current.scrollLeft -= dx;
+      viewportRef.current.scrollTop -= dy;
+      panPrevRef.current = { x: t.clientX, y: t.clientY };
+    }
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    const now = performance.now();
+    let maxDrift = 0;
+    let oldestDown = now;
+    touchesRef.current.forEach((tr) => {
+      const d = Math.hypot(tr.currX - tr.startX, tr.currY - tr.startY);
+      if (d > maxDrift) maxDrift = d;
+      if (tr.downAt < oldestDown) oldestDown = tr.downAt;
+    });
+
+    for (let i = 0; i < e.changedTouches.length; i += 1) {
+      touchesRef.current.delete(e.changedTouches[i].identifier);
+    }
+
+    if (touchesRef.current.size === 0) {
+      const duration = now - oldestDown;
+      if (duration < 320 && maxDrift < 16) {
+        if (maxTouchCountRef.current === 2) {
+          undo();
+        } else if (maxTouchCountRef.current === 3) {
+          redo();
+        }
+      }
+      maxTouchCountRef.current = 0;
+      pinchStartDistRef.current = null;
+      panPrevRef.current = null;
+    }
+  };
+
+  const computePageCssDimensions = (page: PageRef) => {
+    const { widthPt, heightPt } = getEffectivePageDimensionsPt(page);
+    const available = Math.max(260, viewportWidth - 48);
+    const maxBaseWidth =
+      notebook.viewMode === 'spread'
+        ? Math.min(540, Math.max(240, (available - 20) / 2))
+        : Math.min(780, available);
+    const cssW = Math.round(maxBaseWidth * zoom);
+    const cssH = Math.round(cssW * (heightPt / widthPt));
+    return { cssWidth: cssW, cssHeight: cssH };
+  };
+
+  const handleExportPdf = async () => {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      const blob = notebook.hasSourcePdf ? await getNotebookPdfBlob(notebook.id) : null;
+      const map = new Map<string, PageData>();
+      for (const [k, v] of Object.entries(pagesData)) {
+        map.set(k, v);
+      }
+      await downloadNotebookPdf(notebook, blob, map);
+      showToast('필기가 합쳐진 PDF를 내보냈습니다.');
+    } catch {
+      showToast('PDF 내보내기 중 오류가 발생했습니다.');
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const registerFrameRef = useCallback((pageId: string, el: HTMLDivElement | null) => {
+    if (el) {
+      frameRefsMap.current.set(pageId, el);
+    } else {
+      frameRefsMap.current.delete(pageId);
+    }
+  }, []);
+
+  const returnTargetId = linkReturnStack[linkReturnStack.length - 1];
+  const returnTargetIdx = returnTargetId
+    ? notebook.pages.findIndex((p) => p.pageId === returnTargetId)
+    : -1;
+
+  const isWritingActive = !readOnlyMode && activeTool !== 'hand';
+  const stageClass =
+    notebook.viewMode === 'vertical'
+      ? 'pages-stack-vertical'
+      : notebook.viewMode === 'spread'
+        ? 'pages-stage-spread'
+        : 'pages-stage-single';
+
+  const pageStep = notebook.viewMode === 'spread' ? 2 : 1;
+
+  return (
+    <div className="editor-shell" data-dock={settings.toolbarDock}>
+      <EditorToolbar
+        notebook={notebook}
+        exporting={exporting}
+        onExportPdf={() => void handleExportPdf()}
+      />
+
+      <div className="editor-workspace">
+        {returnTargetId && returnTargetIdx >= 0 && (
+          <button
+            type="button"
+            id="btn-link-return"
+            className="link-return-pill"
+            onClick={() => {
+              popLinkReturn();
+              if (notebook.viewMode === 'vertical') {
+                requestAnimationFrame(() => {
+                  frameRefsMap.current
+                    .get(returnTargetId)
+                    ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                });
+              }
+            }}
+          >
+            <CornerUpLeft size={14} /> 이전 페이지 ({returnTargetIdx + 1}쪽)
+          </button>
+        )}
+
+        <div
+          ref={viewportRef}
+          className={`canvas-viewport ${isWritingActive ? 'is-writing' : ''}`}
+          onTouchStart={handleTouchStart}
+          onTouchMove={handleTouchMove}
+          onTouchEnd={handleTouchEnd}
+          onTouchCancel={handleTouchEnd}
+        >
+          <div className={stageClass}>
+            {visiblePages.map((pg) => {
+              const { cssWidth, cssHeight } = computePageCssDimensions(pg);
+              const strokes = pagesData[pg.pageId]?.strokes ?? [];
+              return (
+                <PageCanvas
+                  key={pg.pageId}
+                  pageRef={pg}
+                  pdfDoc={pdfDoc}
+                  cssWidth={cssWidth}
+                  cssHeight={cssHeight}
+                  zoom={zoom}
+                  readOnlyMode={readOnlyMode}
+                  activeTool={activeTool}
+                  penConfigs={settings.penConfigs}
+                  eraserMode={settings.eraserMode}
+                  eraserSize={settings.eraserSize}
+                  highlighterOnlyEraser={settings.highlighterOnlyEraser}
+                  straightLineHighlighter={settings.straightLineHighlighter}
+                  palmRejection={settings.palmRejection}
+                  isNightInverted={settings.pdfNightMode}
+                  strokes={strokes}
+                  lazyLoad={notebook.viewMode === 'vertical'}
+                  onCommitStroke={commitNewStroke}
+                  onEraseStrokes={(pageId, next) =>
+                    replacePageStrokes(pageId, next, true)
+                  }
+                  onNavigateLink={handleNavigateLink}
+                  onLinkHoldStateChange={setLinkHoldPos}
+                  registerFrameRef={registerFrameRef}
+                />
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Bottom Floating HUD */}
+        <div className="editor-bottom-hud">
+          <button
+            type="button"
+            id="btn-prev-page"
+            className="icon-btn"
+            style={{ width: 28, height: 28 }}
+            disabled={currentIndex <= 0}
+            onClick={() => jumpToPageByIndex(currentIndex - pageStep)}
+            title="이전 페이지"
+            aria-label="이전 페이지"
+          >
+            <ChevronLeft size={16} />
+          </button>
+
+          <span className="hud-page-label" id="hud-page-indicator">
+            {currentIndex + 1} / {notebook.pages.length}
+          </span>
+
+          <button
+            type="button"
+            id="btn-next-page"
+            className="icon-btn"
+            style={{ width: 28, height: 28 }}
+            disabled={currentIndex >= notebook.pages.length - 1}
+            onClick={() => jumpToPageByIndex(currentIndex + pageStep)}
+            title="다음 페이지"
+            aria-label="다음 페이지"
+          >
+            <ChevronRight size={16} />
+          </button>
+
+          {currentPage && (
+            <button
+              type="button"
+              id="btn-hud-bookmark"
+              className={`icon-btn ${currentPage.bookmarked ? 'is-active' : ''}`}
+              style={{ width: 28, height: 28 }}
+              onClick={() => void togglePageBookmark(currentPage.pageId)}
+              title="현재 페이지 북마크"
+              aria-label="북마크 토글"
+            >
+              <Bookmark
+                size={14}
+                fill={currentPage.bookmarked ? 'currentColor' : 'none'}
+              />
+            </button>
+          )}
+
+          <div className="toolbar-divider" style={{ height: 16 }} />
+
+          <button
+            type="button"
+            id="btn-zoom-out"
+            className="icon-btn"
+            style={{ width: 28, height: 28 }}
+            onClick={() => setZoom(zoom - 0.15)}
+            title="축소"
+            aria-label="축소"
+          >
+            <ZoomOut size={15} />
+          </button>
+
+          <button
+            type="button"
+            className="hud-page-label"
+            onClick={() => setZoom(1)}
+            title="100%로 초기화"
+          >
+            {Math.round(zoom * 100)}%
+          </button>
+
+          <button
+            type="button"
+            id="btn-zoom-in"
+            className="icon-btn"
+            style={{ width: 28, height: 28 }}
+            onClick={() => setZoom(zoom + 0.15)}
+            title="확대"
+            aria-label="확대"
+          >
+            <ZoomIn size={15} />
+          </button>
+        </div>
+
+        {pageDrawerOpen && (
+          <PageDrawer
+            notebook={notebook}
+            outline={outline}
+            onJumpToPageId={handleJumpToPageId}
+            onJumpToPdfPageNumber={handleJumpToPdfPageNumber}
+          />
+        )}
+      </div>
+
+      {/* Animated Long-Press Link Hold Indicator */}
+      {linkHoldPos && (
+        <svg
+          className="link-hold-ring"
+          style={{ left: linkHoldPos.x, top: linkHoldPos.y }}
+          viewBox="0 0 40 40"
+        >
+          <circle className="track" cx="20" cy="20" r="16" />
+          <circle
+            className="progress"
+            cx="20"
+            cy="20"
+            r="16"
+            pathLength={100}
+          />
+        </svg>
+      )}
+    </div>
+  );
+}

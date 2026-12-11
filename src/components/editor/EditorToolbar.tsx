@@ -1,0 +1,663 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  BookOpenCheck,
+  Brush,
+  Contrast,
+  Download,
+  Eraser,
+  Hand,
+  Highlighter,
+  Moon,
+  PanelLeft,
+  PanelRight,
+  PanelTop,
+  Pencil,
+  PenTool,
+  Plus,
+  Redo2,
+  Settings,
+  ShieldCheck,
+  SidebarOpen,
+  Sun,
+  Undo2,
+  X,
+} from 'lucide-react';
+import { HIGHLIGHTER_SWATCHES, PEN_SWATCHES } from '../../db/defaults.ts';
+import { useAppStore } from '../../store/useAppStore.ts';
+import type {
+  ActiveTool,
+  NotebookMeta,
+  PenKind,
+  ToolbarDock,
+  ViewMode,
+} from '../../types/schema.ts';
+
+interface EditorToolbarProps {
+  notebook: NotebookMeta;
+  exporting: boolean;
+  onExportPdf: () => void;
+}
+
+const PEN_TOOLS: { kind: PenKind; label: string; Icon: typeof PenTool }[] = [
+  { kind: 'fountain', label: '만년필', Icon: PenTool },
+  { kind: 'ballpoint', label: '볼펜', Icon: Pencil },
+  { kind: 'brush', label: '브러시', Icon: Brush },
+  { kind: 'highlighter', label: '형광펜', Icon: Highlighter },
+];
+
+export function EditorToolbar({
+  notebook,
+  exporting,
+  onExportPdf,
+}: EditorToolbarProps) {
+  const {
+    currentPageId,
+    activeTool,
+    readOnlyMode,
+    pageDrawerOpen,
+    settings,
+    canUndo,
+    canRedo,
+    closeEditor,
+    renameNotebook,
+    setViewMode,
+    setReadOnlyMode,
+    undo,
+    redo,
+    setActiveTool,
+    updatePenConfig,
+    setEraserMode,
+    setEraserSize,
+    setHighlighterOnlyEraser,
+    setStraightLineHighlighter,
+    applyPenFavorite,
+    addCurrentPenToFavorites,
+    removePenFavorite,
+    setPalmRejection,
+    setPdfNightMode,
+    setThemeMode,
+    setToolbarDock,
+    setPageDrawerOpen,
+    setSettingsOpen,
+  } = useAppStore();
+
+  const [openPopover, setOpenPopover] = useState<'tool' | 'dock' | null>(null);
+  const [popoverPos, setPopoverPos] = useState<{ top: number; left: number }>({
+    top: 64,
+    left: 16,
+  });
+  const toolbarRef = useRef<HTMLElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!openPopover) return;
+    const onDocDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (
+        popoverRef.current &&
+        !popoverRef.current.contains(target) &&
+        toolbarRef.current &&
+        !toolbarRef.current.contains(target)
+      ) {
+        setOpenPopover(null);
+      }
+    };
+    document.addEventListener('mousedown', onDocDown);
+    return () => document.removeEventListener('mousedown', onDocDown);
+  }, [openPopover]);
+
+  const positionPopoverFromButton = (el: HTMLElement) => {
+    const rect = el.getBoundingClientRect();
+    const dock = settings.toolbarDock;
+    const popW = 264;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+
+    if (dock === 'top') {
+      const left = Math.max(12, Math.min(vw - popW - 12, rect.left));
+      const top = Math.min(vh - 280, rect.bottom + 8);
+      setPopoverPos({ top, left });
+    } else if (dock === 'left') {
+      const left = Math.min(vw - popW - 12, rect.right + 10);
+      const top = Math.max(12, Math.min(vh - 300, rect.top));
+      setPopoverPos({ top, left });
+    } else {
+      const left = Math.max(12, rect.left - popW - 10);
+      const top = Math.max(12, Math.min(vh - 300, rect.top));
+      setPopoverPos({ top, left });
+    }
+  };
+
+  const handleToolClick = (tool: ActiveTool, el: HTMLElement) => {
+    if (tool === 'hand') {
+      setActiveTool('hand');
+      setOpenPopover(null);
+      return;
+    }
+
+    if (activeTool === tool && !readOnlyMode) {
+      positionPopoverFromButton(el);
+      setOpenPopover((prev) => (prev === 'tool' ? null : 'tool'));
+    } else {
+      setActiveTool(tool);
+      setOpenPopover(null);
+    }
+  };
+
+  const handleRenameTitle = () => {
+    const next = window.prompt('노트북 제목 변경', notebook.title);
+    if (next && next.trim()) {
+      void renameNotebook(notebook.id, next.trim());
+    }
+  };
+
+  const isDark =
+    settings.themeMode === 'dark' ||
+    (settings.themeMode === 'system' &&
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-color-scheme: dark)').matches);
+
+  const undoEnabled = canUndo(currentPageId ?? undefined);
+  const redoEnabled = canRedo(currentPageId ?? undefined);
+
+  const activePenKind: PenKind | null =
+    activeTool === 'fountain' ||
+    activeTool === 'ballpoint' ||
+    activeTool === 'brush' ||
+    activeTool === 'highlighter'
+      ? activeTool
+      : null;
+
+  return (
+    <>
+      <header className="editor-toolbar" ref={toolbarRef}>
+        {/* Navigation & View Mode Group */}
+        <div className="toolbar-group">
+          <button
+            type="button"
+            id="btn-back-library"
+            className="icon-btn"
+            onClick={() => closeEditor()}
+            title="라이브러리로 돌아가기"
+            aria-label="라이브러리로 돌아가기"
+          >
+            <ArrowLeft size={18} />
+          </button>
+
+          <button
+            type="button"
+            className="toolbar-title-btn"
+            onClick={handleRenameTitle}
+            title={`${notebook.title} (클릭하여 이름 변경)`}
+          >
+            {notebook.title}
+          </button>
+
+          <div className="segmented-control" role="group" aria-label="페이지 보기 방식">
+            {(
+              [
+                { mode: 'vertical', label: '세로' },
+                { mode: 'single', label: '1쪽' },
+                { mode: 'spread', label: '양면' },
+              ] as { mode: ViewMode; label: string }[]
+            ).map((opt) => (
+              <button
+                key={opt.mode}
+                type="button"
+                id={`btn-view-${opt.mode}`}
+                className={`segmented-btn ${notebook.viewMode === opt.mode ? 'is-active' : ''}`}
+                onClick={() => void setViewMode(opt.mode)}
+                title={`${opt.label} 보기`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            id="btn-read-only"
+            className={`readonly-pill ${readOnlyMode ? 'is-active' : ''}`}
+            onClick={() => {
+              setReadOnlyMode(!readOnlyMode);
+              setOpenPopover(null);
+            }}
+            title="읽기 전용 모드 (하이퍼링크 원탭 이동)"
+          >
+            <BookOpenCheck size={15} />
+            <span>{readOnlyMode ? '읽기 전용' : '읽기'}</span>
+          </button>
+        </div>
+
+        <div className="toolbar-divider" />
+
+        {/* Undo/Redo & Drawing Tools Group */}
+        <div className="toolbar-group">
+          <button
+            type="button"
+            id="btn-undo"
+            className="icon-btn"
+            disabled={!undoEnabled}
+            onClick={() => undo()}
+            title="실행 취소 (Ctrl+Z / 두 손가락 탭)"
+            aria-label="실행 취소"
+          >
+            <Undo2 size={17} />
+          </button>
+          <button
+            type="button"
+            id="btn-redo"
+            className="icon-btn"
+            disabled={!redoEnabled}
+            onClick={() => redo()}
+            title="다시 실행 (Ctrl+Shift+Z / 세 손가락 탭)"
+            aria-label="다시 실행"
+          >
+            <Redo2 size={17} />
+          </button>
+
+          <div className="toolbar-divider" />
+
+          {PEN_TOOLS.map(({ kind, label, Icon }) => {
+            const isSelected = activeTool === kind && !readOnlyMode;
+            const cfg = settings.penConfigs[kind];
+            return (
+              <button
+                key={kind}
+                type="button"
+                id={`btn-tool-${kind}`}
+                className={`icon-btn ${isSelected ? 'is-active' : ''}`}
+                style={{
+                  borderBottom:
+                    settings.toolbarDock === 'top'
+                      ? `2.5px solid ${cfg.color}`
+                      : undefined,
+                }}
+                onClick={(e) => handleToolClick(kind, e.currentTarget)}
+                title={`${label} (선택된 상태에서 다시 누르면 굵기·색상 조절)`}
+                aria-label={label}
+              >
+                <Icon size={17} />
+              </button>
+            );
+          })}
+
+          <button
+            type="button"
+            id="btn-tool-eraser"
+            className={`icon-btn ${activeTool === 'eraser' && !readOnlyMode ? 'is-active' : ''}`}
+            onClick={(e) => handleToolClick('eraser', e.currentTarget)}
+            title="지우개 (다시 누르면 획/부분 모드 및 형광펜 전용 옵션)"
+            aria-label="지우개"
+          >
+            <Eraser size={17} />
+          </button>
+
+          <button
+            type="button"
+            id="btn-tool-hand"
+            className={`icon-btn ${activeTool === 'hand' && !readOnlyMode ? 'is-active' : ''}`}
+            onClick={(e) => handleToolClick('hand', e.currentTarget)}
+            title="이동 / 스크롤 손 도구"
+            aria-label="손 도구"
+          >
+            <Hand size={17} />
+          </button>
+
+          <div className="toolbar-divider" />
+
+          {/* Favorites Pen Bar */}
+          <div className="fav-pen-list" aria-label="즐겨찾기 펜 바">
+            {settings.penFavorites.map((fav) => {
+              const cfg = settings.penConfigs[fav.tool];
+              const isMatched =
+                !readOnlyMode &&
+                activeTool === fav.tool &&
+                cfg.color.toLowerCase() === fav.color.toLowerCase() &&
+                Math.abs(cfg.size - fav.size) < 0.2;
+              return (
+                <button
+                  key={fav.id}
+                  type="button"
+                  className={`fav-pen-dot ${isMatched ? 'is-active' : ''}`}
+                  style={{ backgroundColor: fav.color }}
+                  onClick={() => {
+                    applyPenFavorite(fav);
+                    setOpenPopover(null);
+                  }}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    removePenFavorite(fav.id);
+                  }}
+                  title={`${fav.label} 프리셋 적용 (우클릭: 목록에서 빼기)`}
+                  aria-label={`즐겨찾기 펜 ${fav.label}`}
+                >
+                  <span className="fav-pen-dot-badge">
+                    {fav.tool === 'highlighter' ? 'H' : fav.tool === 'brush' ? 'B' : 'P'}
+                  </span>
+                </button>
+              );
+            })}
+
+            <button
+              type="button"
+              id="btn-add-fav-pen"
+              className="icon-btn"
+              style={{ width: 26, height: 26 }}
+              onClick={() => addCurrentPenToFavorites()}
+              title="현재 펜을 즐겨찾기에 추가"
+              aria-label="즐겨찾기 펜 추가"
+            >
+              <Plus size={14} />
+            </button>
+          </div>
+        </div>
+
+        <div className="toolbar-divider" />
+
+        {/* Utility & Export Group */}
+        <div className="toolbar-group">
+          <button
+            type="button"
+            id="btn-palm-rejection"
+            className={`icon-btn ${settings.palmRejection ? 'is-active' : ''}`}
+            onClick={() => setPalmRejection(!settings.palmRejection)}
+            title={
+              settings.palmRejection
+                ? '펜 전용 모드 켜짐 (손가락은 스크롤만 동작)'
+                : '펜 전용 모드 꺼짐 (손가락·마우스 필기 가능)'
+            }
+            aria-label="팜 리젝션 토글"
+          >
+            <ShieldCheck size={17} />
+          </button>
+
+          <button
+            type="button"
+            id="btn-night-pdf"
+            className={`icon-btn ${settings.pdfNightMode ? 'is-active' : ''}`}
+            onClick={() => setPdfNightMode(!settings.pdfNightMode)}
+            title="PDF 야간 반전 모드 (원본 내보내기 유지)"
+            aria-label="PDF 야간 반전 모드"
+          >
+            <Contrast size={17} />
+          </button>
+
+          <button
+            type="button"
+            id="btn-editor-theme"
+            className="icon-btn"
+            onClick={() => setThemeMode(isDark ? 'light' : 'dark')}
+            title={isDark ? '라이트 테마로 전환' : '다크 테마로 전환'}
+            aria-label="테마 전환"
+          >
+            {isDark ? <Sun size={17} /> : <Moon size={17} />}
+          </button>
+
+          <button
+            type="button"
+            id="btn-dock-menu"
+            className={`icon-btn ${openPopover === 'dock' ? 'is-active' : ''}`}
+            onClick={(e) => {
+              positionPopoverFromButton(e.currentTarget);
+              setOpenPopover((prev) => (prev === 'dock' ? null : 'dock'));
+            }}
+            title="툴바 위치 변경 (상단 / 좌측 / 우측)"
+            aria-label="툴바 위치"
+          >
+            {settings.toolbarDock === 'left' ? (
+              <PanelLeft size={17} />
+            ) : settings.toolbarDock === 'right' ? (
+              <PanelRight size={17} />
+            ) : (
+              <PanelTop size={17} />
+            )}
+          </button>
+
+          <button
+            type="button"
+            id="btn-page-drawer"
+            className={`icon-btn ${pageDrawerOpen ? 'is-active' : ''}`}
+            onClick={() => setPageDrawerOpen(!pageDrawerOpen)}
+            title="페이지 관리 · 북마크 · 목차"
+            aria-label="페이지 서랍"
+          >
+            <SidebarOpen size={17} />
+          </button>
+
+          <button
+            type="button"
+            id="btn-export-pdf"
+            className="icon-btn"
+            disabled={exporting}
+            onClick={onExportPdf}
+            title="필기 합본 PDF 내보내기"
+            aria-label="PDF 내보내기"
+          >
+            <Download size={17} />
+          </button>
+
+          <button
+            type="button"
+            id="btn-editor-settings"
+            className="icon-btn"
+            onClick={() => setSettingsOpen(true)}
+            title="환경설정"
+            aria-label="환경설정"
+          >
+            <Settings size={17} />
+          </button>
+        </div>
+      </header>
+
+      {/* Pen / Eraser Configuration Popover */}
+      {openPopover === 'tool' && (activePenKind || activeTool === 'eraser') && (
+        <div
+          ref={popoverRef}
+          className="tool-popover"
+          style={{ top: popoverPos.top, left: popoverPos.left }}
+        >
+          <div className="tool-popover-row">
+            <strong>
+              {activePenKind
+                ? PEN_TOOLS.find((p) => p.kind === activePenKind)?.label
+                : '지우개 설정'}
+            </strong>
+            <button
+              type="button"
+              className="icon-btn"
+              style={{ width: 26, height: 26 }}
+              onClick={() => setOpenPopover(null)}
+              aria-label="설정 닫기"
+            >
+              <X size={14} />
+            </button>
+          </div>
+
+          {activePenKind ? (
+            <>
+              <div className="tool-popover-row">
+                <span>굵기</span>
+                <input
+                  type="range"
+                  min={activePenKind === 'highlighter' ? 10 : 1.5}
+                  max={activePenKind === 'highlighter' ? 44 : 18}
+                  step={0.5}
+                  value={settings.penConfigs[activePenKind].size}
+                  onChange={(e) =>
+                    updatePenConfig(activePenKind, { size: Number(e.target.value) })
+                  }
+                />
+                <span style={{ minWidth: 32, textAlign: 'right' }}>
+                  {settings.penConfigs[activePenKind].size.toFixed(1)}
+                </span>
+              </div>
+
+              {activePenKind === 'highlighter' && (
+                <>
+                  <div className="tool-popover-row">
+                    <span>투명도</span>
+                    <input
+                      type="range"
+                      min={0.15}
+                      max={0.75}
+                      step={0.05}
+                      value={settings.penConfigs.highlighter.opacity}
+                      onChange={(e) =>
+                        updatePenConfig('highlighter', { opacity: Number(e.target.value) })
+                      }
+                    />
+                    <span style={{ minWidth: 32, textAlign: 'right' }}>
+                      {Math.round(settings.penConfigs.highlighter.opacity * 100)}%
+                    </span>
+                  </div>
+
+                  <label className="tool-popover-row" style={{ cursor: 'pointer' }}>
+                    <span>직선 자동 스냅</span>
+                    <input
+                      type="checkbox"
+                      checked={settings.straightLineHighlighter}
+                      onChange={(e) => setStraightLineHighlighter(e.target.checked)}
+                    />
+                  </label>
+                </>
+              )}
+
+              <div className="field-group">
+                <span className="field-label">색상</span>
+                <div className="swatch-row">
+                  {(activePenKind === 'highlighter'
+                    ? HIGHLIGHTER_SWATCHES
+                    : PEN_SWATCHES
+                  ).map((swatch) => (
+                    <button
+                      key={swatch}
+                      type="button"
+                      className={`swatch-dot ${
+                        settings.penConfigs[activePenKind].color.toLowerCase() ===
+                        swatch.toLowerCase()
+                          ? 'is-selected'
+                          : ''
+                      }`}
+                      style={{ backgroundColor: swatch }}
+                      onClick={() => updatePenConfig(activePenKind, { color: swatch })}
+                      aria-label={`색상 ${swatch}`}
+                    />
+                  ))}
+                  <input
+                    type="color"
+                    value={settings.penConfigs[activePenKind].color}
+                    onChange={(e) =>
+                      updatePenConfig(activePenKind, { color: e.target.value })
+                    }
+                    title="커스텀 색상 선택"
+                    style={{
+                      width: 28,
+                      height: 28,
+                      padding: 0,
+                      border: 'none',
+                      borderRadius: '50%',
+                      background: 'transparent',
+                      cursor: 'pointer',
+                    }}
+                  />
+                </div>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="segmented-control">
+                <button
+                  type="button"
+                  className={`segmented-btn ${settings.eraserMode === 'stroke' ? 'is-active' : ''}`}
+                  style={{ flex: 1 }}
+                  onClick={() => setEraserMode('stroke')}
+                >
+                  획 지우개
+                </button>
+                <button
+                  type="button"
+                  className={`segmented-btn ${settings.eraserMode === 'partial' ? 'is-active' : ''}`}
+                  style={{ flex: 1 }}
+                  onClick={() => setEraserMode('partial')}
+                >
+                  부분 지우개
+                </button>
+              </div>
+
+              <div className="tool-popover-row">
+                <span>크기</span>
+                <input
+                  type="range"
+                  min={8}
+                  max={48}
+                  step={2}
+                  value={settings.eraserSize}
+                  onChange={(e) => setEraserSize(Number(e.target.value))}
+                />
+                <span style={{ minWidth: 28, textAlign: 'right' }}>
+                  {settings.eraserSize}
+                </span>
+              </div>
+
+              <label className="tool-popover-row" style={{ cursor: 'pointer' }}>
+                <span>형광펜만 지우기</span>
+                <input
+                  type="checkbox"
+                  checked={settings.highlighterOnlyEraser}
+                  onChange={(e) => setHighlighterOnlyEraser(e.target.checked)}
+                />
+              </label>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* Dock Position Popover */}
+      {openPopover === 'dock' && (
+        <div
+          ref={popoverRef}
+          className="tool-popover"
+          style={{ top: popoverPos.top, left: popoverPos.left, width: 220 }}
+        >
+          <div className="tool-popover-row">
+            <strong>툴바 도킹 위치</strong>
+            <button
+              type="button"
+              className="icon-btn"
+              style={{ width: 26, height: 26 }}
+              onClick={() => setOpenPopover(null)}
+              aria-label="닫기"
+            >
+              <X size={14} />
+            </button>
+          </div>
+          <div className="segmented-control">
+            {(
+              [
+                { dock: 'top', label: '상단' },
+                { dock: 'left', label: '좌측' },
+                { dock: 'right', label: '우측' },
+              ] as { dock: ToolbarDock; label: string }[]
+            ).map((opt) => (
+              <button
+                key={opt.dock}
+                type="button"
+                id={`btn-dock-${opt.dock}`}
+                className={`segmented-btn ${settings.toolbarDock === opt.dock ? 'is-active' : ''}`}
+                style={{ flex: 1 }}
+                onClick={() => {
+                  setToolbarDock(opt.dock);
+                  setOpenPopover(null);
+                }}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
