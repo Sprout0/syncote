@@ -371,9 +371,11 @@
   position: absolute;
   inset: 0;
   pointer-events: none;
+  z-index: 14;
 }
 
-.page-links-overlay.is-readonly {
+.page-links-overlay.is-readonly,
+.page-links-overlay.is-hand {
   pointer-events: auto;
 }
 
@@ -382,6 +384,10 @@
   border-radius: 3px;
   background: transparent;
   transition: background var(--transition-fast), outline var(--transition-fast);
+}
+
+.page-links-overlay.is-hand .pdf-link-hotspot {
+  cursor: pointer;
 }
 
 .page-links-overlay.is-readonly .pdf-link-hotspot {

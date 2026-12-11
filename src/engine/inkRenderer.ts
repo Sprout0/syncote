@@ -185,6 +185,48 @@ export function buildStrokeOutline(
   return getStroke(inputPoints, options);
 }
 
+interface CachedStrokeGeometry {
+  outline: number[][];
+  path: Path2D | null;
+  straightRibbon: boolean;
+}
+
+const strokeGeomCache = new WeakMap<object, Map<string, CachedStrokeGeometry>>();
+
+function getCachedStrokeGeometry(
+  stroke: Stroke,
+  width: number,
+  height: number,
+): CachedStrokeGeometry {
+  let byDims = strokeGeomCache.get(stroke);
+  if (!byDims) {
+    byDims = new Map<string, CachedStrokeGeometry>();
+    strokeGeomCache.set(stroke, byDims);
+  }
+  const key = `${Math.round(width)}x${Math.round(height)}`;
+  const cached = byDims.get(key);
+  if (cached) return cached;
+
+  const outline = buildStrokeOutline(stroke, width, height);
+  const straightRibbon = Boolean(
+    stroke.straightLine && stroke.tool === 'highlighter' && outline.length === 4,
+  );
+  const path =
+    !straightRibbon && typeof Path2D !== 'undefined' && outline.length > 0
+      ? new Path2D(pointsToSvgPath(outline))
+      : null;
+
+  const entry: CachedStrokeGeometry = { outline, path, straightRibbon };
+  if (byDims.size >= 3) {
+    const oldestKey = byDims.keys().next().value;
+    if (oldestKey !== undefined) {
+      byDims.delete(oldestKey);
+    }
+  }
+  byDims.set(key, entry);
+  return entry;
+}
+
 export function renderStrokeToCanvas(
   ctx: CanvasRenderingContext2D,
   stroke: Stroke,
@@ -192,7 +234,11 @@ export function renderStrokeToCanvas(
   pageHeightPx: number,
   _isNightInverted = false,
 ): void {
-  const outline = buildStrokeOutline(stroke, pageWidthPx, pageHeightPx);
+  const { outline, path, straightRibbon } = getCachedStrokeGeometry(
+    stroke,
+    pageWidthPx,
+    pageHeightPx,
+  );
   if (outline.length === 0) return;
 
   ctx.save();
@@ -200,9 +246,9 @@ export function renderStrokeToCanvas(
   ctx.globalAlpha = stroke.opacity;
 
   ctx.fillStyle = stroke.color;
-  ctx.beginPath();
 
-  if (stroke.straightLine && stroke.tool === 'highlighter' && outline.length === 4) {
+  if (straightRibbon) {
+    ctx.beginPath();
     ctx.moveTo(outline[0][0], outline[0][1]);
     ctx.lineTo(outline[1][0], outline[1][1]);
     ctx.lineTo(outline[2][0], outline[2][1]);
@@ -213,11 +259,10 @@ export function renderStrokeToCanvas(
     return;
   }
 
-  const svgPath = pointsToSvgPath(outline);
-  if (typeof Path2D !== 'undefined') {
-    const path = new Path2D(svgPath);
+  if (path) {
     ctx.fill(path);
   } else {
+    ctx.beginPath();
     ctx.moveTo(outline[0][0], outline[0][1]);
     for (let i = 1; i < outline.length; i += 1) {
       ctx.lineTo(outline[i][0], outline[i][1]);

@@ -1,5 +1,6 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import type { PDFDocumentProxy } from 'pdfjs-dist/types/src/display/api';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SettingsModal } from '../components/common/SettingsModal.tsx';
 import { EditorToolbar } from '../components/editor/EditorToolbar.tsx';
@@ -7,7 +8,7 @@ import { EditorView } from '../components/editor/EditorView.tsx';
 import { ElementsOverlay } from '../components/editor/ElementsOverlay.tsx';
 import { PageCanvas } from '../components/editor/PageCanvas.tsx';
 import { DEFAULT_SETTINGS } from '../db/defaults.ts';
-import * as storage from '../db/storage.ts';
+import * as pdfLoader from '../engine/pdfLoader.ts';
 import { useAppStore } from '../store/useAppStore.ts';
 import {
   SYNCOTE_SCHEMA_VERSION,
@@ -17,6 +18,22 @@ import {
   type PageRef,
   type Stroke,
 } from '../types/schema.ts';
+
+vi.mock('../db/storage.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../db/storage.ts')>();
+  return {
+    ...actual,
+    saveAppSettings: vi.fn().mockResolvedValue(undefined),
+    savePageData: vi.fn().mockResolvedValue({
+      schemaVersion: 1,
+      pageId: 'pg_spen_test',
+      notebookId: 'nb_stub',
+      revision: 1,
+      updatedAt: 1,
+      strokes: [],
+    }),
+  };
+});
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -59,6 +76,7 @@ function dispatchPointer(
     pressure?: number;
     clientX?: number;
     clientY?: number;
+    coalescedEvents?: { clientX: number; clientY: number; pressure?: number }[];
   },
 ) {
   const EventCtor = typeof PointerEvent !== 'undefined' ? PointerEvent : MouseEvent;
@@ -76,7 +94,16 @@ function dispatchPointer(
     buttons: { value: opts.buttons ?? 0, configurable: true },
     pressure: { value: opts.pressure ?? 0, configurable: true },
     relatedTarget: { value: null, configurable: true },
-    getCoalescedEvents: { value: () => [], configurable: true },
+    getCoalescedEvents: {
+      value: () =>
+        (opts.coalescedEvents ?? []).map((ce, idx) => ({
+          clientX: ce.clientX,
+          clientY: ce.clientY,
+          pressure: ce.pressure ?? opts.pressure ?? 0.5,
+          timeStamp: idx * 4,
+        })),
+      configurable: true,
+    },
   });
   target.dispatchEvent(ev);
 }
@@ -167,15 +194,6 @@ describe('S Pen Settings diagnostics and PageCanvas/EditorView pointer integrati
       readOnlyMode: false,
     });
 
-    vi.spyOn(storage, 'saveAppSettings').mockResolvedValue(undefined);
-    vi.spyOn(storage, 'savePageData').mockResolvedValue({
-      schemaVersion: SYNCOTE_SCHEMA_VERSION,
-      pageId: SAMPLE_PAGE_REF.pageId,
-      notebookId: 'nb_stub',
-      revision: 1,
-      updatedAt: 1,
-      strokes: [],
-    });
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() =>
       createCanvas2dStub(arcSpy),
     );
@@ -558,7 +576,7 @@ describe('S Pen Settings diagnostics and PageCanvas/EditorView pointer integrati
     expect(arcSpy).toHaveBeenCalled();
     expect(commitSpy).not.toHaveBeenCalled();
 
-    // 3. Releasing button in hover disarms cleanly so subsequent touch down writes a normal stroke
+    // 3. Releasing button cleanly (waiting >= 360ms past release grace) disarms so subsequent touch down writes a normal stroke
     eraseSpy.mockClear();
     commitSpy.mockClear();
     arcSpy.mockClear();
@@ -584,7 +602,7 @@ describe('S Pen Settings diagnostics and PageCanvas/EditorView pointer integrati
         clientX: 120,
         clientY: 200,
       });
-      nowVal = 3090;
+      nowVal = 3450;
       dispatchPointer(liveCanvas, 'pointerdown', {
         pointerId: 1,
         pointerType: 'pen',
@@ -594,7 +612,7 @@ describe('S Pen Settings diagnostics and PageCanvas/EditorView pointer integrati
         clientX: 120,
         clientY: 200,
       });
-      nowVal = 3130;
+      nowVal = 3490;
       dispatchPointer(liveCanvas, 'pointerup', {
         pointerId: 1,
         pointerType: 'pen',
@@ -1335,5 +1353,406 @@ describe('S Pen Settings diagnostics and PageCanvas/EditorView pointer integrati
       setInputAndEnter(eraserInput, '5.5');
     });
     expect(useAppStore.getState().settings.eraserSize).toBe(5.5);
+  });
+
+  it('PageCanvas contact-erase bridges 120ms buttons=0 transition and pointerdown(p=0) when already armed', () => {
+    const strokeA: Stroke = {
+      id: 'stk_bridge_1',
+      tool: 'fountain',
+      color: '#1e293b',
+      size: 4,
+      opacity: 1,
+      points: [
+        { x: 0.25, y: 0.4, p: 0.5, t: 0 },
+        { x: 0.55, y: 0.4, p: 0.5, t: 10 },
+      ],
+      bbox: [0.24, 0.39, 0.56, 0.41],
+    };
+
+    const eraseSpy = vi.fn();
+    const commitSpy = vi.fn();
+    let nowVal = 1000;
+    vi.spyOn(performance, 'now').mockImplementation(() => nowVal);
+
+    act(() => {
+      renderPageCanvasElement(root, {
+        strokes: [strokeA],
+        eraserMode: 'stroke',
+        eraserSize: 24,
+        sPenButtonAction: 'contact-erase',
+        onEraseStrokes: eraseSpy,
+        onCommitStroke: commitSpy,
+      });
+    });
+
+    const liveCanvas = container.querySelector('.page-layer-active')!;
+
+    // Case 1: hover arm -> 120ms later buttons=0 frame -> stationary touch down still erases
+    act(() => {
+      dispatchPointer(liveCanvas, 'pointermove', {
+        pointerId: 1,
+        pointerType: 'pen',
+        button: -1,
+        buttons: 1,
+        pressure: 0,
+        clientX: 160,
+        clientY: 240,
+      });
+      nowVal = 1040;
+      dispatchPointer(liveCanvas, 'pointermove', {
+        pointerId: 1,
+        pointerType: 'pen',
+        button: -1,
+        buttons: 0,
+        pressure: 0,
+        clientX: 160,
+        clientY: 240,
+      });
+      nowVal = 1160;
+      dispatchPointer(liveCanvas, 'pointerdown', {
+        pointerId: 1,
+        pointerType: 'pen',
+        button: 0,
+        buttons: 1,
+        pressure: 0.4,
+        clientX: 160,
+        clientY: 240,
+      });
+      nowVal = 1200;
+      dispatchPointer(liveCanvas, 'pointerup', {
+        pointerId: 1,
+        pointerType: 'pen',
+        button: 0,
+        buttons: 0,
+        pressure: 0,
+        clientX: 160,
+        clientY: 240,
+      });
+    });
+
+    expect(eraseSpy).toHaveBeenCalledTimes(1);
+    expect(eraseSpy).toHaveBeenLastCalledWith('pg_spen_test', []);
+    expect(commitSpy).not.toHaveBeenCalled();
+
+    // Case 2: hover-armed -> pointerdown arrives with pressure=0 on touch-down -> enters erase immediately
+    eraseSpy.mockClear();
+    commitSpy.mockClear();
+    nowVal = 2000;
+    act(() => {
+      dispatchPointer(liveCanvas, 'pointermove', {
+        pointerId: 2,
+        pointerType: 'pen',
+        button: -1,
+        buttons: 1,
+        pressure: 0,
+        clientX: 160,
+        clientY: 240,
+      });
+      nowVal = 2040;
+      dispatchPointer(liveCanvas, 'pointerdown', {
+        pointerId: 2,
+        pointerType: 'pen',
+        button: 0,
+        buttons: 1,
+        pressure: 0,
+        clientX: 160,
+        clientY: 240,
+      });
+      nowVal = 2080;
+      dispatchPointer(liveCanvas, 'pointerup', {
+        pointerId: 2,
+        pointerType: 'pen',
+        button: 0,
+        buttons: 0,
+        pressure: 0,
+        clientX: 160,
+        clientY: 240,
+      });
+    });
+
+    expect(eraseSpy).toHaveBeenCalledTimes(1);
+    expect(commitSpy).not.toHaveBeenCalled();
+  });
+
+  it('PageCanvas batches coalesced eraser redraws cleanly via requestAnimationFrame', () => {
+    const stroke1: Stroke = {
+      id: 'stk_batch_1',
+      tool: 'fountain',
+      color: '#1e293b',
+      size: 4,
+      opacity: 1,
+      points: [
+        { x: 0.1, y: 0.25, p: 0.5, t: 0 },
+        { x: 0.3, y: 0.25, p: 0.5, t: 10 },
+      ],
+      bbox: [0.09, 0.24, 0.31, 0.26],
+    };
+    const stroke2: Stroke = {
+      id: 'stk_batch_2',
+      tool: 'fountain',
+      color: '#1e293b',
+      size: 4,
+      opacity: 1,
+      points: [
+        { x: 0.4, y: 0.25, p: 0.5, t: 0 },
+        { x: 0.7, y: 0.25, p: 0.5, t: 10 },
+      ],
+      bbox: [0.39, 0.24, 0.71, 0.26],
+    };
+
+    const clearRectSpy = vi.fn();
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => {
+      const base = createCanvas2dStub(arcSpy) as unknown as Record<string, unknown>;
+      return new Proxy(base, {
+        get(target, prop) {
+          if (prop === 'clearRect') return clearRectSpy;
+          if (prop in target) return target[prop as string];
+          return () => undefined;
+        },
+        set(target, prop, value) {
+          target[prop as string] = value;
+          return true;
+        },
+      }) as unknown as CanvasRenderingContext2D;
+    });
+
+    const rafQueue: FrameRequestCallback[] = [];
+    const rafSpy = vi
+      .spyOn(window, 'requestAnimationFrame')
+      .mockImplementation((cb: FrameRequestCallback) => {
+        rafQueue.push(cb);
+        return rafQueue.length;
+      });
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => undefined);
+
+    const eraseSpy = vi.fn();
+    act(() => {
+      renderPageCanvasElement(root, {
+        activeTool: 'eraser',
+        eraserMode: 'stroke',
+        eraserSize: 24,
+        strokes: [stroke1, stroke2],
+        onEraseStrokes: eraseSpy,
+      });
+    });
+
+    clearRectSpy.mockClear();
+    rafSpy.mockClear();
+    rafQueue.length = 0;
+
+    const liveCanvas = container.querySelector('.page-layer-active')!;
+    act(() => {
+      dispatchPointer(liveCanvas, 'pointerdown', {
+        pointerId: 1,
+        pointerType: 'pen',
+        button: 0,
+        buttons: 1,
+        pressure: 0.5,
+        clientX: 20,
+        clientY: 40,
+      });
+      // One pointermove containing 4 coalesced samples hitting both strokes
+      dispatchPointer(liveCanvas, 'pointermove', {
+        pointerId: 1,
+        pointerType: 'pen',
+        button: -1,
+        buttons: 1,
+        pressure: 0.5,
+        clientX: 240,
+        clientY: 150,
+        coalescedEvents: [
+          { clientX: 80, clientY: 150 },
+          { clientX: 120, clientY: 150 },
+          { clientX: 200, clientY: 150 },
+          { clientX: 240, clientY: 150 },
+        ],
+      });
+    });
+
+    // Should queue only 1 rAF rather than redrawing ink canvas 4 times synchronously
+    expect(rafSpy).toHaveBeenCalledTimes(1);
+    expect(clearRectSpy).toHaveBeenCalledTimes(2); // 2 drawEraserCursor calls (down + move), 0 ink redraws yet
+
+    act(() => {
+      const cb = rafQueue.shift();
+      cb?.(16);
+    });
+    expect(clearRectSpy).toHaveBeenCalledTimes(3); // Ink preview redrawn once on rAF flush
+
+    act(() => {
+      dispatchPointer(liveCanvas, 'pointerup', {
+        pointerId: 1,
+        pointerType: 'pen',
+        button: 0,
+        buttons: 0,
+        pressure: 0,
+        clientX: 240,
+        clientY: 150,
+      });
+    });
+
+    expect(eraseSpy).toHaveBeenCalledTimes(1);
+    expect(eraseSpy).toHaveBeenLastCalledWith('pg_spen_test', []);
+  });
+
+  it('navigates PDF hyperlinks cleanly via pen/eraser/touch long-press without element ring conflict, and 1-taps in hand mode', async () => {
+    const sampleLink = {
+      id: 'lnk_1',
+      x: 0.2,
+      y: 0.2,
+      w: 0.3,
+      h: 0.1,
+      targetPdfPageNumber: 3,
+    };
+    const separateImg: ImageElement = {
+      id: 'el_img_separate',
+      kind: 'image',
+      x: 0.2,
+      y: 0.6,
+      w: 0.3,
+      h: 0.2,
+      rotation: 0,
+      dataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+    };
+
+    vi.spyOn(pdfLoader, 'extractPdfLinks').mockResolvedValue([sampleLink]);
+    vi.spyOn(pdfLoader, 'renderPdfPageToCanvas').mockResolvedValue(
+      {} as Awaited<ReturnType<typeof pdfLoader.renderPdfPageToCanvas>>,
+    );
+
+    const navigateSpy = vi.fn();
+    const holdSpy = vi.fn();
+    const selectSpy = vi.fn();
+    const pdfPageRef: PageRef = { ...SAMPLE_PAGE_REF, sourceType: 'pdf', pdfPageNumber: 1 };
+    const fakeDoc = {} as unknown as PDFDocumentProxy;
+
+    vi.useFakeTimers();
+    try {
+      // 1. Fountain pen long-press on PDF link emits kind='link' hold ring & navigates
+      await act(async () => {
+        renderPageCanvasElement(root, {
+          pageRef: pdfPageRef,
+          pdfDoc: fakeDoc,
+          activeTool: 'fountain',
+          palmRejection: true,
+          elements: [separateImg],
+          onNavigateLink: navigateSpy,
+          onLinkHoldStateChange: holdSpy,
+          onSelectElement: selectSpy,
+        });
+      });
+
+      const liveCanvas = container.querySelector('.page-layer-active')!;
+      act(() => {
+        dispatchPointer(liveCanvas, 'pointerdown', {
+          pointerId: 1,
+          pointerType: 'pen',
+          button: 0,
+          buttons: 1,
+          pressure: 0.4,
+          clientX: 140,
+          clientY: 150,
+        });
+        vi.advanceTimersByTime(450);
+      });
+
+      expect(holdSpy).toHaveBeenCalledWith({ x: 140, y: 150, kind: 'link' });
+      expect(navigateSpy).toHaveBeenCalledWith(sampleLink, pdfPageRef.pageId);
+      expect(holdSpy).toHaveBeenLastCalledWith(null);
+
+      // Clean lift
+      act(() => {
+        dispatchPointer(liveCanvas, 'pointerup', {
+          pointerId: 1,
+          pointerType: 'pen',
+          button: 0,
+          buttons: 0,
+          pressure: 0,
+          clientX: 140,
+          clientY: 150,
+        });
+      });
+
+      // 2. Palm-rejected finger long-press on PDF link navigates; hold on element emits kind='element'
+      navigateSpy.mockClear();
+      holdSpy.mockClear();
+      act(() => {
+        dispatchPointer(liveCanvas, 'pointerdown', {
+          pointerId: 8,
+          pointerType: 'touch',
+          button: 0,
+          buttons: 1,
+          pressure: 0.2,
+          clientX: 140,
+          clientY: 150,
+        });
+        vi.advanceTimersByTime(450);
+      });
+      expect(holdSpy).toHaveBeenCalledWith({ x: 140, y: 150, kind: 'link' });
+      expect(navigateSpy).toHaveBeenCalledTimes(1);
+
+      act(() => {
+        dispatchPointer(liveCanvas, 'pointerup', {
+          pointerId: 8,
+          pointerType: 'touch',
+          button: 0,
+          buttons: 0,
+          pressure: 0,
+          clientX: 140,
+          clientY: 150,
+        });
+      });
+
+      // Element hold emits kind='element'
+      holdSpy.mockClear();
+      selectSpy.mockClear();
+      act(() => {
+        dispatchPointer(liveCanvas, 'pointerdown', {
+          pointerId: 9,
+          pointerType: 'touch',
+          button: 0,
+          buttons: 1,
+          pressure: 0.2,
+          clientX: 140,
+          clientY: 400,
+        });
+        vi.advanceTimersByTime(450);
+      });
+      expect(holdSpy).toHaveBeenCalledWith({ x: 140, y: 400, kind: 'element' });
+      expect(selectSpy).toHaveBeenCalledWith('el_img_separate');
+      act(() => {
+        dispatchPointer(liveCanvas, 'pointerup', {
+          pointerId: 9,
+          pointerType: 'touch',
+          button: 0,
+          buttons: 0,
+          pressure: 0,
+          clientX: 140,
+          clientY: 400,
+        });
+      });
+
+      // 3. Hand tool mode allows 1-tap click on .pdf-link-hotspot
+      navigateSpy.mockClear();
+      await act(async () => {
+        renderPageCanvasElement(root, {
+          pageRef: pdfPageRef,
+          pdfDoc: fakeDoc,
+          activeTool: 'hand',
+          readOnlyMode: false,
+          elements: [separateImg],
+          onNavigateLink: navigateSpy,
+        });
+      });
+
+      const hotspot = container.querySelector('.pdf-link-hotspot') as HTMLButtonElement;
+      expect(hotspot).not.toBeNull();
+      act(() => {
+        hotspot.click();
+      });
+      expect(navigateSpy).toHaveBeenCalledWith(sampleLink, pdfPageRef.pageId);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

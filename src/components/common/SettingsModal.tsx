@@ -56,6 +56,7 @@ export function SettingsModal() {
   const [lastDown, setLastDown] = useState<LastDownProbe | null>(null);
   const [eventLog, setEventLog] = useState<{ id: number; summary: string }[]>([]);
   const logSeqRef = useRef(0);
+  const prevEventTsRef = useRef<number>(0);
   const prevTransitionRef = useRef<{
     pointerType: string;
     buttons: number;
@@ -97,10 +98,13 @@ export function SettingsModal() {
       prev.hasPressure !== hasPressure;
 
     if (eventName !== 'move' || transitioned) {
+      const nowTs = Math.round(performance.now());
+      const deltaMs = prevEventTsRef.current > 0 ? Math.max(0, nowTs - prevEventTsRef.current) : 0;
+      prevEventTsRef.current = nowTs;
       prevTransitionRef.current = { pointerType, buttons: native.buttons, hasPressure };
       logSeqRef.current += 1;
-      const summary = `${eventName.padEnd(6, ' ')} ${pointerType} btn=${native.button} btns=${native.buttons} p=${native.pressure.toFixed(2)} (${statusLabel})`;
-      setEventLog((curr) => [{ id: logSeqRef.current, summary }, ...curr].slice(0, 5));
+      const summary = `${eventName.padEnd(6, ' ')} id=${native.pointerId} +${deltaMs}ms ${pointerType} btn=${native.button} btns=${native.buttons} p=${native.pressure.toFixed(2)} (${statusLabel})`;
+      setEventLog((curr) => [{ id: logSeqRef.current, summary }, ...curr].slice(0, 8));
     }
   };
 

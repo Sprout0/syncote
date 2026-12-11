@@ -9,8 +9,8 @@ export interface PointerSample {
 
 export const SPEN_HOVER_COOLDOWN_AFTER_STROKE_MS = 120;
 export const SPEN_HOVER_CONTACT_ARM_MS = 3000;
-export const SPEN_HOVER_LEAVE_GRACE_MS = 500;
-export const SPEN_HOVER_RELEASE_GRACE_MS = 220;
+export const SPEN_HOVER_LEAVE_GRACE_MS = 900;
+export const SPEN_HOVER_RELEASE_GRACE_MS = 350;
 
 export function isSPenSideButtonEraser(
   e: Pick<PointerEvent, 'pointerType' | 'button' | 'buttons'>,
@@ -91,9 +91,7 @@ export function markSPenHoverLeave(
 /** Whether a pen touch-down right now should be treated as contact-erase. */
 export function isSPenContactArmed(state: SPenHoverState, now: number): boolean {
   if (state.active) return true;
-  if (now > state.armedUntil) return false;
-  // Button-release grace only bridges quick 0-button transition frames (< 40ms)
-  return state.releasedAt === 0 || now - state.releasedAt < 40;
+  return state.armedUntil > 0 && now <= state.armedUntil;
 }
 
 export type SPenHoverStepAction =
@@ -246,6 +244,8 @@ export function stepSPenHoverMove(
         ...state,
         active: false,
         erasing: false,
+        startX: e.clientX,
+        startY: e.clientY,
         armedUntil: now + SPEN_HOVER_RELEASE_GRACE_MS,
         releasedAt: now,
         movedPx: 0,
@@ -256,7 +256,10 @@ export function stepSPenHoverMove(
 
   if (
     state.armedUntil > 0 &&
-    (now > state.armedUntil || (state.releasedAt > 0 && now - state.releasedAt >= 40))
+    (now > state.armedUntil ||
+      (state.releasedAt > 0 &&
+        (now - state.releasedAt >= 250 ||
+          Math.hypot(e.clientX - state.startX, e.clientY - state.startY) >= 18)))
   ) {
     return {
       nextState: {
@@ -302,7 +305,7 @@ export function extractCoalescedSamples(e: PointerEvent): PointerSample[] {
 }
 
 export const LONG_PRESS_LINK_MS = 420;
-export const LONG_PRESS_MAX_DRIFT_PX = 8;
+export const LONG_PRESS_MAX_DRIFT_PX = 12;
 
 export function hasExceededLongPressDrift(
   startX: number,

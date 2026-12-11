@@ -93,7 +93,11 @@ export function EditorView({ notebook }: EditorViewProps) {
   const [outline, setOutline] = useState<PdfOutlineItem[]>([]);
   const [viewportWidth, setViewportWidth] = useState<number>(920);
   const [exporting, setExporting] = useState(false);
-  const [linkHoldPos, setLinkHoldPos] = useState<{ x: number; y: number } | null>(null);
+  const [linkHoldPos, setLinkHoldPos] = useState<{
+    x: number;
+    y: number;
+    kind: 'link' | 'element';
+  } | null>(null);
 
   const touchesRef = useRef<Map<number, TouchTrack>>(new Map());
   const activePenIdsRef = useRef<Set<number>>(new Set());
@@ -102,6 +106,8 @@ export function EditorView({ notebook }: EditorViewProps) {
   const pinchStartDistRef = useRef<number | null>(null);
   const pinchStartZoomRef = useRef<number>(1);
   const panPrevRef = useRef<{ x: number; y: number } | null>(null);
+  const panStartRef = useRef<{ x: number; y: number } | null>(null);
+  const panActiveRef = useRef(false);
 
   useEffect(() => {
     const handleWindowPointerEnd = (e: PointerEvent) => {
@@ -115,6 +121,8 @@ export function EditorView({ notebook }: EditorViewProps) {
         if (touchesRef.current.size === 0) {
           pinchStartDistRef.current = null;
           panPrevRef.current = null;
+          panStartRef.current = null;
+          panActiveRef.current = false;
         }
       }
     };
@@ -342,6 +350,8 @@ export function EditorView({ notebook }: EditorViewProps) {
       activePenIdsRef.current.add(e.pointerId);
       lastPenHoverTsRef.current = now;
       panPrevRef.current = null;
+      panStartRef.current = null;
+      panActiveRef.current = false;
       return;
     }
     if (e.pointerType !== 'touch') return;
@@ -381,8 +391,12 @@ export function EditorView({ notebook }: EditorViewProps) {
       !penNearby
     ) {
       panPrevRef.current = { x: e.clientX, y: e.clientY };
+      panStartRef.current = { x: e.clientX, y: e.clientY };
+      panActiveRef.current = false;
     } else if (count === 2) {
       panPrevRef.current = null;
+      panStartRef.current = null;
+      panActiveRef.current = false;
       const pts = Array.from(touchesRef.current.values());
       if (pts.length >= 2) {
         pinchStartDistRef.current = getTouchDistance(
@@ -399,6 +413,8 @@ export function EditorView({ notebook }: EditorViewProps) {
     if (e.pointerType === 'pen') {
       lastPenHoverTsRef.current = now;
       panPrevRef.current = null;
+      panStartRef.current = null;
+      panActiveRef.current = false;
       return;
     }
     if (e.pointerType !== 'touch') return;
@@ -433,8 +449,20 @@ export function EditorView({ notebook }: EditorViewProps) {
       activeTool !== 'hand' &&
       !penNearby &&
       panPrevRef.current &&
+      panStartRef.current &&
       viewportRef.current
     ) {
+      if (!panActiveRef.current) {
+        if (
+          Math.hypot(
+            e.clientX - panStartRef.current.x,
+            e.clientY - panStartRef.current.y,
+          ) <= 6
+        ) {
+          return;
+        }
+        panActiveRef.current = true;
+      }
       const dx = e.clientX - panPrevRef.current.x;
       const dy = e.clientY - panPrevRef.current.y;
       viewportRef.current.scrollLeft -= dx;
@@ -477,6 +505,8 @@ export function EditorView({ notebook }: EditorViewProps) {
       maxTouchCountRef.current = 0;
       pinchStartDistRef.current = null;
       panPrevRef.current = null;
+      panStartRef.current = null;
+      panActiveRef.current = false;
     }
   };
 
@@ -619,6 +649,7 @@ export function EditorView({ notebook }: EditorViewProps) {
           className={`canvas-viewport ${isWritingActive ? 'is-writing' : ''} ${
             zoomWindowOpen ? 'has-zoom-dock' : ''
           }`}
+          onContextMenu={(e) => e.preventDefault()}
           onPointerDown={handleViewportPointerDown}
           onPointerMove={handleViewportPointerMove}
           onPointerUp={(e) => handleViewportPointerEnd(e, false)}
@@ -816,7 +847,7 @@ export function EditorView({ notebook }: EditorViewProps) {
 
       {linkHoldPos && (
         <svg
-          className="link-hold-ring"
+          className={`link-hold-ring ${linkHoldPos.kind === 'element' ? 'is-element' : 'is-link'}`}
           style={{ left: linkHoldPos.x, top: linkHoldPos.y }}
           viewBox="0 0 40 40"
         >

@@ -87,23 +87,47 @@ export function applyStrokeEraser(
   return { strokes: next, changed };
 }
 
-function subdividePointsForPartialErase(points: StrokePoint[], maxStep = 0.008): StrokePoint[] {
+function subdivideNearEraser(
+  points: StrokePoint[],
+  xNorm: number,
+  yNorm: number,
+  effectiveRadius: number,
+): StrokePoint[] {
   if (points.length <= 1) return points.slice();
+  const maxStep = Math.min(0.008, Math.max(0.0015, effectiveRadius * 0.5));
+  const pad = effectiveRadius + 0.002;
+  const boxMinX = xNorm - pad;
+  const boxMaxX = xNorm + pad;
+  const boxMinY = yNorm - pad;
+  const boxMaxY = yNorm + pad;
+
   const out: StrokePoint[] = [points[0]];
   for (let i = 1; i < points.length; i += 1) {
     const prev = points[i - 1];
     const curr = points[i];
-    const dist = Math.hypot(curr.x - prev.x, curr.y - prev.y);
-    if (dist > maxStep) {
-      const steps = Math.min(64, Math.ceil(dist / maxStep));
-      for (let s = 1; s < steps; s += 1) {
-        const ratio = s / steps;
-        out.push({
-          x: prev.x + (curr.x - prev.x) * ratio,
-          y: prev.y + (curr.y - prev.y) * ratio,
-          p: prev.p + (curr.p - prev.p) * ratio,
-          t: Math.round(prev.t + (curr.t - prev.t) * ratio),
-        });
+    const segMinX = Math.min(prev.x, curr.x);
+    const segMaxX = Math.max(prev.x, curr.x);
+    const segMinY = Math.min(prev.y, curr.y);
+    const segMaxY = Math.max(prev.y, curr.y);
+    const overlaps =
+      segMaxX >= boxMinX &&
+      segMinX <= boxMaxX &&
+      segMaxY >= boxMinY &&
+      segMinY <= boxMaxY;
+
+    if (overlaps) {
+      const dist = Math.hypot(curr.x - prev.x, curr.y - prev.y);
+      if (dist > maxStep) {
+        const steps = Math.min(128, Math.ceil(dist / maxStep));
+        for (let s = 1; s < steps; s += 1) {
+          const ratio = s / steps;
+          out.push({
+            x: prev.x + (curr.x - prev.x) * ratio,
+            y: prev.y + (curr.y - prev.y) * ratio,
+            p: prev.p + (curr.p - prev.p) * ratio,
+            t: Math.round(prev.t + (curr.t - prev.t) * ratio),
+          });
+        }
       }
     }
     out.push(curr);
@@ -138,8 +162,8 @@ export function applyPartialEraser(
         ? snapPointsToStraightLine(stroke.points)
         : stroke.points;
 
-    const densePoints = subdividePointsForPartialErase(basePoints);
     const effectiveRadius = radiusNorm + Math.max(0.001, (stroke.size / 1000) * 0.25);
+    const densePoints = subdivideNearEraser(basePoints, xNorm, yNorm, effectiveRadius);
     const rSq = effectiveRadius * effectiveRadius;
 
     let currentSegment: StrokePoint[] = [];

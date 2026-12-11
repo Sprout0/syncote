@@ -1,6 +1,7 @@
 import { PDFDocument } from 'pdf-lib';
 import { describe, expect, it } from 'vitest';
 import { buildSequentialDateMap, parseDateFromText } from '../engine/dateDetect.ts';
+import { applyPartialEraser } from '../engine/eraser.ts';
 import {
   SPEN_HOVER_LEAVE_GRACE_MS,
   createInitialSPenHoverState,
@@ -21,6 +22,7 @@ import {
   type PageElement,
   type PageRef,
   type StickerElement,
+  type Stroke,
   type TextElement,
 } from '../types/schema.ts';
 
@@ -190,7 +192,7 @@ describe('dateDetect, S Pen barrel button & elements PDF export', () => {
     expect(step.nextState.active).toBe(true);
     expect(step.nextState.erasing).toBe(false);
 
-    // Release button -> disarms with a short transition grace, then clears on next idle hover frame
+    // Release button -> bridges short stationary transitions (<250ms, <18px), clears once moved >=18px or elapsed >=250ms
     step = stepSPenHoverMove(
       step.nextState,
       { pointerType: 'pen', button: -1, buttons: 0, pressure: 0, clientX: 165, clientY: 100 },
@@ -200,13 +202,24 @@ describe('dateDetect, S Pen barrel button & elements PDF export', () => {
     expect(step.action.kind).toBe('none');
     expect(step.nextState.active).toBe(false);
     expect(step.nextState.releasedAt).toBe(2220);
-    expect(isSPenContactArmed(step.nextState, 2240)).toBe(true);
-    expect(isSPenContactArmed(step.nextState, 2270)).toBe(false);
+    expect(isSPenContactArmed(step.nextState, 2340)).toBe(true);
+    expect(isSPenContactArmed(step.nextState, 2600)).toBe(false);
+
+    // Moving >= 18px while released clears early
+    const movedDisarm = stepSPenHoverMove(
+      step.nextState,
+      { pointerType: 'pen', button: -1, buttons: 0, pressure: 0, clientX: 190, clientY: 100 },
+      'contact-erase',
+      2260,
+    );
+    expect(movedDisarm.nextState.armedUntil).toBe(0);
+
+    // Or waiting >= 250ms stationary while released clears early
     step = stepSPenHoverMove(
       step.nextState,
       { pointerType: 'pen', button: -1, buttons: 0, pressure: 0, clientX: 165, clientY: 100 },
       'contact-erase',
-      2270,
+      2480,
     );
     expect(step.nextState.armedUntil).toBe(0);
 
@@ -340,7 +353,7 @@ describe('dateDetect, S Pen barrel button & elements PDF export', () => {
     expect(contactLeave.nextState.armedUntil).toBe(1000 + SPEN_HOVER_LEAVE_GRACE_MS);
     expect(contactLeave.nextState.releasedAt).toBe(0);
     expect(isSPenContactArmed(contactLeave.nextState, 1200)).toBe(true);
-    expect(isSPenContactArmed(contactLeave.nextState, 1600)).toBe(false);
+    expect(isSPenContactArmed(contactLeave.nextState, 1950)).toBe(false);
 
     const toggleLeave = markSPenHoverLeave(armedHover, 'toggle', 1000);
     expect(toggleLeave.nextState.active).toBe(false);
@@ -459,5 +472,31 @@ describe('dateDetect, S Pen barrel button & elements PDF export', () => {
       cssHeight: 1000,
     });
     expect(minText).toEqual({ w: 0.06, h: 0.03 });
+  });
+
+  it('applyPartialEraser localizes subdivision near eraser and cleanly splits at small radii', () => {
+    const longStroke: Stroke = {
+      id: 'stk_partial_local',
+      tool: 'fountain',
+      color: '#1e293b',
+      size: 2,
+      opacity: 1,
+      points: [
+        { x: 0.05, y: 0.5, p: 0.5, t: 0 },
+        { x: 0.4, y: 0.5, p: 0.5, t: 10 },
+        { x: 0.6, y: 0.5, p: 0.5, t: 20 },
+        { x: 0.95, y: 0.5, p: 0.5, t: 30 },
+      ],
+      bbox: [0.04, 0.49, 0.96, 0.51],
+    };
+
+    const res = applyPartialEraser([longStroke], 0.5, 0.5, 0.002, false);
+    expect(res.changed).toBe(true);
+    expect(res.strokes.length).toBe(2);
+    // Far-away outer segments must not be bloated with subdivision points
+    expect(res.strokes[0].points[0].x).toBe(0.05);
+    expect(res.strokes[1].points[res.strokes[1].points.length - 1].x).toBe(0.95);
+    expect(res.strokes[0].bbox[2]).toBeLessThan(0.51);
+    expect(res.strokes[1].bbox[0]).toBeGreaterThan(0.49);
   });
 });

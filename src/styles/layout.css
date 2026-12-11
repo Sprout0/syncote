@@ -255,3 +255,12 @@ button:disabled {
   stroke: rgba(37, 99, 235, 0.28);
   stroke-width: 2;
 }
+
+.link-hold-ring.is-element circle.progress {
+  stroke: #d97706;
+}
+
+.link-hold-ring.is-element circle.track {
+  fill: rgba(217, 119, 6, 0.12);
+  stroke: rgba(217, 119, 6, 0.32);
+}
