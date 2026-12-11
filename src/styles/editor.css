@@ -449,6 +449,48 @@
   background: var(--bg-surface-elevated);
 }
 
+.spen-oneshot-pill {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 46;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: calc(100% - 32px);
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--radius-full);
+  background: var(--bg-surface);
+  border: 1px solid rgba(225, 29, 72, 0.36);
+  box-shadow: var(--popover-shadow);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.spen-oneshot-pill:hover {
+  background: var(--bg-surface-elevated);
+}
+
+.spen-oneshot-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #e11d48;
+  flex-shrink: 0;
+}
+
+.spen-oneshot-cancel {
+  color: #e11d48;
+  font-size: 11.5px;
+  font-weight: 700;
+  padding-left: 6px;
+  border-left: 1px solid var(--border-subtle);
+}
+
 /* Page Drawer (Thumbnails / Bookmarks / Outline) */
 .page-drawer {
   width: 288px;

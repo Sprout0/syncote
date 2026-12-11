@@ -99,7 +99,8 @@ export type SPenHoverStepAction =
   | { kind: 'erase-start' }
   | { kind: 'erase-move' }
   | { kind: 'erase-end'; commit: boolean }
-  | { kind: 'toggle-eraser' };
+  | { kind: 'toggle-eraser' }
+  | { kind: 'toggle-one-shot' };
 
 export function stepSPenHoverMove(
   state: SPenHoverState,
@@ -129,7 +130,9 @@ export function stepSPenHoverMove(
     isSPenHoverButtonSignal(e) ||
     (e.pointerType === 'pen' && isSPenSideButtonEraser(e) && e.buttons > 0);
 
-  if (mode === 'toggle') {
+  if (mode === 'toggle' || mode === 'one-shot') {
+    const triggerAction: SPenHoverStepAction =
+      mode === 'one-shot' ? { kind: 'toggle-one-shot' } : { kind: 'toggle-eraser' };
     if (isHoverBtn) {
       if (!state.active) {
         if (
@@ -151,7 +154,7 @@ export function stepSPenHoverMove(
             armedUntil: 0,
             releasedAt: 0,
           },
-          action: { kind: 'toggle-eraser' },
+          action: triggerAction,
         };
       }
       return { nextState: state, action: { kind: 'none' } };

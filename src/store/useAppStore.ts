@@ -134,6 +134,7 @@ export interface AppState {
   // Tooling & settings
   activeTool: ActiveTool;
   lastPenTool: PenKind;
+  sPenOneShotArmed: boolean;
   settings: AppSettings;
 
   // Actions
@@ -231,6 +232,8 @@ export interface AppState {
   // Tool & preferences actions
   setActiveTool: (tool: ActiveTool) => void;
   toggleEraserWithSPen: () => void;
+  toggleSPenOneShot: () => void;
+  setSPenOneShotArmed: (armed: boolean) => void;
   updatePenConfig: (pen: PenKind, patch: Partial<AppSettings['penConfigs'][PenKind]>) => void;
   setEraserMode: (mode: EraserMode) => void;
   setEraserSize: (size: number) => void;
@@ -327,6 +330,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   activeTool: 'fountain',
   lastPenTool: 'fountain',
+  sPenOneShotArmed: false,
   settings: DEFAULT_SETTINGS,
 
   initApp: async () => {
@@ -506,6 +510,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       selectedElementId: null,
       pendingCropFile: null,
       recropTarget: null,
+      sPenOneShotArmed: false,
     });
   },
 
@@ -617,12 +622,13 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   setReadOnlyMode: (readOnlyMode) =>
-    set({
+    set((s) => ({
       readOnlyMode,
       lassoSelection: null,
       editingTextId: null,
       selectedElementId: null,
-    }),
+      sPenOneShotArmed: readOnlyMode ? false : s.sPenOneShotArmed,
+    })),
 
   setPageDrawerOpen: (pageDrawerOpen) =>
     set((s) => ({
@@ -1070,6 +1076,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       activeTool,
       lastPenTool: isPenKind(activeTool) ? activeTool : s.lastPenTool,
       readOnlyMode: false,
+      sPenOneShotArmed: false,
       lassoSelection: activeTool === 'lasso' ? s.lassoSelection : null,
       editingTextId: activeTool === 'text' ? s.editingTextId : null,
     })),
@@ -1088,6 +1095,22 @@ export const useAppStore = create<AppState>((set, get) => ({
       get().showToast('S펜 버튼: 지우개로 전환');
     }
   },
+
+  toggleSPenOneShot: () => {
+    if (get().activeTool === 'eraser') {
+      set({ sPenOneShotArmed: false });
+      return;
+    }
+    const next = !get().sPenOneShotArmed;
+    set({ sPenOneShotArmed: next });
+    get().showToast(
+      next
+        ? 'S펜 1회 지우기 대기 — 문지르면 자동으로 펜으로 복귀합니다'
+        : 'S펜 1회 지우기 취소',
+    );
+  },
+
+  setSPenOneShotArmed: (sPenOneShotArmed) => set({ sPenOneShotArmed }),
 
   updatePenConfig: (pen, patch) => {
     const normalizedPatch = { ...patch };
@@ -1130,6 +1153,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   setSPenButtonAction: (sPenButtonAction) => {
+    set({ sPenOneShotArmed: false });
     updateSettingsAndPersist(get, set, (prev) => ({ ...prev, sPenButtonAction }));
   },
 
@@ -1154,7 +1178,12 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   applyPenFavorite: (fav) => {
-    set({ activeTool: fav.tool, lastPenTool: fav.tool, readOnlyMode: false });
+    set({
+      activeTool: fav.tool,
+      lastPenTool: fav.tool,
+      readOnlyMode: false,
+      sPenOneShotArmed: false,
+    });
     updateSettingsAndPersist(get, set, (prev) => ({
       ...prev,
       straightLineHighlighter:

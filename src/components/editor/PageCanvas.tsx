@@ -4,6 +4,7 @@ import { applyPartialEraser, applyStrokeEraser } from '../../engine/eraser.ts';
 import {
   LONG_PRESS_LINK_MS,
   SPEN_HOVER_CONTACT_ARM_MS,
+  SPEN_HOVER_COOLDOWN_AFTER_STROKE_MS,
   SPEN_HOVER_LEAVE_GRACE_MS,
   createInitialSPenHoverState,
   extractCoalescedSamples,
@@ -65,6 +66,7 @@ interface PageCanvasProps {
   straightLineHighlighter: boolean;
   shapeSnapEnabled: boolean;
   sPenButtonAction: SPenButtonAction;
+  sPenOneShotArmed?: boolean;
   tapeColor: string;
   tapePattern: TapePattern;
   textDefaults: TextDefaultsConfig;
@@ -82,6 +84,8 @@ interface PageCanvasProps {
   onCommitStroke: (pageId: string, stroke: Stroke) => void;
   onEraseStrokes: (pageId: string, nextStrokes: Stroke[]) => void;
   onToggleSPenEraser: () => void;
+  onToggleSPenOneShot?: () => void;
+  onConsumeSPenOneShot?: () => void;
   onApplyPageSnapshot: (
     pageId: string,
     nextStrokes: Stroke[],
@@ -131,6 +135,7 @@ export function PageCanvas({
   straightLineHighlighter,
   shapeSnapEnabled,
   sPenButtonAction,
+  sPenOneShotArmed = false,
   tapeColor,
   tapePattern,
   textDefaults,
@@ -148,6 +153,8 @@ export function PageCanvas({
   onCommitStroke,
   onEraseStrokes,
   onToggleSPenEraser,
+  onToggleSPenOneShot,
+  onConsumeSPenOneShot,
   onApplyPageSnapshot,
   onAddElement,
   onUpdateElement,
@@ -185,6 +192,18 @@ export function PageCanvas({
   const pointerIdRef = useRef<number | null>(null);
   const activePointerTypeRef = useRef<string | null>(null);
   const sPenHoverRef = useRef<SPenHoverState>(createInitialSPenHoverState());
+  const touchEraseRef = useRef<{ touchId: number } | null>(null);
+  const contactTouchBridgeRef = useRef<{
+    strokes: Stroke[];
+    pageId: string;
+    runEraserAt: (xNorm: number, yNorm: number) => boolean;
+    scheduleErasePreviewRedraw: () => void;
+    cancelErasePreviewRedraw: () => void;
+    drawLiveStroke: (stroke: Stroke | null) => void;
+    drawEraserCursor: (xPx: number, yPx: number, activeErasing: boolean) => void;
+    redrawWorkingStrokesPreview: (list: Stroke[]) => void;
+    onEraseStrokes: (pageId: string, nextStrokes: Stroke[]) => void;
+  } | null>(null);
   const modeRef = useRef<'draw' | 'erase' | 'lasso' | 'tape' | 'element-press' | null>(null);
   const activeStrokeRef = useRef<Stroke | null>(null);
   const strokeStartTimeRef = useRef<number>(0);
@@ -594,6 +613,136 @@ export function PageCanvas({
     return result.changed;
   };
 
+  useEffect(() => {
+    contactTouchBridgeRef.current = {
+      strokes,
+      pageId: pageRef.pageId,
+      runEraserAt,
+      scheduleErasePreviewRedraw,
+      cancelErasePreviewRedraw,
+      drawLiveStroke,
+      drawEraserCursor,
+      redrawWorkingStrokesPreview,
+      onEraseStrokes,
+    };
+  });
+
+  useEffect(() => {
+    const live = liveCanvasRef.current;
+    if (!live || sPenButtonAction !== 'contact-erase' || readOnlyMode || activeTool === 'hand') {
+      touchEraseRef.current = null;
+      return;
+    }
+
+    const findTrackedTouch = (list: TouchList, id: number): Touch | null => {
+      for (let i = 0; i < list.length; i += 1) {
+        const item = list.item(i);
+        if (item && item.identifier === id) return item;
+      }
+      return null;
+    };
+
+    const onTouchStart = (ev: TouchEvent) => {
+      if (
+        pointerIdRef.current !== null ||
+        touchEraseRef.current !== null ||
+        ev.touches.length !== 1
+      ) {
+        return;
+      }
+      const touch = ev.touches.item(0);
+      if (!touch) return;
+      const touchType = (touch as Touch & { touchType?: string }).touchType;
+      if (touchType === 'direct') return;
+      if (!isSPenContactArmed(sPenHoverRef.current, performance.now())) return;
+      const bridge = contactTouchBridgeRef.current;
+      if (!bridge) return;
+
+      ev.preventDefault();
+      touchEraseRef.current = { touchId: touch.identifier };
+      sPenHoverRef.current = {
+        ...createInitialSPenHoverState(),
+        lastPenUpTs: 0,
+      };
+      workingStrokesRef.current = bridge.strokes.slice();
+      eraseChangedRef.current = false;
+      strokeStartTimeRef.current = performance.now();
+
+      const rect = live.getBoundingClientRect();
+      const pt = normalizePointToPage(
+        touch.clientX,
+        touch.clientY,
+        rect,
+        0.5,
+        strokeStartTimeRef.current,
+      );
+      if (bridge.runEraserAt(pt.x, pt.y)) {
+        bridge.scheduleErasePreviewRedraw();
+      }
+      bridge.drawEraserCursor(touch.clientX - rect.left, touch.clientY - rect.top, true);
+    };
+
+    const onTouchMove = (ev: TouchEvent) => {
+      const tracked = touchEraseRef.current;
+      if (!tracked) return;
+      const touch =
+        findTrackedTouch(ev.touches, tracked.touchId) ??
+        findTrackedTouch(ev.changedTouches, tracked.touchId);
+      if (!touch) return;
+      const bridge = contactTouchBridgeRef.current;
+      if (!bridge) return;
+
+      ev.preventDefault();
+      const rect = live.getBoundingClientRect();
+      const pt = normalizePointToPage(
+        touch.clientX,
+        touch.clientY,
+        rect,
+        0.5,
+        strokeStartTimeRef.current,
+      );
+      if (bridge.runEraserAt(pt.x, pt.y)) {
+        bridge.scheduleErasePreviewRedraw();
+      }
+      bridge.drawEraserCursor(touch.clientX - rect.left, touch.clientY - rect.top, true);
+    };
+
+    const finishTouchErase = (ev: TouchEvent, cancelled: boolean) => {
+      const tracked = touchEraseRef.current;
+      if (!tracked) return;
+      const matched = findTrackedTouch(ev.changedTouches, tracked.touchId);
+      if (!matched && ev.touches.length > 0) return;
+      touchEraseRef.current = null;
+      const bridge = contactTouchBridgeRef.current;
+      if (!bridge) return;
+
+      bridge.cancelErasePreviewRedraw();
+      bridge.drawLiveStroke(null);
+      if (!cancelled && eraseChangedRef.current) {
+        bridge.onEraseStrokes(bridge.pageId, workingStrokesRef.current);
+      } else if (cancelled && eraseChangedRef.current) {
+        bridge.redrawWorkingStrokesPreview(bridge.strokes);
+      }
+      eraseChangedRef.current = false;
+    };
+
+    const onTouchEnd = (ev: TouchEvent) => finishTouchErase(ev, false);
+    const onTouchCancel = (ev: TouchEvent) => finishTouchErase(ev, true);
+
+    live.addEventListener('touchstart', onTouchStart, { passive: false });
+    live.addEventListener('touchmove', onTouchMove, { passive: false });
+    live.addEventListener('touchend', onTouchEnd, { passive: false });
+    live.addEventListener('touchcancel', onTouchCancel, { passive: false });
+
+    return () => {
+      live.removeEventListener('touchstart', onTouchStart);
+      live.removeEventListener('touchmove', onTouchMove);
+      live.removeEventListener('touchend', onTouchEnd);
+      live.removeEventListener('touchcancel', onTouchCancel);
+      touchEraseRef.current = null;
+    };
+  }, [sPenButtonAction, readOnlyMode, activeTool]);
+
   const scheduleShapeSnapCheck = (penKind: PenKind) => {
     clearShapeTimer();
     if (!shapeSnapEnabled || penKind === 'highlighter' || shapeSnappedRef.current) return;
@@ -716,6 +865,11 @@ export function PageCanvas({
       return;
     }
 
+    const handOffFromTouchErase = touchEraseRef.current !== null;
+    if (handOffFromTouchErase) {
+      touchEraseRef.current = null;
+    }
+
     const now = performance.now();
     const hoverState = sPenHoverRef.current;
     const hoverArmed =
@@ -727,6 +881,7 @@ export function PageCanvas({
     if (
       sPenButtonAction === 'contact-erase' &&
       !hoverArmed &&
+      !handOffFromTouchErase &&
       isSPenHoverButtonSignal(native)
     ) {
       e.preventDefault();
@@ -737,6 +892,27 @@ export function PageCanvas({
         armedUntil: now + SPEN_HOVER_CONTACT_ARM_MS,
         releasedAt: 0,
       };
+      return;
+    }
+
+    if (sPenButtonAction === 'one-shot' && isSPenHoverButtonSignal(native)) {
+      e.preventDefault();
+      if (!hoverState.active) {
+        const cooledDown =
+          hoverState.lastPenUpTs > 0 &&
+          now - hoverState.lastPenUpTs < SPEN_HOVER_COOLDOWN_AFTER_STROKE_MS &&
+          !isSPenSideButtonEraser(native);
+        if (!cooledDown) {
+          onToggleSPenOneShot?.();
+          sPenHoverRef.current = {
+            ...hoverState,
+            active: true,
+            erasing: false,
+            armedUntil: 0,
+            releasedAt: 0,
+          };
+        }
+      }
       return;
     }
 
@@ -764,8 +940,16 @@ export function PageCanvas({
       }
     }
 
-    const continuedHoverErase = hoverArmed && hoverState.erasing;
-    const sPenErase = isSPenSideButtonEraser(native) || hoverArmed;
+    const oneShotErase =
+      sPenButtonAction === 'one-shot' &&
+      Boolean(sPenOneShotArmed) &&
+      native.pointerType === 'pen';
+    const continuedHoverErase = (hoverArmed && hoverState.erasing) || handOffFromTouchErase;
+    const sPenErase =
+      isSPenSideButtonEraser(native) ||
+      hoverArmed ||
+      oneShotErase ||
+      handOffFromTouchErase;
     if (native.pointerType !== 'pen' && e.button !== 0 && !sPenErase) return;
     if (native.pointerType === 'pen') {
       e.preventDefault();
@@ -903,6 +1087,9 @@ export function PageCanvas({
     }
 
     if (sPenErase || activeTool === 'eraser') {
+      if (oneShotErase) {
+        onConsumeSPenOneShot?.();
+      }
       modeRef.current = 'erase';
       if (!continuedHoverErase) {
         workingStrokesRef.current = strokes.slice();
@@ -1032,6 +1219,10 @@ export function PageCanvas({
           cancelErasePreviewRedraw();
           drawLiveStroke(null);
           onToggleSPenEraser();
+        } else if (action.kind === 'toggle-one-shot') {
+          cancelErasePreviewRedraw();
+          drawLiveStroke(null);
+          onToggleSPenOneShot?.();
         }
       }
       return;
@@ -1236,7 +1427,7 @@ export function PageCanvas({
         erasing: false,
         armedUntil: keepArmed ? nowEnd + SPEN_HOVER_CONTACT_ARM_MS : 0,
         releasedAt: 0,
-        lastPenUpTs: nowEnd,
+        lastPenUpTs: mode === 'erase' ? 0 : nowEnd,
       };
     }
 

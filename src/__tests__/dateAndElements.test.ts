@@ -231,6 +231,63 @@ describe('dateDetect, S Pen barrel button & elements PDF export', () => {
       2550,
     );
     expect(step.action.kind).toBe('none');
+
+    // 4. 'one-shot': toggles one-shot erase on rising edge cleanly with cooldown guard
+    s = createInitialSPenHoverState();
+    step = stepSPenHoverMove(
+      s,
+      { pointerType: 'pen', button: -1, buttons: 1, pressure: 0, clientX: 80, clientY: 80 },
+      'one-shot',
+      3000,
+    );
+    expect(step.action.kind).toBe('toggle-one-shot');
+    expect(step.nextState.active).toBe(true);
+    expect(step.nextState.erasing).toBe(false);
+    s = step.nextState;
+
+    // Holding stays silent
+    step = stepSPenHoverMove(
+      s,
+      { pointerType: 'pen', button: -1, buttons: 1, pressure: 0, clientX: 90, clientY: 85 },
+      'one-shot',
+      3050,
+    );
+    expect(step.action.kind).toBe('none');
+
+    // Releasing and pressing again fires a second toggle-one-shot
+    step = stepSPenHoverMove(
+      step.nextState,
+      { pointerType: 'pen', button: -1, buttons: 0, pressure: 0, clientX: 90, clientY: 85 },
+      'one-shot',
+      3100,
+    );
+    expect(step.nextState.active).toBe(false);
+    step = stepSPenHoverMove(
+      step.nextState,
+      { pointerType: 'pen', button: -1, buttons: 1, pressure: 0, clientX: 90, clientY: 85 },
+      'one-shot',
+      3180,
+    );
+    expect(step.action.kind).toBe('toggle-one-shot');
+
+    // Cooldown suppresses stray signal immediately after pen stroke
+    const oneShotCooled = { ...createInitialSPenHoverState(), lastPenUpTs: 3500 };
+    expect(
+      stepSPenHoverMove(
+        oneShotCooled,
+        { pointerType: 'pen', button: -1, buttons: 1, pressure: 0, clientX: 90, clientY: 85 },
+        'one-shot',
+        3550,
+      ).action.kind,
+    ).toBe('none');
+    expect(
+      stepSPenHoverMove(
+        oneShotCooled,
+        { pointerType: 'pen', button: -1, buttons: 1, pressure: 0, clientX: 90, clientY: 85 },
+        'one-shot',
+        3650,
+      ).action.kind,
+    ).toBe('toggle-one-shot');
   });
 
   it('exports template page containing text, vector sticker, and masking tape elements', async () => {
@@ -359,6 +416,11 @@ describe('dateDetect, S Pen barrel button & elements PDF export', () => {
     expect(toggleLeave.nextState.active).toBe(false);
     expect(toggleLeave.nextState.armedUntil).toBe(0);
     expect(isSPenContactArmed(toggleLeave.nextState, 1050)).toBe(false);
+
+    const oneShotLeave = markSPenHoverLeave(armedHover, 'one-shot', 1000);
+    expect(oneShotLeave.nextState.active).toBe(false);
+    expect(oneShotLeave.nextState.armedUntil).toBe(0);
+    expect(isSPenContactArmed(oneShotLeave.nextState, 1050)).toBe(false);
   });
 
   it('findHitElementAtPoint returns topmost overlapping element and respects rotation', () => {

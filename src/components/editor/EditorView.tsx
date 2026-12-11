@@ -81,7 +81,10 @@ export function EditorView({ notebook }: EditorViewProps) {
     addCustomSticker,
     undo,
     redo,
+    sPenOneShotArmed,
     toggleEraserWithSPen,
+    toggleSPenOneShot,
+    setSPenOneShotArmed,
     showToast,
   } = useAppStore();
 
@@ -644,6 +647,23 @@ export function EditorView({ notebook }: EditorViewProps) {
           </button>
         )}
 
+        {sPenOneShotArmed &&
+          !readOnlyMode &&
+          activeTool !== 'hand' &&
+          activeTool !== 'eraser' && (
+            <button
+              type="button"
+              id="spen-oneshot-pill"
+              className="spen-oneshot-pill"
+              onClick={() => setSPenOneShotArmed(false)}
+              title="탭하여 1회 지우개 대기 취소"
+            >
+              <span className="spen-oneshot-dot" aria-hidden="true" />
+              <span>1회 지우개 대기 · 문지르면 펜 복귀</span>
+              <span className="spen-oneshot-cancel">취소</span>
+            </button>
+          )}
+
         <div
           ref={viewportRef}
           className={`canvas-viewport ${isWritingActive ? 'is-writing' : ''} ${
@@ -679,6 +699,7 @@ export function EditorView({ notebook }: EditorViewProps) {
                   straightLineHighlighter={settings.straightLineHighlighter}
                   shapeSnapEnabled={settings.shapeSnapEnabled}
                   sPenButtonAction={settings.sPenButtonAction}
+                  sPenOneShotArmed={sPenOneShotArmed}
                   tapeColor={settings.tapeColor}
                   tapePattern={settings.tapePattern}
                   textDefaults={settings.textDefaults}
@@ -698,6 +719,8 @@ export function EditorView({ notebook }: EditorViewProps) {
                     replacePageStrokes(pageId, next, true)
                   }
                   onToggleSPenEraser={toggleEraserWithSPen}
+                  onToggleSPenOneShot={toggleSPenOneShot}
+                  onConsumeSPenOneShot={() => setSPenOneShotArmed(false)}
                   onApplyPageSnapshot={applyPageSnapshot}
                   onAddElement={addPageElement}
                   onUpdateElement={updatePageElement}

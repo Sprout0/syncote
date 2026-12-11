@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Cloud, PenTool, X } from 'lucide-react';
 import {
   isSPenHoverButtonSignal,
@@ -52,6 +52,7 @@ export function SettingsModal() {
     setSPenButtonAction,
   } = useAppStore();
 
+  const testerRef = useRef<HTMLDivElement>(null);
   const [liveProbe, setLiveProbe] = useState<PenProbeSnapshot | null>(null);
   const [lastDown, setLastDown] = useState<LastDownProbe | null>(null);
   const [eventLog, setEventLog] = useState<{ id: number; summary: string }[]>([]);
@@ -62,6 +63,70 @@ export function SettingsModal() {
     buttons: number;
     hasPressure: boolean;
   } | null>(null);
+  const prevRawTransitionRef = useRef<{
+    buttons: number;
+    hasPressure: boolean;
+  } | null>(null);
+
+  useEffect(() => {
+    const el = testerRef.current;
+    if (!el) return;
+
+    const appendTimedLog = (summary: string) => {
+      logSeqRef.current += 1;
+      const entryId = logSeqRef.current;
+      setEventLog((curr) => [{ id: entryId, summary }, ...curr].slice(0, 10));
+    };
+
+    const nextDeltaMs = () => {
+      const nowTs = Math.round(performance.now());
+      const deltaMs = prevEventTsRef.current > 0 ? Math.max(0, nowTs - prevEventTsRef.current) : 0;
+      prevEventTsRef.current = nowTs;
+      return deltaMs;
+    };
+
+    const onTouchStart = (ev: TouchEvent) => {
+      const t = ev.changedTouches.item ? ev.changedTouches.item(0) : ev.changedTouches[0];
+      const touchType = (t as (Touch & { touchType?: string }) | undefined)?.touchType ?? 'n/a';
+      const id = t ? t.identifier : -1;
+      const force = t && typeof t.force === 'number' ? t.force.toFixed(2) : '0.00';
+      const deltaMs = nextDeltaMs();
+      appendTimedLog(
+        `${'tstart'.padEnd(6, ' ')} id=${id} +${deltaMs}ms touches=${ev.touches.length} type=${touchType} f=${force}`,
+      );
+    };
+
+    const onTouchEnd = (ev: TouchEvent) => {
+      const t = ev.changedTouches.item ? ev.changedTouches.item(0) : ev.changedTouches[0];
+      const id = t ? t.identifier : -1;
+      const deltaMs = nextDeltaMs();
+      appendTimedLog(`${'tend'.padEnd(6, ' ')} id=${id} +${deltaMs}ms touches=${ev.touches.length}`);
+    };
+
+    const onPointerRawUpdate = (ev: Event) => {
+      const pe = ev as PointerEvent;
+      if (pe.pointerType !== 'pen') return;
+      const hasPressure = pe.pressure > 0;
+      const prev = prevRawTransitionRef.current;
+      if (prev && prev.buttons === pe.buttons && prev.hasPressure === hasPressure) {
+        return;
+      }
+      prevRawTransitionRef.current = { buttons: pe.buttons, hasPressure };
+      const deltaMs = nextDeltaMs();
+      appendTimedLog(
+        `${'raw'.padEnd(6, ' ')} id=${pe.pointerId} +${deltaMs}ms pen btn=${pe.button} btns=${pe.buttons} p=${pe.pressure.toFixed(2)}`,
+      );
+    };
+
+    el.addEventListener('touchstart', onTouchStart, { passive: true });
+    el.addEventListener('touchend', onTouchEnd, { passive: true });
+    el.addEventListener('pointerrawupdate', onPointerRawUpdate, { passive: true });
+    return () => {
+      el.removeEventListener('touchstart', onTouchStart);
+      el.removeEventListener('touchend', onTouchEnd);
+      el.removeEventListener('pointerrawupdate', onPointerRawUpdate);
+    };
+  }, []);
 
   const inspectPointer = (
     e: React.PointerEvent<HTMLDivElement>,
@@ -103,8 +168,9 @@ export function SettingsModal() {
       prevEventTsRef.current = nowTs;
       prevTransitionRef.current = { pointerType, buttons: native.buttons, hasPressure };
       logSeqRef.current += 1;
+      const entryId = logSeqRef.current;
       const summary = `${eventName.padEnd(6, ' ')} id=${native.pointerId} +${deltaMs}ms ${pointerType} btn=${native.button} btns=${native.buttons} p=${native.pressure.toFixed(2)} (${statusLabel})`;
-      setEventLog((curr) => [{ id: logSeqRef.current, summary }, ...curr].slice(0, 8));
+      setEventLog((curr) => [{ id: entryId, summary }, ...curr].slice(0, 10));
     }
   };
 
@@ -218,11 +284,16 @@ export function SettingsModal() {
 
         <div className="field-group">
           <span className="field-label">S펜 측면 버튼 동작 (갤럭시 탭)</span>
-          <div className="segmented-control" id="spen-action-selector">
+          <div
+            className="segmented-control"
+            id="spen-action-selector"
+            style={{ flexWrap: 'wrap' }}
+          >
             {(
               [
                 { value: 'off', label: '끄기' },
                 { value: 'toggle', label: '지우개 전환' },
+                { value: 'one-shot', label: '1회 지우기' },
                 { value: 'contact-erase', label: '누른 채 지우기' },
               ] as { value: SPenButtonAction; label: string }[]
             ).map((opt) => (
@@ -230,7 +301,7 @@ export function SettingsModal() {
                 key={opt.value}
                 type="button"
                 className={`segmented-btn ${settings.sPenButtonAction === opt.value ? 'is-active' : ''}`}
-                style={{ flex: 1 }}
+                style={{ flex: '1 1 auto', whiteSpace: 'nowrap' }}
                 onClick={() => setSPenButtonAction(opt.value)}
               >
                 {opt.label}
@@ -238,14 +309,28 @@ export function SettingsModal() {
             ))}
           </div>
           <div style={{ fontSize: 11.5, color: 'var(--text-muted)', lineHeight: 1.45 }}>
-            끄기(기본): 호버 버튼 무시 · 지우개 전환: 버튼 누를 때마다 지우개↔최근 펜 전환 · 누른 채 지우기: 버튼을 누른 상태에서 펜촉을 화면에 대고 문질러 지우기 (삼성 '에어 액션/빠른 노트'와 충돌 시 기기 S펜 설정에서 해제 가능)
+            끄기(기본): 호버 버튼 무시 · 지우개 전환: 버튼 누를 때마다 지우개↔최근 펜 전환 · 1회 지우기: 호버 버튼 한 번 누른 뒤 문질러 지우면 자동 펜 복귀(크롬 안드로이드 추천) · 누른 채 지우기: 버튼 누른 채 화면에 대고 문지르기(크롬은 브라우저 제한으로 동시 입력을 차단할 수 있어 삼성 인터넷 권장)
           </div>
         </div>
 
         {/* S Pen Side Button Signal Probe */}
         <div
+          ref={testerRef}
           id="spen-signal-tester"
-          onContextMenu={(e) => e.preventDefault()}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            const pe = e.nativeEvent as unknown as Partial<PointerEvent>;
+            const nowTs = Math.round(performance.now());
+            const deltaMs = prevEventTsRef.current > 0 ? Math.max(0, nowTs - prevEventTsRef.current) : 0;
+            prevEventTsRef.current = nowTs;
+            logSeqRef.current += 1;
+            const entryId = logSeqRef.current;
+            const pType = pe.pointerType || 'mouse';
+            const btn = typeof pe.button === 'number' ? pe.button : -1;
+            const btns = typeof pe.buttons === 'number' ? pe.buttons : 0;
+            const summary = `${'ctx'.padEnd(6, ' ')} +${deltaMs}ms ${pType} btn=${btn} btns=${btns}`;
+            setEventLog((curr) => [{ id: entryId, summary }, ...curr].slice(0, 10));
+          }}
           onPointerDown={(e) => inspectPointer(e, 'down')}
           onPointerMove={(e) => {
             if (e.buttons > 0 || e.pointerType === 'pen') inspectPointer(e, 'move');
@@ -284,6 +369,7 @@ export function SettingsModal() {
                   setLastDown(null);
                   setLiveProbe(null);
                   prevTransitionRef.current = null;
+                  prevRawTransitionRef.current = null;
                 }}
               >
                 기록 지우기

@@ -191,6 +191,7 @@ describe('S Pen Settings diagnostics and PageCanvas/EditorView pointer integrati
       settings: { ...DEFAULT_SETTINGS },
       activeTool: 'fountain',
       lastPenTool: 'fountain',
+      sPenOneShotArmed: false,
       readOnlyMode: false,
     });
 
@@ -221,7 +222,7 @@ describe('S Pen Settings diagnostics and PageCanvas/EditorView pointer integrati
     vi.restoreAllMocks();
   });
 
-  it('SettingsModal defaults S Pen action to off, shows updated labels, and preserves pointerdown button', () => {
+  it('SettingsModal defaults S Pen action to off, shows updated labels, and preserves pointerdown & ctx logs', () => {
     act(() => {
       root.render(<SettingsModal />);
     });
@@ -231,7 +232,7 @@ describe('S Pen Settings diagnostics and PageCanvas/EditorView pointer integrati
     const buttons = Array.from(selector?.querySelectorAll('button') ?? []).map(
       (b) => b.textContent,
     );
-    expect(buttons).toEqual(['끄기', '지우개 전환', '누른 채 지우기']);
+    expect(buttons).toEqual(['끄기', '지우개 전환', '1회 지우기', '누른 채 지우기']);
     const activeBtn = selector?.querySelector('.segmented-btn.is-active');
     expect(activeBtn?.textContent).toBe('끄기');
 
@@ -269,12 +270,22 @@ describe('S Pen Settings diagnostics and PageCanvas/EditorView pointer integrati
         buttons: 1,
         pressure: 0.4,
       });
+      tester.dispatchEvent(
+        new MouseEvent('contextmenu', {
+          bubbles: true,
+          cancelable: true,
+          button: 2,
+          buttons: 2,
+        }),
+      );
     });
 
     const lastDownEl = container.querySelector('#spen-probe-last-down');
     expect(lastDownEl?.textContent).toContain('마지막 누름(down): btn=0');
     expect(container.querySelector('#spen-probe-live')?.textContent).toContain('btn=-1');
-    expect(container.querySelector('#spen-probe-log')?.textContent).toContain('down');
+    const logText = container.querySelector('#spen-probe-log')?.textContent ?? '';
+    expect(logText).toContain('down');
+    expect(logText).toContain('ctx');
   });
 
   it('toggleEraserWithSPen strictly alternates between eraser and most recent PenKind', () => {
@@ -1754,5 +1765,540 @@ describe('S Pen Settings diagnostics and PageCanvas/EditorView pointer integrati
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('EditorView S Pen one-shot arms pill cleanly on hover, cancels on 2nd hover, and erases 1 stroke before auto-returning to pen', () => {
+    const strokeA: Stroke = {
+      id: 'stk_oneshot_a',
+      tool: 'fountain',
+      color: '#1e293b',
+      size: 4,
+      opacity: 1,
+      points: [
+        { x: 0.25, y: 0.4, p: 0.5, t: 0 },
+        { x: 0.55, y: 0.4, p: 0.5, t: 10 },
+      ],
+      bbox: [0.24, 0.39, 0.56, 0.41],
+    };
+    const notebook: NotebookMeta = {
+      schemaVersion: SYNCOTE_SCHEMA_VERSION,
+      id: 'nb_oneshot',
+      title: 'One Shot Test',
+      folderId: null,
+      tags: [],
+      favorite: false,
+      isPrimaryDiary: false,
+      coverColor: '#2c3e50',
+      viewMode: 'single',
+      hasSourcePdf: false,
+      pages: [SAMPLE_PAGE_REF],
+      dateMap: {},
+      createdAt: 1,
+      updatedAt: 1,
+    };
+
+    let nowVal = 1000;
+    vi.spyOn(performance, 'now').mockImplementation(() => nowVal);
+
+    useAppStore.setState({
+      settings: {
+        ...DEFAULT_SETTINGS,
+        sPenButtonAction: 'one-shot',
+        eraserMode: 'stroke',
+        eraserSize: 24,
+      },
+      activeTool: 'ballpoint',
+      lastPenTool: 'ballpoint',
+      sPenOneShotArmed: false,
+      readOnlyMode: false,
+      notebooks: [notebook],
+      activeNotebookId: notebook.id,
+      currentPageId: SAMPLE_PAGE_REF.pageId,
+      pagesData: {
+        [SAMPLE_PAGE_REF.pageId]: {
+          schemaVersion: SYNCOTE_SCHEMA_VERSION,
+          pageId: SAMPLE_PAGE_REF.pageId,
+          notebookId: notebook.id,
+          revision: 1,
+          updatedAt: 1,
+          strokes: [strokeA],
+          elements: [],
+        },
+      },
+    });
+
+    act(() => {
+      root.render(<EditorView notebook={notebook} />);
+    });
+
+    const liveCanvas = container.querySelector('.page-layer-active') as HTMLCanvasElement;
+    expect(liveCanvas).not.toBeNull();
+    arcSpy.mockClear();
+
+    // 1. Hover button press arms one-shot pill without drawing hover circle
+    act(() => {
+      dispatchPointer(liveCanvas, 'pointermove', {
+        pointerId: 1,
+        pointerType: 'pen',
+        button: -1,
+        buttons: 1,
+        pressure: 0,
+        clientX: 160,
+        clientY: 240,
+      });
+    });
+
+    expect(useAppStore.getState().sPenOneShotArmed).toBe(true);
+    expect(container.querySelector('#spen-oneshot-pill')).not.toBeNull();
+    expect(arcSpy).not.toHaveBeenCalled();
+
+    // 2. Release & 2nd hover press cancels one-shot mode cleanly
+    act(() => {
+      nowVal = 1080;
+      dispatchPointer(liveCanvas, 'pointermove', {
+        pointerId: 1,
+        pointerType: 'pen',
+        button: -1,
+        buttons: 0,
+        pressure: 0,
+        clientX: 160,
+        clientY: 240,
+      });
+      nowVal = 1160;
+      dispatchPointer(liveCanvas, 'pointermove', {
+        pointerId: 1,
+        pointerType: 'pen',
+        button: -1,
+        buttons: 1,
+        pressure: 0,
+        clientX: 160,
+        clientY: 240,
+      });
+    });
+
+    expect(useAppStore.getState().sPenOneShotArmed).toBe(false);
+    expect(container.querySelector('#spen-oneshot-pill')).toBeNull();
+
+    // 3. Re-arm, release hover button & even leave canvas (as Chrome does), then rub strokeA -> erases & auto-returns to pen
+    act(() => {
+      nowVal = 1220;
+      dispatchPointer(liveCanvas, 'pointermove', {
+        pointerId: 1,
+        pointerType: 'pen',
+        button: -1,
+        buttons: 0,
+        pressure: 0,
+        clientX: 160,
+        clientY: 240,
+      });
+      nowVal = 1300;
+      dispatchPointer(liveCanvas, 'pointermove', {
+        pointerId: 1,
+        pointerType: 'pen',
+        button: -1,
+        buttons: 1,
+        pressure: 0,
+        clientX: 160,
+        clientY: 240,
+      });
+      nowVal = 1380;
+      dispatchPointer(liveCanvas, 'pointermove', {
+        pointerId: 1,
+        pointerType: 'pen',
+        button: -1,
+        buttons: 0,
+        pressure: 0,
+        clientX: 160,
+        clientY: 240,
+      });
+      dispatchPointer(liveCanvas, 'pointerleave', {
+        pointerId: 1,
+        pointerType: 'pen',
+        button: -1,
+        buttons: 0,
+        pressure: 0,
+        clientX: 160,
+        clientY: 240,
+      });
+    });
+
+    expect(useAppStore.getState().sPenOneShotArmed).toBe(true);
+    expect(container.querySelector('#spen-oneshot-pill')).not.toBeNull();
+
+    act(() => {
+      nowVal = 1900;
+      dispatchPointer(liveCanvas, 'pointerdown', {
+        pointerId: 2,
+        pointerType: 'pen',
+        button: 0,
+        buttons: 1,
+        pressure: 0.4,
+        clientX: 160,
+        clientY: 240,
+      });
+      nowVal = 1960;
+      dispatchPointer(liveCanvas, 'pointerup', {
+        pointerId: 2,
+        pointerType: 'pen',
+        button: 0,
+        buttons: 0,
+        pressure: 0,
+        clientX: 160,
+        clientY: 240,
+      });
+    });
+
+    expect(useAppStore.getState().pagesData[SAMPLE_PAGE_REF.pageId]?.strokes).toEqual([]);
+    expect(useAppStore.getState().sPenOneShotArmed).toBe(false);
+    expect(useAppStore.getState().activeTool).toBe('ballpoint');
+    expect(container.querySelector('#spen-oneshot-pill')).toBeNull();
+
+    // 4. Subsequent normal pen stroke commits ink immediately
+    act(() => {
+      nowVal = 2100;
+      dispatchPointer(liveCanvas, 'pointerdown', {
+        pointerId: 3,
+        pointerType: 'pen',
+        button: 0,
+        buttons: 1,
+        pressure: 0.5,
+        clientX: 120,
+        clientY: 120,
+      });
+      nowVal = 2140;
+      dispatchPointer(liveCanvas, 'pointermove', {
+        pointerId: 3,
+        pointerType: 'pen',
+        button: -1,
+        buttons: 1,
+        pressure: 0.5,
+        clientX: 180,
+        clientY: 120,
+      });
+      nowVal = 2180;
+      dispatchPointer(liveCanvas, 'pointerup', {
+        pointerId: 3,
+        pointerType: 'pen',
+        button: 0,
+        buttons: 0,
+        pressure: 0,
+        clientX: 180,
+        clientY: 120,
+      });
+    });
+
+    const afterStrokes = useAppStore.getState().pagesData[SAMPLE_PAGE_REF.pageId]?.strokes ?? [];
+    expect(afterStrokes.length).toBe(1);
+    expect(afterStrokes[0]?.tool).toBe('ballpoint');
+  });
+
+  it('PageCanvas contact-erase allows consecutive erase strokes within 80ms of pointerup', () => {
+    const strokeA: Stroke = {
+      id: 'stk_consec_1',
+      tool: 'fountain',
+      color: '#1e293b',
+      size: 4,
+      opacity: 1,
+      points: [
+        { x: 0.2, y: 0.25, p: 0.5, t: 0 },
+        { x: 0.4, y: 0.25, p: 0.5, t: 10 },
+      ],
+      bbox: [0.19, 0.24, 0.41, 0.26],
+    };
+    const strokeB: Stroke = {
+      id: 'stk_consec_2',
+      tool: 'fountain',
+      color: '#1e293b',
+      size: 4,
+      opacity: 1,
+      points: [
+        { x: 0.2, y: 0.65, p: 0.5, t: 0 },
+        { x: 0.4, y: 0.65, p: 0.5, t: 10 },
+      ],
+      bbox: [0.19, 0.64, 0.41, 0.66],
+    };
+
+    const eraseSpy = vi.fn();
+    let nowVal = 1000;
+    vi.spyOn(performance, 'now').mockImplementation(() => nowVal);
+
+    act(() => {
+      renderPageCanvasElement(root, {
+        strokes: [strokeA, strokeB],
+        eraserMode: 'stroke',
+        eraserSize: 24,
+        sPenButtonAction: 'contact-erase',
+        onEraseStrokes: eraseSpy,
+      });
+    });
+
+    const liveCanvas = container.querySelector('.page-layer-active')!;
+
+    // Stroke 1 erase at y=0.25 (150px)
+    act(() => {
+      dispatchPointer(liveCanvas, 'pointermove', {
+        pointerId: 1,
+        pointerType: 'pen',
+        button: -1,
+        buttons: 1,
+        pressure: 0,
+        clientX: 120,
+        clientY: 150,
+      });
+      nowVal = 1040;
+      dispatchPointer(liveCanvas, 'pointerdown', {
+        pointerId: 1,
+        pointerType: 'pen',
+        button: 0,
+        buttons: 1,
+        pressure: 0.4,
+        clientX: 120,
+        clientY: 150,
+      });
+      nowVal = 1080;
+      dispatchPointer(liveCanvas, 'pointerup', {
+        pointerId: 1,
+        pointerType: 'pen',
+        button: 0,
+        buttons: 0,
+        pressure: 0,
+        clientX: 120,
+        clientY: 150,
+      });
+    });
+
+    expect(eraseSpy).toHaveBeenCalledTimes(1);
+    expect(eraseSpy).toHaveBeenLastCalledWith('pg_spen_test', [strokeB]);
+
+    // Update props with remaining strokeB, then start 2nd erase stroke only 60ms after pointerup (<120ms cooldown)
+    act(() => {
+      renderPageCanvasElement(root, {
+        strokes: [strokeB],
+        eraserMode: 'stroke',
+        eraserSize: 24,
+        sPenButtonAction: 'contact-erase',
+        onEraseStrokes: eraseSpy,
+      });
+    });
+
+    act(() => {
+      nowVal = 1140;
+      dispatchPointer(liveCanvas, 'pointermove', {
+        pointerId: 2,
+        pointerType: 'pen',
+        button: -1,
+        buttons: 1,
+        pressure: 0,
+        clientX: 120,
+        clientY: 390,
+      });
+      nowVal = 1170;
+      dispatchPointer(liveCanvas, 'pointerdown', {
+        pointerId: 2,
+        pointerType: 'pen',
+        button: 0,
+        buttons: 1,
+        pressure: 0.4,
+        clientX: 120,
+        clientY: 390,
+      });
+      nowVal = 1200;
+      dispatchPointer(liveCanvas, 'pointerup', {
+        pointerId: 2,
+        pointerType: 'pen',
+        button: 0,
+        buttons: 0,
+        pressure: 0,
+        clientX: 120,
+        clientY: 390,
+      });
+    });
+
+    expect(eraseSpy).toHaveBeenCalledTimes(2);
+    expect(eraseSpy).toHaveBeenLastCalledWith('pg_spen_test', []);
+  });
+
+  it('PageCanvas contact-erase bridges via touchstart when pointerdown is dropped while ignoring finger touches and normal pointerdown', () => {
+    const strokeA: Stroke = {
+      id: 'stk_touch_bridge',
+      tool: 'fountain',
+      color: '#1e293b',
+      size: 4,
+      opacity: 1,
+      points: [
+        { x: 0.25, y: 0.4, p: 0.5, t: 0 },
+        { x: 0.55, y: 0.4, p: 0.5, t: 10 },
+      ],
+      bbox: [0.24, 0.39, 0.56, 0.41],
+    };
+
+    const makeTouchList = (items: Array<Record<string, unknown>>) => {
+      const list: Record<string | number, unknown> = {
+        length: items.length,
+        item: (idx: number) => items[idx] ?? null,
+      };
+      items.forEach((it, idx) => {
+        list[idx] = it;
+      });
+      return list;
+    };
+
+    const dispatchTouch = (
+      target: Element,
+      type: 'touchstart' | 'touchmove' | 'touchend' | 'touchcancel',
+      touchesArr: Array<Record<string, unknown>>,
+      changedArr: Array<Record<string, unknown>>,
+    ) => {
+      const ev = new Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperties(ev, {
+        touches: { value: makeTouchList(touchesArr), configurable: true },
+        changedTouches: { value: makeTouchList(changedArr), configurable: true },
+      });
+      target.dispatchEvent(ev);
+      return ev;
+    };
+
+    const eraseSpy = vi.fn();
+    let nowVal = 1000;
+    vi.spyOn(performance, 'now').mockImplementation(() => nowVal);
+
+    act(() => {
+      renderPageCanvasElement(root, {
+        strokes: [strokeA],
+        eraserMode: 'stroke',
+        eraserSize: 24,
+        sPenButtonAction: 'contact-erase',
+        onEraseStrokes: eraseSpy,
+      });
+    });
+
+    const liveCanvas = container.querySelector('.page-layer-active')!;
+
+    // 1. Direct finger touch while contact-erase is armed must NOT trigger touch erase
+    act(() => {
+      dispatchPointer(liveCanvas, 'pointermove', {
+        pointerId: 1,
+        pointerType: 'pen',
+        button: -1,
+        buttons: 1,
+        pressure: 0,
+        clientX: 160,
+        clientY: 240,
+      });
+    });
+    let fingerStartEv!: Event;
+    act(() => {
+      nowVal = 1040;
+      fingerStartEv = dispatchTouch(
+        liveCanvas,
+        'touchstart',
+        [{ identifier: 5, clientX: 160, clientY: 240, touchType: 'direct' }],
+        [{ identifier: 5, clientX: 160, clientY: 240, touchType: 'direct' }],
+      );
+      dispatchTouch(
+        liveCanvas,
+        'touchend',
+        [],
+        [{ identifier: 5, clientX: 160, clientY: 240, touchType: 'direct' }],
+      );
+    });
+    expect(fingerStartEv.defaultPrevented).toBe(false);
+    expect(eraseSpy).not.toHaveBeenCalled();
+
+    // 2. When Chrome drops pointerdown after hover+leave, stylus touchstart -> touchmove -> touchend erases cleanly
+    let stylusStartEv!: Event;
+    act(() => {
+      nowVal = 1100;
+      dispatchPointer(liveCanvas, 'pointermove', {
+        pointerId: 2,
+        pointerType: 'pen',
+        button: -1,
+        buttons: 1,
+        pressure: 0,
+        clientX: 100,
+        clientY: 240,
+      });
+      dispatchPointer(liveCanvas, 'pointerleave', {
+        pointerId: 2,
+        pointerType: 'pen',
+        button: -1,
+        buttons: 0,
+        pressure: 0,
+        clientX: 100,
+        clientY: 240,
+      });
+      nowVal = 1150;
+      stylusStartEv = dispatchTouch(
+        liveCanvas,
+        'touchstart',
+        [{ identifier: 7, clientX: 160, clientY: 240, touchType: 'stylus' }],
+        [{ identifier: 7, clientX: 160, clientY: 240, touchType: 'stylus' }],
+      );
+      dispatchTouch(
+        liveCanvas,
+        'touchmove',
+        [{ identifier: 7, clientX: 170, clientY: 240, touchType: 'stylus' }],
+        [{ identifier: 7, clientX: 170, clientY: 240, touchType: 'stylus' }],
+      );
+      dispatchTouch(
+        liveCanvas,
+        'touchend',
+        [],
+        [{ identifier: 7, clientX: 170, clientY: 240, touchType: 'stylus' }],
+      );
+    });
+    expect(stylusStartEv.defaultPrevented).toBe(true);
+    expect(eraseSpy).toHaveBeenCalledTimes(1);
+    expect(eraseSpy).toHaveBeenLastCalledWith('pg_spen_test', []);
+
+    // 3. When pointerdown fires normally (e.g. Samsung Internet), subsequent touchstart stays inert (no double erase)
+    eraseSpy.mockClear();
+    let redundantTouchStart!: Event;
+    act(() => {
+      nowVal = 2000;
+      dispatchPointer(liveCanvas, 'pointermove', {
+        pointerId: 3,
+        pointerType: 'pen',
+        button: -1,
+        buttons: 1,
+        pressure: 0,
+        clientX: 160,
+        clientY: 240,
+      });
+      nowVal = 2040;
+      dispatchPointer(liveCanvas, 'pointerdown', {
+        pointerId: 3,
+        pointerType: 'pen',
+        button: 0,
+        buttons: 1,
+        pressure: 0.4,
+        clientX: 160,
+        clientY: 240,
+      });
+      redundantTouchStart = dispatchTouch(
+        liveCanvas,
+        'touchstart',
+        [{ identifier: 8, clientX: 160, clientY: 240, touchType: 'stylus' }],
+        [{ identifier: 8, clientX: 160, clientY: 240, touchType: 'stylus' }],
+      );
+      dispatchTouch(
+        liveCanvas,
+        'touchend',
+        [],
+        [{ identifier: 8, clientX: 160, clientY: 240, touchType: 'stylus' }],
+      );
+      nowVal = 2080;
+      dispatchPointer(liveCanvas, 'pointerup', {
+        pointerId: 3,
+        pointerType: 'pen',
+        button: 0,
+        buttons: 0,
+        pressure: 0,
+        clientX: 160,
+        clientY: 240,
+      });
+    });
+    expect(redundantTouchStart.defaultPrevented).toBe(false);
+    expect(eraseSpy).toHaveBeenCalledTimes(1);
   });
 });
