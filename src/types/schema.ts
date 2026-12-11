@@ -19,6 +19,7 @@ export type ActiveTool =
 export type TextFontFamily = 'sans' | 'serif' | 'mono';
 export type TextAlign = 'left' | 'center' | 'right';
 export type TapePattern = 'solid' | 'stripe' | 'dot' | 'study';
+export type SPenButtonAction = 'auto' | 'hover-toggle' | 'hover-erase' | 'off';
 
 export interface Folder {
   id: string;
@@ -204,6 +205,7 @@ export interface AppSettings {
   highlighterOnlyEraser: boolean;
   straightLineHighlighter: boolean;
   shapeSnapEnabled: boolean;
+  sPenButtonAction: SPenButtonAction;
   zoomWindowScale: number;
   tapeColor: string;
   tapePattern: TapePattern;

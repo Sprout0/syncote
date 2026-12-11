@@ -3,10 +3,13 @@ import type { PDFDocumentProxy } from 'pdfjs-dist/types/src/display/api';
 import { applyPartialEraser, applyStrokeEraser } from '../../engine/eraser.ts';
 import {
   LONG_PRESS_LINK_MS,
+  createInitialSPenHoverState,
   extractCoalescedSamples,
   hasExceededLongPressDrift,
   isSPenSideButtonEraser,
   shouldAllowPointerForWriting,
+  stepSPenHoverMove,
+  type SPenHoverState,
 } from '../../engine/gestures.ts';
 import { computeStrokeBBox, renderStrokeToCanvas } from '../../engine/inkRenderer.ts';
 import {
@@ -30,6 +33,7 @@ import type {
   PdfLinkAnnotation,
   PenKind,
   PenPresetConfig,
+  SPenButtonAction,
   StickerItem,
   Stroke,
   TapePattern,
@@ -54,6 +58,7 @@ interface PageCanvasProps {
   highlighterOnlyEraser: boolean;
   straightLineHighlighter: boolean;
   shapeSnapEnabled: boolean;
+  sPenButtonAction: SPenButtonAction;
   tapeColor: string;
   tapePattern: TapePattern;
   textDefaults: TextDefaultsConfig;
@@ -70,6 +75,7 @@ interface PageCanvasProps {
   selectedElementId: string | null;
   onCommitStroke: (pageId: string, stroke: Stroke) => void;
   onEraseStrokes: (pageId: string, nextStrokes: Stroke[]) => void;
+  onToggleSPenEraser: () => void;
   onApplyPageSnapshot: (
     pageId: string,
     nextStrokes: Stroke[],
@@ -116,6 +122,7 @@ export function PageCanvas({
   highlighterOnlyEraser,
   straightLineHighlighter,
   shapeSnapEnabled,
+  sPenButtonAction,
   tapeColor,
   tapePattern,
   textDefaults,
@@ -132,6 +139,7 @@ export function PageCanvas({
   selectedElementId,
   onCommitStroke,
   onEraseStrokes,
+  onToggleSPenEraser,
   onApplyPageSnapshot,
   onAddElement,
   onUpdateElement,
@@ -167,6 +175,8 @@ export function PageCanvas({
 
   // Active pointer interaction refs
   const pointerIdRef = useRef<number | null>(null);
+  const activePointerTypeRef = useRef<string | null>(null);
+  const sPenHoverRef = useRef<SPenHoverState>(createInitialSPenHoverState());
   const modeRef = useRef<'draw' | 'erase' | 'lasso' | 'tape' | null>(null);
   const activeStrokeRef = useRef<Stroke | null>(null);
   const strokeStartTimeRef = useRef<number>(0);
@@ -349,6 +359,32 @@ export function PageCanvas({
     }
   };
 
+  const drawEraserCursor = (xPx: number, yPx: number, activeErasing: boolean) => {
+    const live = liveCanvasRef.current;
+    if (!live) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    const ctx = live.getContext('2d', { alpha: true });
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, cssWidth, cssHeight);
+    const r = Math.max(8, (eraserSize / 1000) * cssWidth);
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(xPx, yPx, r, 0, Math.PI * 2);
+    if (activeErasing) {
+      ctx.fillStyle = 'rgba(225, 29, 72, 0.14)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(225, 29, 72, 0.85)';
+      ctx.lineWidth = 1.6;
+    } else {
+      ctx.strokeStyle = 'rgba(37, 99, 235, 0.72)';
+      ctx.setLineDash([4, 3]);
+      ctx.lineWidth = 1.4;
+    }
+    ctx.stroke();
+    ctx.restore();
+  };
+
   const drawTapePreview = (a: Point2D, b: Point2D) => {
     const live = liveCanvasRef.current;
     if (!live) return;
@@ -388,6 +424,24 @@ export function PageCanvas({
     ctx.clearRect(0, 0, cssWidth, cssHeight);
     for (const stroke of list) {
       renderStrokeToCanvas(ctx, stroke, cssWidth, cssHeight, isNightInverted);
+    }
+  };
+
+  const endHoverSession = (commit: boolean) => {
+    const wasActive = sPenHoverRef.current.active || sPenHoverRef.current.armedUntil > 0;
+    sPenHoverRef.current = {
+      ...createInitialSPenHoverState(),
+      lastPenUpTs: sPenHoverRef.current.lastPenUpTs,
+    };
+    if (wasActive) {
+      drawLiveStroke(null);
+    }
+    if (commit && eraseChangedRef.current) {
+      onEraseStrokes(pageRef.pageId, workingStrokesRef.current);
+      eraseChangedRef.current = false;
+    } else if (!commit && eraseChangedRef.current) {
+      eraseChangedRef.current = false;
+      redrawWorkingStrokesPreview(strokes);
     }
   };
 
@@ -448,6 +502,9 @@ export function PageCanvas({
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (readOnlyMode || activeTool === 'hand') return;
 
+    const native = e.nativeEvent;
+    if (!shouldAllowPointerForWriting(native, palmRejection)) return;
+
     // Clicking empty canvas clears active element/text focus
     onSelectElement(null);
     if (editingTextId) {
@@ -455,26 +512,45 @@ export function PageCanvas({
     }
 
     if (pointerIdRef.current !== null) {
+      // Never let a stray palm/finger touch cancel an active S Pen stroke
+      if (activePointerTypeRef.current === 'pen' && native.pointerType !== 'pen') {
+        return;
+      }
       clearLongPressTimers();
       clearShapeTimer();
       pointerIdRef.current = null;
+      activePointerTypeRef.current = null;
       modeRef.current = null;
       activeStrokeRef.current = null;
       setActiveLassoPath([]);
       drawLiveStroke(null);
-      return;
+      if (native.pointerType !== 'pen') {
+        return;
+      }
     }
 
-    const native = e.nativeEvent;
-    if (!shouldAllowPointerForWriting(native, palmRejection)) return;
+    const now = performance.now();
+    const hoverState = sPenHoverRef.current;
+    const hoverArmed =
+      sPenButtonAction !== 'off' &&
+      sPenButtonAction !== 'hover-toggle' &&
+      native.pointerType === 'pen' &&
+      (hoverState.active || now <= hoverState.armedUntil);
+    const continuedHoverErase = hoverArmed && hoverState.erasing;
+    const sPenErase = isSPenSideButtonEraser(native) || hoverArmed;
+    if (native.pointerType !== 'pen' && e.button !== 0 && !sPenErase) return;
 
-    const sPenErase = isSPenSideButtonEraser(native);
-    if (e.button !== 0 && !sPenErase) return;
+    if (hoverState.active || hoverArmed) {
+      sPenHoverRef.current = {
+        ...createInitialSPenHoverState(),
+        lastPenUpTs: hoverState.lastPenUpTs,
+      };
+      drawLiveStroke(null);
+    }
 
     const canvas = liveCanvasRef.current;
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
-    const now = performance.now();
     strokeStartTimeRef.current = now;
     const firstPt = normalizePointToPage(
       e.clientX,
@@ -527,6 +603,7 @@ export function PageCanvas({
     }
 
     pointerIdRef.current = e.pointerId;
+    activePointerTypeRef.current = native.pointerType || null;
     longPressTriggeredRef.current = false;
     shapeSnappedRef.current = false;
     downClientRef.current = { x: e.clientX, y: e.clientY };
@@ -539,8 +616,10 @@ export function PageCanvas({
 
     if (sPenErase || activeTool === 'eraser') {
       modeRef.current = 'erase';
-      workingStrokesRef.current = strokes.slice();
-      eraseChangedRef.current = false;
+      if (!continuedHoverErase) {
+        workingStrokesRef.current = strokes.slice();
+        eraseChangedRef.current = false;
+      }
       runEraserAt(firstPt.x, firstPt.y);
       return;
     }
@@ -602,6 +681,72 @@ export function PageCanvas({
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (pointerIdRef.current === null) {
+      if (
+        !readOnlyMode &&
+        activeTool !== 'hand' &&
+        sPenButtonAction !== 'off' &&
+        e.nativeEvent.pointerType === 'pen'
+      ) {
+        const canvas = liveCanvasRef.current;
+        if (!canvas) return;
+        const { nextState, action } = stepSPenHoverMove(
+          sPenHoverRef.current,
+          e.nativeEvent,
+          sPenButtonAction,
+          performance.now(),
+        );
+        sPenHoverRef.current = nextState;
+
+        if (action.kind === 'hover-armed') {
+          const rect = canvas.getBoundingClientRect();
+          drawEraserCursor(e.clientX - rect.left, e.clientY - rect.top, false);
+        } else if (action.kind === 'erase-start') {
+          workingStrokesRef.current = strokes.slice();
+          eraseChangedRef.current = false;
+          const rect = canvas.getBoundingClientRect();
+          const samples = extractCoalescedSamples(e.nativeEvent);
+          for (const sample of samples) {
+            const pt = normalizePointToPage(
+              sample.x,
+              sample.y,
+              rect,
+              sample.pressure,
+              strokeStartTimeRef.current,
+            );
+            runEraserAt(pt.x, pt.y);
+          }
+          drawEraserCursor(e.clientX - rect.left, e.clientY - rect.top, true);
+        } else if (action.kind === 'erase-move') {
+          const rect = canvas.getBoundingClientRect();
+          const samples = extractCoalescedSamples(e.nativeEvent);
+          for (const sample of samples) {
+            const pt = normalizePointToPage(
+              sample.x,
+              sample.y,
+              rect,
+              sample.pressure,
+              strokeStartTimeRef.current,
+            );
+            runEraserAt(pt.x, pt.y);
+          }
+          drawEraserCursor(e.clientX - rect.left, e.clientY - rect.top, true);
+        } else if (action.kind === 'erase-end') {
+          drawLiveStroke(null);
+          if (action.commit && eraseChangedRef.current) {
+            onEraseStrokes(pageRef.pageId, workingStrokesRef.current);
+          }
+          eraseChangedRef.current = false;
+        } else if (action.kind === 'toggle-eraser') {
+          drawLiveStroke(null);
+          onToggleSPenEraser();
+        } else if (action.kind === 'clear-ring') {
+          drawLiveStroke(null);
+        }
+      }
+      return;
+    }
+
     if (pointerIdRef.current !== e.pointerId) return;
 
     if (
@@ -708,6 +853,40 @@ export function PageCanvas({
   };
 
   const finishPointer = (e: React.PointerEvent<HTMLCanvasElement>, cancelled = false) => {
+    if (pointerIdRef.current === null) {
+      if (sPenHoverRef.current.active && e.nativeEvent.pointerType === 'pen') {
+        const { nextState, action } = stepSPenHoverMove(
+          sPenHoverRef.current,
+          {
+            pointerType: e.nativeEvent.pointerType,
+            button: e.nativeEvent.button,
+            buttons: 0,
+            pressure: 0,
+            clientX: e.clientX,
+            clientY: e.clientY,
+          },
+          sPenButtonAction,
+          performance.now(),
+        );
+        sPenHoverRef.current = nextState;
+        if (action.kind === 'erase-end') {
+          drawLiveStroke(null);
+          if (action.commit && !cancelled && eraseChangedRef.current) {
+            onEraseStrokes(pageRef.pageId, workingStrokesRef.current);
+          } else if (cancelled && eraseChangedRef.current) {
+            redrawWorkingStrokesPreview(strokes);
+          }
+          eraseChangedRef.current = false;
+        } else if (action.kind === 'toggle-eraser' && !cancelled) {
+          drawLiveStroke(null);
+          onToggleSPenEraser();
+        } else if (action.kind !== 'none') {
+          drawLiveStroke(null);
+        }
+      }
+      return;
+    }
+
     if (pointerIdRef.current !== e.pointerId) return;
     clearLongPressTimers();
     clearShapeTimer();
@@ -721,8 +900,16 @@ export function PageCanvas({
     }
 
     const mode = modeRef.current;
+    const endedType = activePointerTypeRef.current;
     pointerIdRef.current = null;
+    activePointerTypeRef.current = null;
     modeRef.current = null;
+    if (endedType === 'pen') {
+      sPenHoverRef.current = {
+        ...sPenHoverRef.current,
+        lastPenUpTs: performance.now(),
+      };
+    }
 
     if (longPressTriggeredRef.current || cancelled) {
       longPressTriggeredRef.current = false;
@@ -887,6 +1074,16 @@ export function PageCanvas({
           onPointerMove={handlePointerMove}
           onPointerUp={(e) => finishPointer(e, false)}
           onPointerCancel={(e) => finishPointer(e, true)}
+          onPointerLeave={() => {
+            if (pointerIdRef.current === null && sPenHoverRef.current.active) {
+              endHoverSession(sPenHoverRef.current.erasing);
+            }
+          }}
+          onLostPointerCapture={(e) => {
+            if (pointerIdRef.current === e.pointerId) {
+              finishPointer(e, false);
+            }
+          }}
         />
       </div>
 

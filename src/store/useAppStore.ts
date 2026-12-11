@@ -35,6 +35,7 @@ import type {
   PaperTemplate,
   PenFavorite,
   PenKind,
+  SPenButtonAction,
   StickerElement,
   StickerItem,
   Stroke,
@@ -132,6 +133,7 @@ export interface AppState {
 
   // Tooling & settings
   activeTool: ActiveTool;
+  lastNonEraserTool: ActiveTool;
   settings: AppSettings;
 
   // Actions
@@ -228,12 +230,14 @@ export interface AppState {
 
   // Tool & preferences actions
   setActiveTool: (tool: ActiveTool) => void;
+  toggleEraserWithSPen: () => void;
   updatePenConfig: (pen: PenKind, patch: Partial<AppSettings['penConfigs'][PenKind]>) => void;
   setEraserMode: (mode: EraserMode) => void;
   setEraserSize: (size: number) => void;
   setHighlighterOnlyEraser: (val: boolean) => void;
   setStraightLineHighlighter: (val: boolean) => void;
   setShapeSnapEnabled: (val: boolean) => void;
+  setSPenButtonAction: (action: SPenButtonAction) => void;
   setZoomWindowScale: (scale: number) => void;
   setTapeColor: (color: string) => void;
   setTapePattern: (pattern: TapePattern) => void;
@@ -311,6 +315,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   recropTarget: null,
 
   activeTool: 'fountain',
+  lastNonEraserTool: 'fountain',
   settings: DEFAULT_SETTINGS,
 
   initApp: async () => {
@@ -1052,10 +1057,29 @@ export const useAppStore = create<AppState>((set, get) => ({
   setActiveTool: (activeTool) =>
     set((s) => ({
       activeTool,
+      lastNonEraserTool:
+        activeTool !== 'eraser' && activeTool !== 'hand'
+          ? activeTool
+          : s.lastNonEraserTool,
       readOnlyMode: false,
       lassoSelection: activeTool === 'lasso' ? s.lassoSelection : null,
       editingTextId: activeTool === 'text' ? s.editingTextId : null,
     })),
+
+  toggleEraserWithSPen: () => {
+    const curr = get().activeTool;
+    if (curr === 'eraser') {
+      const target = get().lastNonEraserTool || 'fountain';
+      get().setActiveTool(target);
+      get().showToast('S펜 버튼: 펜 모드로 전환');
+    } else {
+      if (curr !== 'hand') {
+        set({ lastNonEraserTool: curr });
+      }
+      get().setActiveTool('eraser');
+      get().showToast('S펜 버튼: 지우개 모드로 전환');
+    }
+  },
 
   updatePenConfig: (pen, patch) => {
     updateSettingsAndPersist(get, set, (prev) => ({
@@ -1087,6 +1111,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     updateSettingsAndPersist(get, set, (prev) => ({ ...prev, shapeSnapEnabled }));
   },
 
+  setSPenButtonAction: (sPenButtonAction) => {
+    updateSettingsAndPersist(get, set, (prev) => ({ ...prev, sPenButtonAction }));
+  },
+
   setZoomWindowScale: (zoomWindowScale) => {
     const clamped = Math.max(1.5, Math.min(3.5, zoomWindowScale));
     updateSettingsAndPersist(get, set, (prev) => ({ ...prev, zoomWindowScale: clamped }));
@@ -1108,7 +1136,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   applyPenFavorite: (fav) => {
-    set({ activeTool: fav.tool, readOnlyMode: false });
+    set({ activeTool: fav.tool, lastNonEraserTool: fav.tool, readOnlyMode: false });
     updateSettingsAndPersist(get, set, (prev) => ({
       ...prev,
       straightLineHighlighter:

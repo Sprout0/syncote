@@ -312,6 +312,8 @@
   overflow: hidden;
   flex-shrink: 0;
   user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 
 .page-frame.is-night-inverted .page-visual-stack {
@@ -336,6 +338,9 @@
 .page-layer-active {
   touch-action: none;
   cursor: crosshair;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 
 .page-layer-active.is-eraser {

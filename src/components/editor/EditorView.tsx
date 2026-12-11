@@ -81,6 +81,7 @@ export function EditorView({ notebook }: EditorViewProps) {
     addCustomSticker,
     undo,
     redo,
+    toggleEraserWithSPen,
     showToast,
   } = useAppStore();
 
@@ -310,10 +311,25 @@ export function EditorView({ notebook }: EditorViewProps) {
     return () => el.removeEventListener('wheel', onWheel);
   }, [setZoom]);
 
+  const isStylusTouch = (t: React.Touch) =>
+    (t as unknown as { touchType?: string }).touchType === 'stylus';
+
+  const getFingerTouches = (list: React.TouchList): React.Touch[] => {
+    const out: React.Touch[] = [];
+    for (let i = 0; i < list.length; i += 1) {
+      const t = list[i];
+      if (!isStylusTouch(t)) out.push(t);
+    }
+    return out;
+  };
+
   const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
     const now = performance.now();
+    let addedFinger = false;
     for (let i = 0; i < e.changedTouches.length; i += 1) {
       const t = e.changedTouches[i];
+      if (isStylusTouch(t)) continue;
+      addedFinger = true;
       touchesRef.current.set(t.identifier, {
         startX: t.clientX,
         startY: t.clientY,
@@ -322,17 +338,20 @@ export function EditorView({ notebook }: EditorViewProps) {
         downAt: now,
       });
     }
+    if (!addedFinger && touchesRef.current.size === 0) return;
+
+    const fingerTouches = getFingerTouches(e.touches);
     const count = touchesRef.current.size;
     if (count > maxTouchCountRef.current) {
       maxTouchCountRef.current = count;
     }
 
-    if (count === 1 && settings.palmRejection && !readOnlyMode) {
-      const t = e.touches[0];
+    if (count === 1 && settings.palmRejection && !readOnlyMode && fingerTouches[0]) {
+      const t = fingerTouches[0];
       panPrevRef.current = { x: t.clientX, y: t.clientY };
-    } else if (count === 2) {
+    } else if (count === 2 && fingerTouches.length >= 2) {
       panPrevRef.current = null;
-      pinchStartDistRef.current = getTouchDistance(e.touches[0], e.touches[1]);
+      pinchStartDistRef.current = getTouchDistance(fingerTouches[0], fingerTouches[1]);
       pinchStartZoomRef.current = zoom;
     }
   };
@@ -340,6 +359,7 @@ export function EditorView({ notebook }: EditorViewProps) {
   const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
     for (let i = 0; i < e.changedTouches.length; i += 1) {
       const t = e.changedTouches[i];
+      if (isStylusTouch(t)) continue;
       const existing = touchesRef.current.get(t.identifier);
       if (existing) {
         existing.currX = t.clientX;
@@ -347,8 +367,9 @@ export function EditorView({ notebook }: EditorViewProps) {
       }
     }
 
-    if (e.touches.length === 2 && pinchStartDistRef.current) {
-      const dist = getTouchDistance(e.touches[0], e.touches[1]);
+    const fingerTouches = getFingerTouches(e.touches);
+    if (fingerTouches.length === 2 && pinchStartDistRef.current) {
+      const dist = getTouchDistance(fingerTouches[0], fingerTouches[1]);
       if (Math.abs(dist - pinchStartDistRef.current) > 8) {
         const ratio = dist / pinchStartDistRef.current;
         setZoom(pinchStartZoomRef.current * ratio);
@@ -357,13 +378,13 @@ export function EditorView({ notebook }: EditorViewProps) {
     }
 
     if (
-      e.touches.length === 1 &&
+      fingerTouches.length === 1 &&
       settings.palmRejection &&
       !readOnlyMode &&
       panPrevRef.current &&
       viewportRef.current
     ) {
-      const t = e.touches[0];
+      const t = fingerTouches[0];
       const dx = t.clientX - panPrevRef.current.x;
       const dy = t.clientY - panPrevRef.current.y;
       viewportRef.current.scrollLeft -= dx;
@@ -383,12 +404,14 @@ export function EditorView({ notebook }: EditorViewProps) {
     });
 
     for (let i = 0; i < e.changedTouches.length; i += 1) {
-      touchesRef.current.delete(e.changedTouches[i].identifier);
+      const t = e.changedTouches[i];
+      if (isStylusTouch(t)) continue;
+      touchesRef.current.delete(t.identifier);
     }
 
     if (touchesRef.current.size === 0) {
       const duration = now - oldestDown;
-      if (duration < 320 && maxDrift < 16) {
+      if (maxTouchCountRef.current > 0 && duration < 320 && maxDrift < 16) {
         if (maxTouchCountRef.current === 2) {
           undo();
         } else if (maxTouchCountRef.current === 3) {
@@ -568,6 +591,7 @@ export function EditorView({ notebook }: EditorViewProps) {
                   highlighterOnlyEraser={settings.highlighterOnlyEraser}
                   straightLineHighlighter={settings.straightLineHighlighter}
                   shapeSnapEnabled={settings.shapeSnapEnabled}
+                  sPenButtonAction={settings.sPenButtonAction}
                   tapeColor={settings.tapeColor}
                   tapePattern={settings.tapePattern}
                   textDefaults={settings.textDefaults}
@@ -586,6 +610,7 @@ export function EditorView({ notebook }: EditorViewProps) {
                   onEraseStrokes={(pageId, next) =>
                     replacePageStrokes(pageId, next, true)
                   }
+                  onToggleSPenEraser={toggleEraserWithSPen}
                   onApplyPageSnapshot={applyPageSnapshot}
                   onAddElement={addPageElement}
                   onUpdateElement={updatePageElement}

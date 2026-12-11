@@ -1,8 +1,44 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Cloud, PenTool, X } from 'lucide-react';
-import { isSPenSideButtonEraser } from '../../engine/gestures.ts';
+import {
+  isSPenHoverButtonSignal,
+  isSPenSideButtonEraser,
+} from '../../engine/gestures.ts';
 import { useAppStore } from '../../store/useAppStore.ts';
-import type { ThemeMode, ToolbarDock } from '../../types/schema.ts';
+import type { SPenButtonAction, ThemeMode, ToolbarDock } from '../../types/schema.ts';
+
+interface PenProbeSnapshot {
+  eventName: string;
+  pointerType: string;
+  button: number;
+  buttons: number;
+  pressure: number;
+  statusLabel: string;
+  detected: boolean;
+}
+
+interface LastDownProbe {
+  pointerType: string;
+  button: number;
+  buttons: number;
+  pressure: number;
+}
+
+function classifyProbe(native: PointerEvent): { statusLabel: string; detected: boolean } {
+  if (isSPenSideButtonEraser(native)) {
+    return { statusLabel: '측면 지우개 버튼 감지됨 ✓', detected: true };
+  }
+  if (isSPenHoverButtonSignal(native)) {
+    return { statusLabel: '호버 지우개 버튼 감지됨 ✓', detected: true };
+  }
+  if (native.pointerType === 'pen' && native.buttons > 0 && native.pressure > 0) {
+    return { statusLabel: 'S펜 필기 접촉', detected: false };
+  }
+  if (native.pointerType === 'pen' && native.buttons === 0) {
+    return { statusLabel: 'S펜 호버 대기', detected: false };
+  }
+  return { statusLabel: '일반 터치/마우스', detected: false };
+}
 
 export function SettingsModal() {
   const {
@@ -13,23 +49,59 @@ export function SettingsModal() {
     setPalmRejection,
     setPdfNightMode,
     setShapeSnapEnabled,
+    setSPenButtonAction,
   } = useAppStore();
 
-  const [penProbe, setPenProbe] = useState<{
+  const [liveProbe, setLiveProbe] = useState<PenProbeSnapshot | null>(null);
+  const [lastDown, setLastDown] = useState<LastDownProbe | null>(null);
+  const [eventLog, setEventLog] = useState<{ id: number; summary: string }[]>([]);
+  const logSeqRef = useRef(0);
+  const prevTransitionRef = useRef<{
     pointerType: string;
-    button: number;
     buttons: number;
-    eraserDetected: boolean;
+    hasPressure: boolean;
   } | null>(null);
 
-  const inspectPointer = (e: React.PointerEvent<HTMLDivElement>) => {
+  const inspectPointer = (
+    e: React.PointerEvent<HTMLDivElement>,
+    eventName: 'down' | 'move' | 'up' | 'cancel',
+  ) => {
     const native = e.nativeEvent;
-    setPenProbe({
-      pointerType: native.pointerType || 'unknown',
+    const pointerType = native.pointerType || 'unknown';
+    const { statusLabel, detected } = classifyProbe(native);
+    setLiveProbe({
+      eventName,
+      pointerType,
       button: native.button,
       buttons: native.buttons,
-      eraserDetected: isSPenSideButtonEraser(native),
+      pressure: native.pressure,
+      statusLabel,
+      detected,
     });
+
+    if (eventName === 'down') {
+      setLastDown({
+        pointerType,
+        button: native.button,
+        buttons: native.buttons,
+        pressure: native.pressure,
+      });
+    }
+
+    const hasPressure = native.pressure > 0;
+    const prev = prevTransitionRef.current;
+    const transitioned =
+      !prev ||
+      prev.pointerType !== pointerType ||
+      prev.buttons !== native.buttons ||
+      prev.hasPressure !== hasPressure;
+
+    if (eventName !== 'move' || transitioned) {
+      prevTransitionRef.current = { pointerType, buttons: native.buttons, hasPressure };
+      logSeqRef.current += 1;
+      const summary = `${eventName.padEnd(6, ' ')} ${pointerType} btn=${native.button} btns=${native.buttons} p=${native.pressure.toFixed(2)} (${statusLabel})`;
+      setEventLog((curr) => [{ id: logSeqRef.current, summary }, ...curr].slice(0, 5));
+    }
   };
 
   return (
@@ -140,14 +212,43 @@ export function SettingsModal() {
           />
         </label>
 
+        <div className="field-group">
+          <span className="field-label">S펜 측면 버튼 동작 (갤럭시 탭)</span>
+          <div className="segmented-control" id="spen-action-selector">
+            {(
+              [
+                { value: 'auto', label: '자동' },
+                { value: 'hover-toggle', label: '딸깍 전환' },
+                { value: 'hover-erase', label: '호버 지우기' },
+                { value: 'off', label: '끄기' },
+              ] as { value: SPenButtonAction; label: string }[]
+            ).map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                className={`segmented-btn ${settings.sPenButtonAction === opt.value ? 'is-active' : ''}`}
+                style={{ flex: 1 }}
+                onClick={() => setSPenButtonAction(opt.value)}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+          <div style={{ fontSize: 11.5, color: 'var(--text-muted)', lineHeight: 1.45 }}>
+            안드로이드 크롬에서는 화면 접촉 중 측면 버튼이 텍스트 선택으로 가로채기므로, 공중(호버)에서 버튼을 딸깍 눌러 펜↔지우개를 전환하거나 누른 채 문질러 지울 수 있습니다.
+          </div>
+        </div>
+
         {/* S Pen Side Button Signal Probe */}
         <div
           id="spen-signal-tester"
           onContextMenu={(e) => e.preventDefault()}
-          onPointerDown={inspectPointer}
+          onPointerDown={(e) => inspectPointer(e, 'down')}
           onPointerMove={(e) => {
-            if (e.buttons > 0 || e.pointerType === 'pen') inspectPointer(e);
+            if (e.buttons > 0 || e.pointerType === 'pen') inspectPointer(e, 'move');
           }}
+          onPointerUp={(e) => inspectPointer(e, 'up')}
+          onPointerCancel={(e) => inspectPointer(e, 'cancel')}
           style={{
             padding: '12px 14px',
             borderRadius: 'var(--radius-md)',
@@ -158,22 +259,75 @@ export function SettingsModal() {
             gap: '6px',
             touchAction: 'none',
             userSelect: 'none',
+            WebkitUserSelect: 'none',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 650 }}>
-            <PenTool size={14} color="var(--accent)" />
-            S펜 지우개 버튼 테스트 영역
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 650 }}>
+              <PenTool size={14} color="var(--accent)" />
+              S펜 지우개 버튼 테스트 영역
+            </div>
+            {eventLog.length > 0 && (
+              <button
+                type="button"
+                className="btn"
+                style={{ height: 22, padding: '0 7px', fontSize: 11 }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setEventLog([]);
+                  setLastDown(null);
+                  setLiveProbe(null);
+                  prevTransitionRef.current = null;
+                }}
+              >
+                기록 지우기
+              </button>
+            )}
           </div>
           <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', lineHeight: 1.45 }}>
-            갤럭시 탭에서 S펜 측면 버튼을 누른 채 이 박스를 터치·드래그하면 신호가 표시됩니다.
+            갤럭시 탭에서 S펜을 화면 위(호버)에 띄운 채 측면 버튼을 누르거나 화면을 터치해 신호를 확인하세요.
           </div>
-          <div style={{ fontSize: 12, fontFamily: 'monospace', color: 'var(--text-primary)' }}>
-            {penProbe
-              ? `type=${penProbe.pointerType} | btn=${penProbe.button} | btns=${penProbe.buttons} | ${
-                  penProbe.eraserDetected ? '지우개 감지됨 ✓' : '일반 펜/터치'
-                }`
-              : '여기를 터치하거나 S펜 버튼으로 눌러 테스트하세요'}
+          <div
+            id="spen-probe-live"
+            style={{
+              fontSize: 12,
+              fontFamily: 'monospace',
+              color: liveProbe?.detected ? 'var(--accent)' : 'var(--text-primary)',
+              fontWeight: liveProbe?.detected ? 650 : 400,
+            }}
+          >
+            {liveProbe
+              ? `type=${liveProbe.pointerType} | btn=${liveProbe.button} | btns=${liveProbe.buttons} | p=${liveProbe.pressure.toFixed(2)} | ${liveProbe.statusLabel}`
+              : '여기를 터치하거나 S펜 호버 버튼으로 테스트하세요'}
           </div>
+          <div
+            id="spen-probe-last-down"
+            style={{ fontSize: 11.5, fontFamily: 'monospace', color: 'var(--text-secondary)' }}
+          >
+            {lastDown
+              ? `마지막 누름(down): btn=${lastDown.button} | btns=${lastDown.buttons} | p=${lastDown.pressure.toFixed(2)} (이동 중 btn=-1은 정상)`
+              : '마지막 누름(down): 아직 없음 (이동 중 btn=-1은 정상)'}
+          </div>
+          {eventLog.length > 0 && (
+            <div
+              id="spen-probe-log"
+              style={{
+                marginTop: 2,
+                paddingTop: 6,
+                borderTop: '1px solid var(--border-subtle)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 2,
+                fontSize: 11,
+                fontFamily: 'monospace',
+                color: 'var(--text-muted)',
+              }}
+            >
+              {eventLog.map((entry) => (
+                <div key={entry.id}>{entry.summary}</div>
+              ))}
+            </div>
+          )}
         </div>
 
         <div

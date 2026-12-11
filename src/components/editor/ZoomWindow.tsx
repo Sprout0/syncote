@@ -3,9 +3,12 @@ import { ArrowLeft, ArrowRight, CornerDownLeft, X } from 'lucide-react';
 import type { PDFDocumentProxy } from 'pdfjs-dist/types/src/display/api';
 import { applyPartialEraser, applyStrokeEraser } from '../../engine/eraser.ts';
 import {
+  createInitialSPenHoverState,
   extractCoalescedSamples,
   isSPenSideButtonEraser,
   shouldAllowPointerForWriting,
+  stepSPenHoverMove,
+  type SPenHoverState,
 } from '../../engine/gestures.ts';
 import { computeStrokeBBox, renderStrokeToCanvas } from '../../engine/inkRenderer.ts';
 import { renderPaperTemplateToCanvas } from '../../engine/paperTemplates.ts';
@@ -30,6 +33,7 @@ export function ZoomWindow({ pageRef, pdfDoc, strokes }: ZoomWindowProps) {
     setZoomWindowScale,
     commitNewStroke,
     replacePageStrokes,
+    toggleEraserWithSPen,
   } = useAppStore();
 
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -41,6 +45,8 @@ export function ZoomWindow({ pageRef, pdfDoc, strokes }: ZoomWindowProps) {
   const [paneWidth, setPaneWidth] = useState(640);
 
   const pointerIdRef = useRef<number | null>(null);
+  const activePointerTypeRef = useRef<string | null>(null);
+  const sPenHoverRef = useRef<SPenHoverState>(createInitialSPenHoverState());
   const activeStrokeRef = useRef<Stroke | null>(null);
   const modeRef = useRef<'draw' | 'erase' | null>(null);
   const workingStrokesRef = useRef<Stroke[]>([]);
@@ -208,6 +214,78 @@ export function ZoomWindow({ pageRef, pdfDoc, strokes }: ZoomWindowProps) {
     ctx.restore();
   };
 
+  const drawZoomEraserCursor = (xPx: number, yPx: number, activeErasing: boolean) => {
+    const live = liveCanvasRef.current;
+    if (!live) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const ctx = live.getContext('2d', { alpha: true });
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, paneWidth, paneHeight);
+    const r = Math.max(8, (settings.eraserSize / 1000) * fullVirtualWidth);
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(xPx, yPx, r, 0, Math.PI * 2);
+    if (activeErasing) {
+      ctx.fillStyle = 'rgba(225, 29, 72, 0.14)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(225, 29, 72, 0.85)';
+      ctx.lineWidth = 1.6;
+    } else {
+      ctx.strokeStyle = 'rgba(37, 99, 235, 0.72)';
+      ctx.setLineDash([4, 3]);
+      ctx.lineWidth = 1.4;
+    }
+    ctx.stroke();
+    ctx.restore();
+  };
+
+  const redrawZoomWorkingStrokes = (list: Stroke[]) => {
+    const canvas = inkCanvasRef.current;
+    if (!canvas) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const targetW = Math.max(1, Math.round(paneWidth * dpr));
+    const targetH = Math.max(1, Math.round(paneHeight * dpr));
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+    const ctx = canvas.getContext('2d', { alpha: true });
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, paneWidth, paneHeight);
+    ctx.save();
+    ctx.translate(-zoomBox.x * fullVirtualWidth, -zoomBox.y * fullVirtualHeight);
+    for (const stroke of list) {
+      renderStrokeToCanvas(
+        ctx,
+        stroke,
+        fullVirtualWidth,
+        fullVirtualHeight,
+        settings.pdfNightMode,
+      );
+    }
+    ctx.restore();
+  };
+
+  const endZoomHoverSession = (commit: boolean) => {
+    const wasActive = sPenHoverRef.current.active || sPenHoverRef.current.armedUntil > 0;
+    sPenHoverRef.current = {
+      ...createInitialSPenHoverState(),
+      lastPenUpTs: sPenHoverRef.current.lastPenUpTs,
+    };
+    if (wasActive) {
+      drawLiveCropStroke(null);
+    }
+    if (commit && eraseChangedRef.current) {
+      replacePageStrokes(pageRef.pageId, workingStrokesRef.current, true);
+      eraseChangedRef.current = false;
+    } else if (!commit && eraseChangedRef.current) {
+      eraseChangedRef.current = false;
+      redrawZoomWorkingStrokes(strokes);
+    }
+  };
+
   const toPagePoint = (clientX: number, clientY: number, pressure: number, now: number) => {
     const el = liveCanvasRef.current;
     if (!el) return { x: 0, y: 0, p: 0.5, t: 0 };
@@ -219,6 +297,19 @@ export function ZoomWindow({ pageRef, pdfDoc, strokes }: ZoomWindowProps) {
       p: localPt.p,
       t: localPt.t,
     };
+  };
+
+  const runZoomEraserAt = (xNorm: number, yNorm: number) => {
+    const rad = settings.eraserSize / 1000;
+    const res =
+      settings.eraserMode === 'stroke'
+        ? applyStrokeEraser(workingStrokesRef.current, xNorm, yNorm, rad, settings.highlighterOnlyEraser)
+        : applyPartialEraser(workingStrokesRef.current, xNorm, yNorm, rad, settings.highlighterOnlyEraser);
+    if (res.changed) {
+      workingStrokesRef.current = res.strokes;
+      eraseChangedRef.current = true;
+      redrawZoomWorkingStrokes(res.strokes);
+    }
   };
 
   const shiftBox = (dxFactor: number, dyFactor: number) => {
@@ -241,12 +332,45 @@ export function ZoomWindow({ pageRef, pdfDoc, strokes }: ZoomWindowProps) {
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!shouldAllowPointerForWriting(e.nativeEvent, settings.palmRejection)) return;
-    const sPenErase = isSPenSideButtonEraser(e.nativeEvent);
-    if (e.button !== 0 && !sPenErase) return;
+    const native = e.nativeEvent;
+    if (!shouldAllowPointerForWriting(native, settings.palmRejection)) return;
+
+    if (pointerIdRef.current !== null) {
+      if (activePointerTypeRef.current === 'pen' && native.pointerType !== 'pen') {
+        return;
+      }
+      pointerIdRef.current = null;
+      activePointerTypeRef.current = null;
+      modeRef.current = null;
+      activeStrokeRef.current = null;
+      drawLiveCropStroke(null);
+      if (native.pointerType !== 'pen') {
+        return;
+      }
+    }
+
+    const nowMs = performance.now();
+    const hoverState = sPenHoverRef.current;
+    const hoverArmed =
+      settings.sPenButtonAction !== 'off' &&
+      settings.sPenButtonAction !== 'hover-toggle' &&
+      native.pointerType === 'pen' &&
+      (hoverState.active || nowMs <= hoverState.armedUntil);
+    const continuedHoverErase = hoverArmed && hoverState.erasing;
+    const sPenErase = isSPenSideButtonEraser(native) || hoverArmed;
+    if (native.pointerType !== 'pen' && e.button !== 0 && !sPenErase) return;
+
+    if (hoverState.active || hoverArmed) {
+      sPenHoverRef.current = {
+        ...createInitialSPenHoverState(),
+        lastPenUpTs: hoverState.lastPenUpTs,
+      };
+      drawLiveCropStroke(null);
+    }
 
     pointerIdRef.current = e.pointerId;
-    startTimeRef.current = performance.now();
+    activePointerTypeRef.current = native.pointerType || null;
+    startTimeRef.current = nowMs;
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
@@ -257,17 +381,11 @@ export function ZoomWindow({ pageRef, pdfDoc, strokes }: ZoomWindowProps) {
     const isEraser = sPenErase || activeTool === 'eraser';
     if (isEraser) {
       modeRef.current = 'erase';
-      workingStrokesRef.current = strokes.slice();
-      eraseChangedRef.current = false;
-      const rad = settings.eraserSize / 1000;
-      const res =
-        settings.eraserMode === 'stroke'
-          ? applyStrokeEraser(workingStrokesRef.current, pt.x, pt.y, rad, settings.highlighterOnlyEraser)
-          : applyPartialEraser(workingStrokesRef.current, pt.x, pt.y, rad, settings.highlighterOnlyEraser);
-      if (res.changed) {
-        workingStrokesRef.current = res.strokes;
-        eraseChangedRef.current = true;
+      if (!continuedHoverErase) {
+        workingStrokesRef.current = strokes.slice();
+        eraseChangedRef.current = false;
       }
+      runZoomEraserAt(pt.x, pt.y);
       return;
     }
 
@@ -292,20 +410,61 @@ export function ZoomWindow({ pageRef, pdfDoc, strokes }: ZoomWindowProps) {
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (pointerIdRef.current === null) {
+      if (settings.sPenButtonAction !== 'off' && e.nativeEvent.pointerType === 'pen') {
+        const el = liveCanvasRef.current;
+        if (!el) return;
+        const { nextState, action } = stepSPenHoverMove(
+          sPenHoverRef.current,
+          e.nativeEvent,
+          settings.sPenButtonAction,
+          performance.now(),
+        );
+        sPenHoverRef.current = nextState;
+
+        if (action.kind === 'hover-armed') {
+          const rect = el.getBoundingClientRect();
+          drawZoomEraserCursor(e.clientX - rect.left, e.clientY - rect.top, false);
+        } else if (action.kind === 'erase-start') {
+          workingStrokesRef.current = strokes.slice();
+          eraseChangedRef.current = false;
+          const rect = el.getBoundingClientRect();
+          const samples = extractCoalescedSamples(e.nativeEvent);
+          for (const s of samples) {
+            const pt = toPagePoint(s.x, s.y, s.pressure, performance.now());
+            runZoomEraserAt(pt.x, pt.y);
+          }
+          drawZoomEraserCursor(e.clientX - rect.left, e.clientY - rect.top, true);
+        } else if (action.kind === 'erase-move') {
+          const rect = el.getBoundingClientRect();
+          const samples = extractCoalescedSamples(e.nativeEvent);
+          for (const s of samples) {
+            const pt = toPagePoint(s.x, s.y, s.pressure, performance.now());
+            runZoomEraserAt(pt.x, pt.y);
+          }
+          drawZoomEraserCursor(e.clientX - rect.left, e.clientY - rect.top, true);
+        } else if (action.kind === 'erase-end') {
+          drawLiveCropStroke(null);
+          if (action.commit && eraseChangedRef.current) {
+            replacePageStrokes(pageRef.pageId, workingStrokesRef.current, true);
+          }
+          eraseChangedRef.current = false;
+        } else if (action.kind === 'toggle-eraser') {
+          drawLiveCropStroke(null);
+          toggleEraserWithSPen();
+        } else if (action.kind === 'clear-ring') {
+          drawLiveCropStroke(null);
+        }
+      }
+      return;
+    }
+
     if (pointerIdRef.current !== e.pointerId) return;
     const samples = extractCoalescedSamples(e.nativeEvent);
     if (modeRef.current === 'erase') {
-      const rad = settings.eraserSize / 1000;
       for (const s of samples) {
         const pt = toPagePoint(s.x, s.y, s.pressure, performance.now());
-        const res =
-          settings.eraserMode === 'stroke'
-            ? applyStrokeEraser(workingStrokesRef.current, pt.x, pt.y, rad, settings.highlighterOnlyEraser)
-            : applyPartialEraser(workingStrokesRef.current, pt.x, pt.y, rad, settings.highlighterOnlyEraser);
-        if (res.changed) {
-          workingStrokesRef.current = res.strokes;
-          eraseChangedRef.current = true;
-        }
+        runZoomEraserAt(pt.x, pt.y);
       }
       return;
     }
@@ -320,8 +479,47 @@ export function ZoomWindow({ pageRef, pdfDoc, strokes }: ZoomWindowProps) {
   };
 
   const finishPointer = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (pointerIdRef.current === null) {
+      if (sPenHoverRef.current.active && e.nativeEvent.pointerType === 'pen') {
+        const { nextState, action } = stepSPenHoverMove(
+          sPenHoverRef.current,
+          {
+            pointerType: e.nativeEvent.pointerType,
+            button: e.nativeEvent.button,
+            buttons: 0,
+            pressure: 0,
+            clientX: e.clientX,
+            clientY: e.clientY,
+          },
+          settings.sPenButtonAction,
+          performance.now(),
+        );
+        sPenHoverRef.current = nextState;
+        if (action.kind === 'erase-end') {
+          drawLiveCropStroke(null);
+          if (action.commit && eraseChangedRef.current) {
+            replacePageStrokes(pageRef.pageId, workingStrokesRef.current, true);
+          }
+          eraseChangedRef.current = false;
+        } else if (action.kind === 'toggle-eraser') {
+          drawLiveCropStroke(null);
+          toggleEraserWithSPen();
+        } else if (action.kind !== 'none') {
+          drawLiveCropStroke(null);
+        }
+      }
+      return;
+    }
     if (pointerIdRef.current !== e.pointerId) return;
+    const endedType = activePointerTypeRef.current;
     pointerIdRef.current = null;
+    activePointerTypeRef.current = null;
+    if (endedType === 'pen') {
+      sPenHoverRef.current = {
+        ...sPenHoverRef.current,
+        lastPenUpTs: performance.now(),
+      };
+    }
     try {
       if (e.currentTarget.hasPointerCapture(e.pointerId)) {
         e.currentTarget.releasePointerCapture(e.pointerId);
@@ -453,6 +651,16 @@ export function ZoomWindow({ pageRef, pdfDoc, strokes }: ZoomWindowProps) {
           onPointerMove={handlePointerMove}
           onPointerUp={finishPointer}
           onPointerCancel={finishPointer}
+          onPointerLeave={() => {
+            if (pointerIdRef.current === null && sPenHoverRef.current.active) {
+              endZoomHoverSession(sPenHoverRef.current.erasing);
+            }
+          }}
+          onLostPointerCapture={(e) => {
+            if (pointerIdRef.current === e.pointerId) {
+              finishPointer(e);
+            }
+          }}
         />
         {autoAdvance && (
           <div className="zoom-advance-zone" title="이 영역까지 쓰면 자동으로 다음 칸으로 넘어갑니다">
