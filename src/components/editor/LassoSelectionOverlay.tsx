@@ -9,6 +9,8 @@ interface LassoSelectionOverlayProps {
   selection: LassoSelection | null;
   cssWidth: number;
   cssHeight: number;
+  onTransformStart: () => void;
+  onTransformEnd: () => void;
   onTranslate: (dx: number, dy: number) => void;
   onScale: (scaleX: number, scaleY: number, ox: number, oy: number) => void;
   onRotate: (deg: number, ox: number, oy: number) => void;
@@ -23,6 +25,8 @@ export function LassoSelectionOverlay({
   selection,
   cssWidth,
   cssHeight,
+  onTransformStart,
+  onTransformEnd,
   onTranslate,
   onScale,
   onRotate,
@@ -34,11 +38,15 @@ export function LassoSelectionOverlay({
   const [paletteOpen, setPaletteOpen] = useState(false);
   const dragRef = useRef<{
     mode: 'move' | 'scale' | 'rotate';
-    prevX: number;
-    prevY: number;
+    startX: number;
+    startY: number;
     centerX: number;
     centerY: number;
-    prevAngle: number;
+    origOx: number;
+    origOy: number;
+    startDist: number;
+    startAngle: number;
+    moved: boolean;
   } | null>(null);
 
   const bbox = selection?.bbox;
@@ -57,19 +65,25 @@ export function LassoSelectionOverlay({
     }
 
     const frameRect = target.closest('.page-frame')?.getBoundingClientRect();
-    const cx = (bbox[0] + bbox[2]) / 2;
-    const cy = (bbox[1] + bbox[3]) / 2;
-    const centerX = frameRect ? frameRect.left + cx * frameRect.width : e.clientX;
-    const centerY = frameRect ? frameRect.top + cy * frameRect.height : e.clientY;
-    const prevAngle = Math.atan2(e.clientY - centerY, e.clientX - centerX);
+    const origOx = (bbox[0] + bbox[2]) / 2;
+    const origOy = (bbox[1] + bbox[3]) / 2;
+    const centerX = frameRect ? frameRect.left + origOx * frameRect.width : e.clientX;
+    const centerY = frameRect ? frameRect.top + origOy * frameRect.height : e.clientY;
+    const startAngle = Math.atan2(e.clientY - centerY, e.clientX - centerX);
+    const startDist = Math.max(12, Math.hypot(e.clientX - centerX, e.clientY - centerY));
 
+    onTransformStart();
     dragRef.current = {
       mode,
-      prevX: e.clientX,
-      prevY: e.clientY,
+      startX: e.clientX,
+      startY: e.clientY,
       centerX,
       centerY,
-      prevAngle,
+      origOx,
+      origOy,
+      startDist,
+      startAngle,
+      moved: false,
     };
   };
 
@@ -78,32 +92,25 @@ export function LassoSelectionOverlay({
     if (!d || !bbox) return;
     e.stopPropagation();
 
-    const dxPx = e.clientX - d.prevX;
-    const dyPx = e.clientY - d.prevY;
-    d.prevX = e.clientX;
-    d.prevY = e.clientY;
-
-    const ox = (bbox[0] + bbox[2]) / 2;
-    const oy = (bbox[1] + bbox[3]) / 2;
+    const dxPx = e.clientX - d.startX;
+    const dyPx = e.clientY - d.startY;
+    if (!d.moved && Math.hypot(dxPx, dyPx) <= 2) {
+      return;
+    }
+    d.moved = true;
 
     if (d.mode === 'move') {
-      const dx = dxPx / Math.max(1, cssWidth);
-      const dy = dyPx / Math.max(1, cssHeight);
-      if (Math.abs(dx) > 1e-5 || Math.abs(dy) > 1e-5) {
-        onTranslate(dx, dy);
-      }
+      const totalDx = dxPx / Math.max(1, cssWidth);
+      const totalDy = dyPx / Math.max(1, cssHeight);
+      onTranslate(totalDx, totalDy);
     } else if (d.mode === 'scale') {
-      const bw = Math.max(0.03, (bbox[2] - bbox[0]) * cssWidth);
-      const bh = Math.max(0.03, (bbox[3] - bbox[1]) * cssHeight);
-      const factor = Math.max(0.5, Math.min(1.8, 1 + (dxPx / bw + dyPx / bh)));
-      onScale(factor, factor, ox, oy);
+      const currDist = Math.max(4, Math.hypot(e.clientX - d.centerX, e.clientY - d.centerY));
+      const factor = Math.max(0.2, Math.min(4.0, currDist / d.startDist));
+      onScale(factor, factor, d.origOx, d.origOy);
     } else if (d.mode === 'rotate') {
       const angle = Math.atan2(e.clientY - d.centerY, e.clientX - d.centerX);
-      const deltaDeg = ((angle - d.prevAngle) * 180) / Math.PI;
-      d.prevAngle = angle;
-      if (Math.abs(deltaDeg) > 0.2) {
-        onRotate(deltaDeg, ox, oy);
-      }
+      const totalDeg = ((angle - d.startAngle) * 180) / Math.PI;
+      onRotate(totalDeg, d.origOx, d.origOy);
     }
   };
 
@@ -118,6 +125,7 @@ export function LassoSelectionOverlay({
     } catch {
       // Ignore
     }
+    onTransformEnd();
   };
 
   const polyPoints =
@@ -149,6 +157,8 @@ export function LassoSelectionOverlay({
           onPointerDown={(e) => startDrag(e, 'move')}
           onPointerMove={handleMove}
           onPointerUp={endDrag}
+          onPointerCancel={endDrag}
+          onLostPointerCapture={endDrag}
         >
           <div
             className="element-floating-bar"
@@ -222,6 +232,8 @@ export function LassoSelectionOverlay({
             onPointerDown={(e) => startDrag(e, 'rotate')}
             onPointerMove={handleMove}
             onPointerUp={endDrag}
+            onPointerCancel={endDrag}
+            onLostPointerCapture={endDrag}
             title="회전"
             aria-label="선택 영역 회전"
           >
@@ -234,6 +246,8 @@ export function LassoSelectionOverlay({
             onPointerDown={(e) => startDrag(e, 'scale')}
             onPointerMove={handleMove}
             onPointerUp={endDrag}
+            onPointerCancel={endDrag}
+            onLostPointerCapture={endDrag}
             title="크기 조절"
             aria-label="선택 영역 크기 조절"
           />

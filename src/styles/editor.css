@@ -231,7 +231,7 @@
 .tool-popover {
   position: fixed;
   z-index: 120;
-  width: 264px;
+  width: 288px;
   padding: 14px;
   border-radius: var(--radius-md);
   background: var(--bg-surface);
@@ -254,6 +254,20 @@
 .tool-popover input[type='range'] {
   flex: 1;
   accent-color: var(--accent);
+}
+
+.tool-size-input {
+  width: 56px;
+  height: 26px;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface-elevated);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  flex-shrink: 0;
 }
 
 /* Main Canvas Workspace */
@@ -578,6 +592,7 @@
   position: absolute;
   transform-origin: center center;
   border-radius: 4px;
+  touch-action: none;
 }
 
 .page-el-box.is-selected {
@@ -669,7 +684,7 @@
 .page-el-tape {
   border-radius: 2px;
   box-shadow: 0 2px 5px rgba(15, 23, 42, 0.16);
-  opacity: 0.94;
+  opacity: 1;
   cursor: pointer;
   display: flex;
   align-items: center;
@@ -679,7 +694,7 @@
 }
 
 .page-el-tape.is-revealed {
-  opacity: 0.24;
+  opacity: 0.22;
   outline: 1px dashed rgba(15, 23, 42, 0.45);
 }
 
@@ -770,15 +785,16 @@
 
 .el-handle-resize {
   position: absolute;
-  right: -7px;
-  bottom: -7px;
-  width: 14px;
-  height: 14px;
+  right: -8px;
+  bottom: -8px;
+  width: 16px;
+  height: 16px;
   border-radius: var(--radius-full);
   background: var(--accent);
   border: 2px solid #ffffff;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
   cursor: nwse-resize;
+  touch-action: none;
   z-index: 25;
 }
 
@@ -798,6 +814,7 @@
   justify-content: center;
   color: var(--text-primary);
   cursor: grab;
+  touch-action: none;
   z-index: 25;
 }
 
@@ -816,7 +833,17 @@
   justify-content: center;
   color: var(--text-primary);
   cursor: move;
+  touch-action: none;
   z-index: 25;
+}
+
+.el-handle-resize::after,
+.el-handle-rotate::after,
+.el-handle-move::after {
+  content: '';
+  position: absolute;
+  inset: -10px;
+  border-radius: var(--radius-full);
 }
 
 /* Lasso Selection */
@@ -843,6 +870,7 @@
   background: rgba(37, 99, 235, 0.06);
   border-radius: 4px;
   cursor: move;
+  touch-action: none;
 }
 
 .lasso-color-popover {

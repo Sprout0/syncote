@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { PEN_SWATCHES, TEXT_BG_SWATCHES } from '../../db/defaults.ts';
 import { getStrokeSvgPath } from '../../engine/inkRenderer.ts';
+import { computeResizedElementBox } from '../../engine/lasso.ts';
 import type {
   ActiveTool,
   PageElement,
@@ -124,6 +125,10 @@ export function ElementsOverlay({
   onDuplicateElement,
 }: ElementsOverlayProps) {
   const [checklistDraft, setChecklistDraft] = useState('');
+  const [liveDrag, setLiveDrag] = useState<{
+    elId: string;
+    patch: { x?: number; y?: number; w?: number; h?: number; rotation?: number };
+  } | null>(null);
   const dragStateRef = useRef<{
     type: 'move' | 'resize' | 'rotate';
     elId: string;
@@ -137,6 +142,7 @@ export function ElementsOverlay({
     centerX: number;
     centerY: number;
     moved: boolean;
+    lastPatch: { x?: number; y?: number; w?: number; h?: number; rotation?: number } | null;
   } | null>(null);
 
   const isElementInteractive = (el: PageElement): boolean => {
@@ -185,7 +191,9 @@ export function ElementsOverlay({
       centerX,
       centerY,
       moved: false,
+      lastPatch: null,
     };
+    setLiveDrag(null);
     onSelectElement(el.id);
   };
 
@@ -194,47 +202,52 @@ export function ElementsOverlay({
     if (!d || d.elId !== el.id) return;
     const dxPx = e.clientX - d.startX;
     const dyPx = e.clientY - d.startY;
-    if (Math.hypot(dxPx, dyPx) > 3) {
-      d.moved = true;
+    if (!d.moved && Math.hypot(dxPx, dyPx) <= 3) {
+      return;
     }
+    d.moved = true;
 
+    let patch: { x?: number; y?: number; w?: number; h?: number; rotation?: number };
     if (d.type === 'move') {
       const dx = dxPx / Math.max(1, cssWidth);
       const dy = dyPx / Math.max(1, cssHeight);
-      onUpdateElement(
-        pageId,
-        el.id,
-        {
-          x: Math.max(0, Math.min(1 - d.origW, d.origX + dx)),
-          y: Math.max(0, Math.min(1 - d.origH, d.origY + dy)),
-        },
-        false,
-      );
+      patch = {
+        x: Math.max(0, Math.min(1 - d.origW, d.origX + dx)),
+        y: Math.max(0, Math.min(1 - d.origH, d.origY + dy)),
+      };
     } else if (d.type === 'resize') {
-      const dw = dxPx / Math.max(1, cssWidth);
-      const dh = dyPx / Math.max(1, cssHeight);
-      if (el.kind === 'image' || el.kind === 'sticker') {
-        const ratio = d.origH / Math.max(0.01, d.origW);
-        const nextW = Math.max(0.04, Math.min(1 - d.origX, d.origW + dw));
-        const nextH = Math.max(0.03, Math.min(1 - d.origY, nextW * ratio));
-        onUpdateElement(pageId, el.id, { w: nextW, h: nextH }, false);
-      } else {
-        const nextW = Math.max(0.06, Math.min(1 - d.origX, d.origW + dw));
-        const nextH = Math.max(0.025, Math.min(1 - d.origY, d.origH + dh));
-        onUpdateElement(pageId, el.id, { w: nextW, h: nextH }, false);
-      }
-    } else if (d.type === 'rotate') {
+      patch = computeResizedElementBox({
+        kind: el.kind,
+        origX: d.origX,
+        origY: d.origY,
+        origW: d.origW,
+        origH: d.origH,
+        origRot: d.origRot,
+        dxPx,
+        dyPx,
+        cssWidth,
+        cssHeight,
+      });
+    } else {
       const startAngle = Math.atan2(d.startY - d.centerY, d.startX - d.centerX);
       const currAngle = Math.atan2(e.clientY - d.centerY, e.clientX - d.centerX);
       const deg = d.origRot + ((currAngle - startAngle) * 180) / Math.PI;
-      onUpdateElement(pageId, el.id, { rotation: Math.round(deg) }, false);
+      patch = { rotation: Math.round(deg) };
     }
+
+    d.lastPatch = patch;
+    setLiveDrag({ elId: el.id, patch });
   };
 
-  const finishManipulation = (e: React.PointerEvent, el: PageElement) => {
+  const finishManipulation = (
+    e: React.PointerEvent,
+    el: PageElement,
+    cancelled = false,
+  ) => {
     const d = dragStateRef.current;
     if (!d || d.elId !== el.id) return;
     dragStateRef.current = null;
+    setLiveDrag(null);
     try {
       const target = e.currentTarget as HTMLElement;
       if (target.hasPointerCapture(e.pointerId)) {
@@ -244,7 +257,9 @@ export function ElementsOverlay({
       // Ignore synthetic events
     }
 
-    if (!d.moved && el.kind === 'tape') {
+    if (d.moved && d.lastPatch) {
+      onUpdateElement(pageId, el.id, d.lastPatch, true);
+    } else if (!cancelled && !d.moved && el.kind === 'tape' && d.type === 'move') {
       onToggleTapeReveal(pageId, el.id);
     }
   };
@@ -413,12 +428,19 @@ export function ElementsOverlay({
         const isSelected = !readOnlyMode && (el.id === selectedElementId || el.id === editingTextId);
         const isEditing = !readOnlyMode && el.id === editingTextId;
 
+        const activePatch = liveDrag && liveDrag.elId === el.id ? liveDrag.patch : null;
+        const effX = activePatch?.x ?? el.x;
+        const effY = activePatch?.y ?? el.y;
+        const effW = activePatch?.w ?? el.w;
+        const effH = activePatch?.h ?? el.h;
+        const effRot = activePatch?.rotation ?? el.rotation;
+
         const baseStyle: React.CSSProperties = {
-          left: `${el.x * 100}%`,
-          top: `${el.y * 100}%`,
-          width: `${el.w * 100}%`,
-          height: `${el.h * 100}%`,
-          transform: el.rotation ? `rotate(${el.rotation}deg)` : undefined,
+          left: `${effX * 100}%`,
+          top: `${effY * 100}%`,
+          width: `${effW * 100}%`,
+          height: `${effH * 100}%`,
+          transform: effRot ? `rotate(${effRot}deg)` : undefined,
           pointerEvents: interactive ? 'auto' : 'none',
         };
 
@@ -445,7 +467,13 @@ export function ElementsOverlay({
                 if (!readOnlyMode) handleManipulationMove(e, el);
               }}
               onPointerUp={(e) => {
-                if (!readOnlyMode) finishManipulation(e, el);
+                if (!readOnlyMode) finishManipulation(e, el, false);
+              }}
+              onPointerCancel={(e) => {
+                if (!readOnlyMode) finishManipulation(e, el, true);
+              }}
+              onLostPointerCapture={(e) => {
+                if (!readOnlyMode) finishManipulation(e, el, false);
               }}
               title={el.revealed ? '탭하여 다시 가리기' : '탭하여 내용 보기'}
             >
@@ -469,6 +497,15 @@ export function ElementsOverlay({
                     </button>
                     <button
                       type="button"
+                      className="el-bar-btn"
+                      onClick={() => onDuplicateElement(pageId, el)}
+                      title="테이프 복제"
+                      aria-label="테이프 복제"
+                    >
+                      <Copy size={13} />
+                    </button>
+                    <button
+                      type="button"
                       className="el-bar-btn is-danger"
                       onClick={() => onDeleteElement(pageId, el.id)}
                       title="테이프 삭제"
@@ -481,7 +518,9 @@ export function ElementsOverlay({
                     className="el-handle-resize"
                     onPointerDown={(e) => startManipulation(e, el, 'resize')}
                     onPointerMove={(e) => handleManipulationMove(e, el)}
-                    onPointerUp={(e) => finishManipulation(e, el)}
+                    onPointerUp={(e) => finishManipulation(e, el, false)}
+                    onPointerCancel={(e) => finishManipulation(e, el, true)}
+                    onLostPointerCapture={(e) => finishManipulation(e, el, false)}
                     aria-label="크기 조절"
                   />
                 </>
@@ -498,7 +537,9 @@ export function ElementsOverlay({
               style={baseStyle}
               onPointerDown={(e) => startManipulation(e, el, 'move')}
               onPointerMove={(e) => handleManipulationMove(e, el)}
-              onPointerUp={(e) => finishManipulation(e, el)}
+              onPointerUp={(e) => finishManipulation(e, el, false)}
+              onPointerCancel={(e) => finishManipulation(e, el, true)}
+              onLostPointerCapture={(e) => finishManipulation(e, el, false)}
             >
               {el.kind === 'image' ? (
                 <img
@@ -556,7 +597,9 @@ export function ElementsOverlay({
                     className="el-handle-rotate"
                     onPointerDown={(e) => startManipulation(e, el, 'rotate')}
                     onPointerMove={(e) => handleManipulationMove(e, el)}
-                    onPointerUp={(e) => finishManipulation(e, el)}
+                    onPointerUp={(e) => finishManipulation(e, el, false)}
+                    onPointerCancel={(e) => finishManipulation(e, el, true)}
+                    onLostPointerCapture={(e) => finishManipulation(e, el, false)}
                     aria-label="회전"
                   >
                     <RotateCw size={11} />
@@ -566,7 +609,9 @@ export function ElementsOverlay({
                     className="el-handle-resize"
                     onPointerDown={(e) => startManipulation(e, el, 'resize')}
                     onPointerMove={(e) => handleManipulationMove(e, el)}
-                    onPointerUp={(e) => finishManipulation(e, el)}
+                    onPointerUp={(e) => finishManipulation(e, el, false)}
+                    onPointerCancel={(e) => finishManipulation(e, el, true)}
+                    onLostPointerCapture={(e) => finishManipulation(e, el, false)}
                     aria-label="크기 조절"
                   />
                 </>
@@ -607,7 +652,9 @@ export function ElementsOverlay({
                   className="el-handle-move"
                   onPointerDown={(e) => startManipulation(e, el, 'move')}
                   onPointerMove={(e) => handleManipulationMove(e, el)}
-                  onPointerUp={(e) => finishManipulation(e, el)}
+                  onPointerUp={(e) => finishManipulation(e, el, false)}
+                  onPointerCancel={(e) => finishManipulation(e, el, true)}
+                  onLostPointerCapture={(e) => finishManipulation(e, el, false)}
                   title="드래그하여 이동"
                   aria-label="텍스트 상자 이동"
                 >
@@ -618,7 +665,9 @@ export function ElementsOverlay({
                   className="el-handle-resize"
                   onPointerDown={(e) => startManipulation(e, el, 'resize')}
                   onPointerMove={(e) => handleManipulationMove(e, el)}
-                  onPointerUp={(e) => finishManipulation(e, el)}
+                  onPointerUp={(e) => finishManipulation(e, el, false)}
+                  onPointerCancel={(e) => finishManipulation(e, el, true)}
+                  onLostPointerCapture={(e) => finishManipulation(e, el, false)}
                   aria-label="텍스트 상자 크기 조절"
                 />
               </>

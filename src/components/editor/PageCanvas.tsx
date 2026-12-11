@@ -3,10 +3,14 @@ import type { PDFDocumentProxy } from 'pdfjs-dist/types/src/display/api';
 import { applyPartialEraser, applyStrokeEraser } from '../../engine/eraser.ts';
 import {
   LONG_PRESS_LINK_MS,
+  SPEN_HOVER_CONTACT_ARM_MS,
   createInitialSPenHoverState,
   extractCoalescedSamples,
   hasExceededLongPressDrift,
+  isSPenContactArmed,
+  isSPenHoverButtonSignal,
   isSPenSideButtonEraser,
+  markSPenHoverLeave,
   shouldAllowPointerForWriting,
   stepSPenHoverMove,
   type SPenHoverState,
@@ -14,6 +18,7 @@ import {
 import { computeStrokeBBox, renderStrokeToCanvas } from '../../engine/inkRenderer.ts';
 import {
   createVectorStickerFromStrokes,
+  findHitElementAtPoint,
   selectItemsInLasso,
   transformSelectedItems,
   type Point2D,
@@ -177,7 +182,7 @@ export function PageCanvas({
   const pointerIdRef = useRef<number | null>(null);
   const activePointerTypeRef = useRef<string | null>(null);
   const sPenHoverRef = useRef<SPenHoverState>(createInitialSPenHoverState());
-  const modeRef = useRef<'draw' | 'erase' | 'lasso' | 'tape' | null>(null);
+  const modeRef = useRef<'draw' | 'erase' | 'lasso' | 'tape' | 'element-press' | null>(null);
   const activeStrokeRef = useRef<Stroke | null>(null);
   const strokeStartTimeRef = useRef<number>(0);
   const workingStrokesRef = useRef<Stroke[]>([]);
@@ -190,11 +195,34 @@ export function PageCanvas({
   const shapeAnchorRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const shapeSnappedRef = useRef<boolean>(false);
 
-  // Long-press hyperlink refs (writing mode)
+  // Long-press hyperlink & element selection refs
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const holdRingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const longPressTriggeredRef = useRef<boolean>(false);
   const downClientRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const downHitElRef = useRef<{ id: string; kind: PageElement['kind'] } | null>(null);
+  const downMovedRef = useRef<boolean>(false);
+
+  // Finger touch element long-press / masking-tape tap (works even with palm rejection ON)
+  const touchElPressRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    elId: string | null;
+    elKind: PageElement['kind'] | null;
+    moved: boolean;
+    longPressed: boolean;
+    timer: ReturnType<typeof setTimeout> | null;
+    ringTimer: ReturnType<typeof setTimeout> | null;
+  } | null>(null);
+
+  // Anchor snapshot for non-cumulative lasso transforms (1 Undo history entry per drag)
+  const lassoDragBaseRef = useRef<{
+    strokes: Stroke[];
+    elements: PageElement[];
+    bbox: [number, number, number, number];
+    historyCommitted: boolean;
+  } | null>(null);
 
   // ZoomBox frame drag ref
   const zoomBoxDragRef = useRef<{
@@ -338,11 +366,27 @@ export function PageCanvas({
     }
   };
 
+  const clearTouchElTimers = () => {
+    const t = touchElPressRef.current;
+    if (!t) return;
+    if (t.timer) {
+      clearTimeout(t.timer);
+      t.timer = null;
+    }
+    if (t.ringTimer) {
+      clearTimeout(t.ringTimer);
+      t.ringTimer = null;
+    }
+    onLinkHoldStateChange(null);
+  };
+
   useEffect(() => {
     return () => {
       if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
       if (holdRingTimerRef.current) clearTimeout(holdRingTimerRef.current);
       if (shapeHoldTimerRef.current) clearTimeout(shapeHoldTimerRef.current);
+      if (touchElPressRef.current?.timer) clearTimeout(touchElPressRef.current.timer);
+      if (touchElPressRef.current?.ringTimer) clearTimeout(touchElPressRef.current.ringTimer);
     };
   }, []);
 
@@ -367,7 +411,7 @@ export function PageCanvas({
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, cssWidth, cssHeight);
-    const r = Math.max(8, (eraserSize / 1000) * cssWidth);
+    const r = Math.max(3, (eraserSize / 1000) * cssWidth);
     ctx.save();
     ctx.beginPath();
     ctx.arc(xPx, yPx, r, 0, Math.PI * 2);
@@ -399,7 +443,7 @@ export function PageCanvas({
     const w = Math.max(18, Math.abs(b.x - a.x) * cssWidth);
     const h = Math.max(22, Math.abs(b.y - a.y) * cssHeight);
     ctx.save();
-    ctx.globalAlpha = 0.72;
+    ctx.globalAlpha = 0.95;
     ctx.fillStyle = tapeColor;
     ctx.fillRect(x, y, w, h);
     ctx.strokeStyle = '#ffffff';
@@ -427,21 +471,21 @@ export function PageCanvas({
     }
   };
 
-  const endHoverSession = (commit: boolean) => {
-    const wasActive = sPenHoverRef.current.active || sPenHoverRef.current.armedUntil > 0;
-    sPenHoverRef.current = {
-      ...createInitialSPenHoverState(),
-      lastPenUpTs: sPenHoverRef.current.lastPenUpTs,
-    };
+  const handlePointerLeave = () => {
+    if (pointerIdRef.current !== null) return;
+    const wasActive = sPenHoverRef.current.active;
+    const { nextState, commitErase } = markSPenHoverLeave(
+      sPenHoverRef.current,
+      sPenButtonAction,
+      performance.now(),
+    );
+    sPenHoverRef.current = nextState;
     if (wasActive) {
       drawLiveStroke(null);
     }
-    if (commit && eraseChangedRef.current) {
+    if (commitErase && eraseChangedRef.current) {
       onEraseStrokes(pageRef.pageId, workingStrokesRef.current);
       eraseChangedRef.current = false;
-    } else if (!commit && eraseChangedRef.current) {
-      eraseChangedRef.current = false;
-      redrawWorkingStrokesPreview(strokes);
     }
   };
 
@@ -499,11 +543,106 @@ export function PageCanvas({
     }, SHAPE_HOLD_MS);
   };
 
+  const createTextBoxAt = (xNorm: number, yNorm: number) => {
+    const boxW = 0.36;
+    const boxH = 0.085;
+    const x = Math.max(0.02, Math.min(1 - boxW - 0.02, xNorm));
+    const y = Math.max(0.02, Math.min(1 - boxH - 0.02, yNorm));
+    const newTextEl: TextElement = {
+      id: createId('el'),
+      kind: 'text',
+      x,
+      y,
+      w: boxW,
+      h: boxH,
+      rotation: 0,
+      mode: 'text',
+      text: '',
+      checklist: [],
+      fontFamily: textDefaults.fontFamily,
+      fontSize: textDefaults.fontSize,
+      color: textDefaults.color,
+      backgroundColor: textDefaults.backgroundColor,
+      bold: false,
+      italic: false,
+      align: 'left',
+    };
+    onAddElement(pageRef.pageId, newTextEl);
+    onSelectElement(newTextEl.id);
+    onStartEditText(newTextEl.id);
+  };
+
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (readOnlyMode || activeTool === 'hand') return;
 
     const native = e.nativeEvent;
-    if (!shouldAllowPointerForWriting(native, palmRejection)) return;
+    if (!shouldAllowPointerForWriting(native, palmRejection)) {
+      // Palm rejection ON: finger can still long-press elements or tap masking tape
+      if (native.pointerType === 'touch') {
+        const liveCanvas = liveCanvasRef.current;
+        if (!liveCanvas) return;
+        const r = liveCanvas.getBoundingClientRect();
+        const tx = (e.clientX - r.left) / Math.max(1, r.width);
+        const ty = (e.clientY - r.top) / Math.max(1, r.height);
+        clearTouchElTimers();
+        touchElPressRef.current = null;
+        const touchHit = findHitElementAtPoint(elements, tx, ty, pageAspect);
+        if (touchHit) {
+          const pid = e.pointerId;
+          const holdX = e.clientX;
+          const holdY = e.clientY;
+          const press = {
+            pointerId: pid,
+            startX: holdX,
+            startY: holdY,
+            elId: touchHit.id,
+            elKind: touchHit.kind,
+            moved: false,
+            longPressed: false,
+            timer: null as ReturnType<typeof setTimeout> | null,
+            ringTimer: null as ReturnType<typeof setTimeout> | null,
+          };
+          press.ringTimer = setTimeout(() => {
+            onLinkHoldStateChange({ x: holdX, y: holdY });
+          }, 110);
+          press.timer = setTimeout(() => {
+            const cur = touchElPressRef.current;
+            if (cur && cur.pointerId === pid && !cur.moved) {
+              cur.longPressed = true;
+              clearTouchElTimers();
+              onSelectElement(touchHit.id);
+            }
+          }, LONG_PRESS_LINK_MS);
+          touchElPressRef.current = press;
+        } else if (selectedElementId || editingTextId) {
+          touchElPressRef.current = {
+            pointerId: e.pointerId,
+            startX: e.clientX,
+            startY: e.clientY,
+            elId: null,
+            elKind: null,
+            moved: false,
+            longPressed: false,
+            timer: null,
+            ringTimer: null,
+          };
+        }
+      }
+      return;
+    }
+
+    // S Pen barrel button held while nib lowers (pressure 0): arm contact-erase, never draw a dot
+    if (sPenButtonAction === 'contact-erase' && isSPenHoverButtonSignal(native)) {
+      e.preventDefault();
+      sPenHoverRef.current = {
+        ...sPenHoverRef.current,
+        active: true,
+        erasing: false,
+        armedUntil: performance.now() + SPEN_HOVER_CONTACT_ARM_MS,
+        releasedAt: 0,
+      };
+      return;
+    }
 
     // Clicking empty canvas clears active element/text focus
     onSelectElement(null);
@@ -534,7 +673,7 @@ export function PageCanvas({
     const hoverArmed =
       sPenButtonAction === 'contact-erase' &&
       native.pointerType === 'pen' &&
-      (hoverState.active || now <= hoverState.armedUntil);
+      isSPenContactArmed(hoverState, now);
     const continuedHoverErase = hoverArmed && hoverState.erasing;
     const sPenErase = isSPenSideButtonEraser(native) || hoverArmed;
     if (native.pointerType !== 'pen' && e.button !== 0 && !sPenErase) return;
@@ -563,35 +702,58 @@ export function PageCanvas({
       now,
     );
 
+    const hitEl = !sPenErase
+      ? findHitElementAtPoint(elements, firstPt.x, firstPt.y, pageAspect)
+      : null;
+    downHitElRef.current = hitEl ? { id: hitEl.id, kind: hitEl.kind } : null;
+    downMovedRef.current = false;
+
+    const startElementLongPress = (targetEl: PageElement, holdX: number, holdY: number) => {
+      holdRingTimerRef.current = setTimeout(() => {
+        onLinkHoldStateChange({ x: holdX, y: holdY });
+      }, 110);
+      longPressTimerRef.current = setTimeout(() => {
+        longPressTriggeredRef.current = true;
+        activeStrokeRef.current = null;
+        lassoPathRef.current = [];
+        tapeStartRef.current = null;
+        setActiveLassoPath([]);
+        clearShapeTimer();
+        drawLiveStroke(null);
+        if (modeRef.current === 'erase' && eraseChangedRef.current) {
+          eraseChangedRef.current = false;
+          redrawWorkingStrokesPreview(strokes);
+        }
+        clearLongPressTimers();
+        onSelectElement(targetEl.id);
+      }, LONG_PRESS_LINK_MS);
+    };
+
+    // Insertion tools pressed on top of an existing element: wait for tap vs long-press
+    if (
+      hitEl &&
+      !sPenErase &&
+      (activeTool === 'text' || activeTool === 'image' || activeTool === 'sticker')
+    ) {
+      e.preventDefault();
+      pointerIdRef.current = e.pointerId;
+      activePointerTypeRef.current = native.pointerType || null;
+      longPressTriggeredRef.current = false;
+      downClientRef.current = { x: e.clientX, y: e.clientY };
+      try {
+        canvas.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore synthetic events
+      }
+      modeRef.current = 'element-press';
+      startElementLongPress(hitEl, e.clientX, e.clientY);
+      return;
+    }
+
     // Handle Text tool single-tap creation
     if (!sPenErase && activeTool === 'text') {
       e.preventDefault();
-      const boxW = 0.36;
-      const boxH = 0.085;
-      const x = Math.max(0.02, Math.min(1 - boxW - 0.02, firstPt.x));
-      const y = Math.max(0.02, Math.min(1 - boxH - 0.02, firstPt.y));
-      const newTextEl: TextElement = {
-        id: createId('el'),
-        kind: 'text',
-        x,
-        y,
-        w: boxW,
-        h: boxH,
-        rotation: 0,
-        mode: 'text',
-        text: '',
-        checklist: [],
-        fontFamily: textDefaults.fontFamily,
-        fontSize: textDefaults.fontSize,
-        color: textDefaults.color,
-        backgroundColor: textDefaults.backgroundColor,
-        bold: false,
-        italic: false,
-        align: 'left',
-      };
-      onAddElement(pageRef.pageId, newTextEl);
-      onSelectElement(newTextEl.id);
-      onStartEditText(newTextEl.id);
+      createTextBoxAt(firstPt.x, firstPt.y);
       return;
     }
 
@@ -614,6 +776,10 @@ export function PageCanvas({
       canvas.setPointerCapture(e.pointerId);
     } catch {
       // Ignore synthetic events
+    }
+
+    if (hitEl) {
+      startElementLongPress(hitEl, e.clientX, e.clientY);
     }
 
     if (sPenErase || activeTool === 'eraser') {
@@ -651,7 +817,7 @@ export function PageCanvas({
     modeRef.current = 'draw';
     shapeAnchorRef.current = { x: e.clientX, y: e.clientY };
 
-    const hitLink = findHitLink(firstPt.x, firstPt.y);
+    const hitLink = hitEl ? undefined : findHitLink(firstPt.x, firstPt.y);
     if (hitLink) {
       const holdClientX = e.clientX;
       const holdClientY = e.clientY;
@@ -684,6 +850,18 @@ export function PageCanvas({
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const touchPress = touchElPressRef.current;
+    if (touchPress && touchPress.pointerId === e.pointerId) {
+      if (
+        !touchPress.moved &&
+        Math.hypot(e.clientX - touchPress.startX, e.clientY - touchPress.startY) > 10
+      ) {
+        touchPress.moved = true;
+        clearTouchElTimers();
+      }
+      return;
+    }
+
     if (pointerIdRef.current === null) {
       if (
         !readOnlyMode &&
@@ -700,6 +878,10 @@ export function PageCanvas({
           performance.now(),
         );
         sPenHoverRef.current = nextState;
+
+        if (action.kind === 'erase-start' || action.kind === 'erase-move') {
+          e.preventDefault();
+        }
 
         if (action.kind === 'erase-start') {
           workingStrokesRef.current = strokes.slice();
@@ -748,7 +930,7 @@ export function PageCanvas({
     if (pointerIdRef.current !== e.pointerId) return;
 
     if (
-      longPressTimerRef.current &&
+      !downMovedRef.current &&
       hasExceededLongPressDrift(
         downClientRef.current.x,
         downClientRef.current.y,
@@ -756,10 +938,14 @@ export function PageCanvas({
         e.clientY,
       )
     ) {
-      clearLongPressTimers();
+      downMovedRef.current = true;
+      if (longPressTimerRef.current) {
+        clearLongPressTimers();
+      }
     }
 
     if (longPressTriggeredRef.current) return;
+    if (modeRef.current === 'element-press') return;
 
     const canvas = liveCanvasRef.current;
     if (!canvas) return;
@@ -852,6 +1038,21 @@ export function PageCanvas({
   };
 
   const finishPointer = (e: React.PointerEvent<HTMLCanvasElement>, cancelled = false) => {
+    const touchPress = touchElPressRef.current;
+    if (touchPress && touchPress.pointerId === e.pointerId) {
+      clearTouchElTimers();
+      touchElPressRef.current = null;
+      if (!cancelled && !touchPress.moved && !touchPress.longPressed) {
+        if (touchPress.elKind === 'tape' && touchPress.elId) {
+          onToggleTapeReveal(pageRef.pageId, touchPress.elId);
+        } else if (!touchPress.elId) {
+          onSelectElement(null);
+          if (editingTextId) onStopEditText();
+        }
+      }
+      return;
+    }
+
     if (pointerIdRef.current === null) {
       if (sPenHoverRef.current.active && e.nativeEvent.pointerType === 'pen') {
         const { nextState, action } = stepSPenHoverMove(
@@ -899,11 +1100,26 @@ export function PageCanvas({
     activePointerTypeRef.current = null;
     modeRef.current = null;
     if (endedType === 'pen') {
+      const nowEnd = performance.now();
+      const keepArmed =
+        sPenButtonAction === 'contact-erase' &&
+        mode === 'erase' &&
+        e.nativeEvent.buttons > 0;
       sPenHoverRef.current = {
         ...sPenHoverRef.current,
-        lastPenUpTs: performance.now(),
+        active: keepArmed,
+        erasing: false,
+        armedUntil: keepArmed ? nowEnd + SPEN_HOVER_CONTACT_ARM_MS : 0,
+        releasedAt: 0,
+        lastPenUpTs: nowEnd,
       };
     }
+
+    const downHit = downHitElRef.current;
+    const downMoved = downMovedRef.current;
+    const elapsed = performance.now() - strokeStartTimeRef.current;
+    downHitElRef.current = null;
+    downMovedRef.current = false;
 
     if (longPressTriggeredRef.current || cancelled) {
       longPressTriggeredRef.current = false;
@@ -914,6 +1130,40 @@ export function PageCanvas({
       drawLiveStroke(null);
       if (cancelled && mode === 'erase') {
         redrawWorkingStrokesPreview(strokes);
+      }
+      return;
+    }
+
+    // Quick tap on masking tape toggles reveal with ANY tool (no dot / erase / lasso side effects)
+    if (downHit?.kind === 'tape' && !downMoved && elapsed < 320) {
+      activeStrokeRef.current = null;
+      lassoPathRef.current = [];
+      tapeStartRef.current = null;
+      setActiveLassoPath([]);
+      drawLiveStroke(null);
+      if (mode === 'erase' && eraseChangedRef.current) {
+        eraseChangedRef.current = false;
+        redrawWorkingStrokesPreview(strokes);
+      }
+      onToggleTapeReveal(pageRef.pageId, downHit.id);
+      return;
+    }
+
+    if (mode === 'element-press') {
+      if (!downMoved && elapsed < 320) {
+        if (activeTool === 'text') {
+          const rectUp = e.currentTarget.getBoundingClientRect();
+          const upPt = normalizePointToPage(
+            downClientRef.current.x,
+            downClientRef.current.y,
+            rectUp,
+            0.5,
+            strokeStartTimeRef.current,
+          );
+          createTextBoxAt(upPt.x, upPt.y);
+        } else if (activeTool === 'image') {
+          onRequestImagePicker();
+        }
       }
       return;
     }
@@ -1007,18 +1257,25 @@ export function PageCanvas({
   const runSelectionTransform = (
     transform: Parameters<typeof transformSelectedItems>[4],
     pushHistory: boolean,
+    useDragBase = false,
   ) => {
     if (!pageSelection) return;
     const strokeSet = new Set(pageSelection.strokeIds);
     const elSet = new Set(pageSelection.elementIds);
+    const base = useDragBase ? lassoDragBaseRef.current : null;
     const result = transformSelectedItems(
-      strokes,
-      elements,
+      base ? base.strokes : strokes,
+      base ? base.elements : elements,
       strokeSet,
       elSet,
       { ...transform, pageAspectRatio: pageAspect },
     );
-    onApplyPageSnapshot(pageRef.pageId, result.strokes, result.elements, pushHistory);
+    let shouldPush = pushHistory;
+    if (base) {
+      shouldPush = !base.historyCommitted;
+      base.historyCommitted = true;
+    }
+    onApplyPageSnapshot(pageRef.pageId, result.strokes, result.elements, shouldPush);
     if (result.bbox) {
       onSetLassoSelection({
         ...pageSelection,
@@ -1069,11 +1326,7 @@ export function PageCanvas({
           onPointerMove={handlePointerMove}
           onPointerUp={(e) => finishPointer(e, false)}
           onPointerCancel={(e) => finishPointer(e, true)}
-          onPointerLeave={() => {
-            if (pointerIdRef.current === null && sPenHoverRef.current.active) {
-              endHoverSession(sPenHoverRef.current.erasing);
-            }
-          }}
+          onPointerLeave={handlePointerLeave}
           onLostPointerCapture={(e) => {
             if (pointerIdRef.current === e.pointerId) {
               finishPointer(e, false);
@@ -1108,12 +1361,25 @@ export function PageCanvas({
         selection={pageSelection}
         cssWidth={cssWidth}
         cssHeight={cssHeight}
-        onTranslate={(dx, dy) => runSelectionTransform({ dx, dy }, false)}
+        onTransformStart={() => {
+          if (pageSelection) {
+            lassoDragBaseRef.current = {
+              strokes,
+              elements,
+              bbox: pageSelection.bbox,
+              historyCommitted: false,
+            };
+          }
+        }}
+        onTransformEnd={() => {
+          lassoDragBaseRef.current = null;
+        }}
+        onTranslate={(dx, dy) => runSelectionTransform({ dx, dy }, false, true)}
         onScale={(sx, sy, ox, oy) =>
-          runSelectionTransform({ scaleX: sx, scaleY: sy, originX: ox, originY: oy }, false)
+          runSelectionTransform({ scaleX: sx, scaleY: sy, originX: ox, originY: oy }, false, true)
         }
         onRotate={(deg, ox, oy) =>
-          runSelectionTransform({ rotateDeg: deg, originX: ox, originY: oy }, false)
+          runSelectionTransform({ rotateDeg: deg, originX: ox, originY: oy }, false, true)
         }
         onRecolor={(hex) => runSelectionTransform({ recolorHex: hex }, true)}
         onCopy={() => {

@@ -64,7 +64,7 @@ export function SettingsModal() {
 
   const inspectPointer = (
     e: React.PointerEvent<HTMLDivElement>,
-    eventName: 'down' | 'move' | 'up' | 'cancel',
+    eventName: 'down' | 'move' | 'up' | 'cancel' | 'leave',
   ) => {
     const native = e.nativeEvent;
     const pointerType = native.pointerType || 'unknown';
@@ -248,6 +248,9 @@ export function SettingsModal() {
           }}
           onPointerUp={(e) => inspectPointer(e, 'up')}
           onPointerCancel={(e) => inspectPointer(e, 'cancel')}
+          onPointerLeave={(e) => {
+            if (e.pointerType === 'pen') inspectPointer(e, 'leave');
+          }}
           style={{
             padding: '12px 14px',
             borderRadius: 'var(--radius-md)',

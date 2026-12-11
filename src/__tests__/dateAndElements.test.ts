@@ -2,17 +2,23 @@ import { PDFDocument } from 'pdf-lib';
 import { describe, expect, it } from 'vitest';
 import { buildSequentialDateMap, parseDateFromText } from '../engine/dateDetect.ts';
 import {
+  SPEN_HOVER_LEAVE_GRACE_MS,
   createInitialSPenHoverState,
+  isSPenContactArmed,
   isSPenHoverButtonSignal,
   isSPenSideButtonEraser,
+  markSPenHoverLeave,
   stepSPenHoverMove,
 } from '../engine/gestures.ts';
+import { computeResizedElementBox, findHitElementAtPoint } from '../engine/lasso.ts';
 import { exportNotebookToPdf } from '../engine/pdfExport.ts';
 import {
   SYNCOTE_SCHEMA_VERSION,
+  type ImageElement,
   type MaskingTapeElement,
   type NotebookMeta,
   type PageData,
+  type PageElement,
   type PageRef,
   type StickerElement,
   type TextElement,
@@ -184,7 +190,7 @@ describe('dateDetect, S Pen barrel button & elements PDF export', () => {
     expect(step.nextState.active).toBe(true);
     expect(step.nextState.erasing).toBe(false);
 
-    // Release button -> disarms cleanly
+    // Release button -> disarms with a short transition grace, then clears on next idle hover frame
     step = stepSPenHoverMove(
       step.nextState,
       { pointerType: 'pen', button: -1, buttons: 0, pressure: 0, clientX: 165, clientY: 100 },
@@ -193,6 +199,15 @@ describe('dateDetect, S Pen barrel button & elements PDF export', () => {
     );
     expect(step.action.kind).toBe('none');
     expect(step.nextState.active).toBe(false);
+    expect(step.nextState.releasedAt).toBe(2220);
+    expect(isSPenContactArmed(step.nextState, 2240)).toBe(true);
+    expect(isSPenContactArmed(step.nextState, 2270)).toBe(false);
+    step = stepSPenHoverMove(
+      step.nextState,
+      { pointerType: 'pen', button: -1, buttons: 0, pressure: 0, clientX: 165, clientY: 100 },
+      'contact-erase',
+      2270,
+    );
     expect(step.nextState.armedUntil).toBe(0);
 
     // Cooldown also applies right after pen-up
@@ -310,5 +325,139 @@ describe('dateDetect, S Pen barrel button & elements PDF export', () => {
     expect(pdfBytes.byteLength).toBeGreaterThan(500);
     const reloaded = await PDFDocument.load(pdfBytes);
     expect(reloaded.getPageCount()).toBe(1);
+  });
+
+  it('markSPenHoverLeave preserves leave grace for contact-erase and clears toggle mode immediately', () => {
+    const armedHover = {
+      ...createInitialSPenHoverState(),
+      active: true,
+      erasing: false,
+      armedUntil: 2500,
+    };
+
+    const contactLeave = markSPenHoverLeave(armedHover, 'contact-erase', 1000);
+    expect(contactLeave.nextState.active).toBe(false);
+    expect(contactLeave.nextState.armedUntil).toBe(1000 + SPEN_HOVER_LEAVE_GRACE_MS);
+    expect(contactLeave.nextState.releasedAt).toBe(0);
+    expect(isSPenContactArmed(contactLeave.nextState, 1200)).toBe(true);
+    expect(isSPenContactArmed(contactLeave.nextState, 1600)).toBe(false);
+
+    const toggleLeave = markSPenHoverLeave(armedHover, 'toggle', 1000);
+    expect(toggleLeave.nextState.active).toBe(false);
+    expect(toggleLeave.nextState.armedUntil).toBe(0);
+    expect(isSPenContactArmed(toggleLeave.nextState, 1050)).toBe(false);
+  });
+
+  it('findHitElementAtPoint returns topmost overlapping element and respects rotation', () => {
+    const bottomText: TextElement = {
+      id: 'el_bottom',
+      kind: 'text',
+      x: 0.2,
+      y: 0.2,
+      w: 0.3,
+      h: 0.3,
+      rotation: 0,
+      mode: 'text',
+      text: 'bottom',
+      checklist: [],
+      fontFamily: 'sans',
+      fontSize: 16,
+      color: '#1e293b',
+      backgroundColor: 'transparent',
+      bold: false,
+      italic: false,
+      align: 'left',
+    };
+    const topTape: MaskingTapeElement = {
+      id: 'el_top_tape',
+      kind: 'tape',
+      x: 0.25,
+      y: 0.25,
+      w: 0.3,
+      h: 0.1,
+      rotation: 0,
+      color: '#fde68a',
+      pattern: 'solid',
+      revealed: false,
+    };
+
+    expect(findHitElementAtPoint([bottomText, topTape], 0.3, 0.28)?.id).toBe('el_top_tape');
+
+    const rotatedBox: ImageElement = {
+      id: 'el_rot',
+      kind: 'image',
+      x: 0.4,
+      y: 0.45,
+      w: 0.2,
+      h: 0.1,
+      rotation: 90,
+      dataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+    };
+    const list: PageElement[] = [rotatedBox];
+    // Centered at (0.5, 0.5), 90 deg makes vertical extent [0.4, 0.6] and horizontal [0.45, 0.55]
+    expect(findHitElementAtPoint(list, 0.5, 0.42, 1)?.id).toBe('el_rot');
+    expect(findHitElementAtPoint(list, 0.42, 0.5, 1)).toBeNull();
+  });
+
+  it('computeResizedElementBox strictly clamps image aspect ratio, projects rotation, and enforces minimums', () => {
+    // 1. Image clamped at bottom edge preserves 1:1 aspect ratio instead of squashing
+    const clamped = computeResizedElementBox({
+      kind: 'image',
+      origX: 0.5,
+      origY: 0.7,
+      origW: 0.2,
+      origH: 0.2,
+      origRot: 0,
+      dxPx: 400,
+      dyPx: 400,
+      cssWidth: 1000,
+      cssHeight: 1000,
+    });
+    expect(clamped.w).toBeCloseTo(0.3, 5);
+    expect(clamped.h).toBeCloseTo(0.3, 5);
+    expect(0.7 + clamped.h).toBeLessThanOrEqual(1.00001);
+
+    // 2. Rotated 90 deg image: downward drag maps to local +x growth proportionally
+    const rotated = computeResizedElementBox({
+      kind: 'image',
+      origX: 0.1,
+      origY: 0.1,
+      origW: 0.2,
+      origH: 0.1,
+      origRot: 90,
+      dxPx: 0,
+      dyPx: 100,
+      cssWidth: 1000,
+      cssHeight: 1000,
+    });
+    expect(rotated.w).toBeCloseTo(0.3, 5);
+    expect(rotated.h).toBeCloseTo(0.15, 5);
+
+    // 3. Tape & text minimum bounds
+    const minTape = computeResizedElementBox({
+      kind: 'tape',
+      origX: 0.1,
+      origY: 0.1,
+      origW: 0.2,
+      origH: 0.05,
+      dxPx: -500,
+      dyPx: -500,
+      cssWidth: 1000,
+      cssHeight: 1000,
+    });
+    expect(minTape).toEqual({ w: 0.04, h: 0.018 });
+
+    const minText = computeResizedElementBox({
+      kind: 'text',
+      origX: 0.1,
+      origY: 0.1,
+      origW: 0.3,
+      origH: 0.1,
+      dxPx: -500,
+      dyPx: -500,
+      cssWidth: 1000,
+      cssHeight: 1000,
+    });
+    expect(minText).toEqual({ w: 0.06, h: 0.03 });
   });
 });

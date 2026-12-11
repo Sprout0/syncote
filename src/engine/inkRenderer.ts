@@ -152,7 +152,7 @@ export function buildStrokeOutline(
   if (effectivePoints.length === 0) return [];
 
   const scaleFactor = width / 1000;
-  const pixelSize = Math.max(1, stroke.size * scaleFactor);
+  const pixelSize = Math.max(0.45, stroke.size * scaleFactor);
 
   // If straight-line highlighter, draw a clean uniform rectangular ribbon
   if (stroke.straightLine && stroke.tool === 'highlighter' && effectivePoints.length >= 2) {

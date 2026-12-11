@@ -1090,11 +1090,18 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   updatePenConfig: (pen, patch) => {
+    const normalizedPatch = { ...patch };
+    if (typeof normalizedPatch.size === 'number' && Number.isFinite(normalizedPatch.size)) {
+      const min = pen === 'highlighter' ? 4 : 0.5;
+      const max = pen === 'highlighter' ? 60 : 24;
+      normalizedPatch.size =
+        Math.round(Math.max(min, Math.min(max, normalizedPatch.size)) * 10) / 10;
+    }
     updateSettingsAndPersist(get, set, (prev) => ({
       ...prev,
       penConfigs: {
         ...prev.penConfigs,
-        [pen]: { ...prev.penConfigs[pen], ...patch },
+        [pen]: { ...prev.penConfigs[pen], ...normalizedPatch },
       },
     }));
   },
@@ -1104,7 +1111,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   setEraserSize: (eraserSize) => {
-    updateSettingsAndPersist(get, set, (prev) => ({ ...prev, eraserSize }));
+    const nextSize = Number.isFinite(eraserSize)
+      ? Math.round(Math.max(2, Math.min(80, eraserSize)) * 10) / 10
+      : get().settings.eraserSize;
+    updateSettingsAndPersist(get, set, (prev) => ({ ...prev, eraserSize: nextSize }));
   },
 
   setHighlighterOnlyEraser: (highlighterOnlyEraser) => {

@@ -52,6 +52,85 @@ interface EditorToolbarProps {
   onRequestImagePicker: () => void;
 }
 
+interface SizeNumberInputProps {
+  id: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  ariaLabel: string;
+  onChange: (nextVal: number) => void;
+}
+
+function SizeNumberInput({
+  id,
+  value,
+  min,
+  max,
+  step,
+  ariaLabel,
+  onChange,
+}: SizeNumberInputProps) {
+  const [focused, setFocused] = useState(false);
+  const [draft, setDraft] = useState(value.toFixed(1));
+
+  const formatVal = (v: number) => {
+    const rounded = Math.round(v * 10) / 10;
+    return Number.isInteger(rounded) && step >= 1 ? String(rounded) : rounded.toFixed(1);
+  };
+
+  const commitValue = (raw: string) => {
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed)) {
+      setDraft(formatVal(value));
+      return;
+    }
+    const clamped = Math.round(Math.max(min, Math.min(max, parsed)) * 10) / 10;
+    onChange(clamped);
+    setDraft(formatVal(clamped));
+  };
+
+  return (
+    <input
+      id={id}
+      type="number"
+      className="tool-size-input"
+      min={min}
+      max={max}
+      step={step}
+      value={focused ? draft : formatVal(value)}
+      aria-label={ariaLabel}
+      onFocus={(e) => {
+        setFocused(true);
+        setDraft(formatVal(value));
+        e.currentTarget.select();
+      }}
+      onChange={(e) => {
+        const nextRaw = e.target.value;
+        setDraft(nextRaw);
+        const parsed = Number(nextRaw);
+        if (nextRaw.trim() !== '' && Number.isFinite(parsed) && parsed >= min && parsed <= max) {
+          onChange(Math.round(parsed * 10) / 10);
+        }
+      }}
+      onBlur={() => {
+        setFocused(false);
+        commitValue(draft);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          commitValue(draft);
+          e.currentTarget.blur();
+        } else if (e.key === 'Escape') {
+          setDraft(formatVal(value));
+          setFocused(false);
+          e.currentTarget.blur();
+        }
+      }}
+    />
+  );
+}
+
 const PEN_TOOLS: { kind: PenKind; label: string; Icon: typeof PenTool }[] = [
   { kind: 'fountain', label: '만년필', Icon: PenTool },
   { kind: 'ballpoint', label: '볼펜', Icon: Pencil },
@@ -611,17 +690,23 @@ export function EditorToolbar({
                 <span>굵기</span>
                 <input
                   type="range"
-                  min={activePenKind === 'highlighter' ? 10 : 1.5}
-                  max={activePenKind === 'highlighter' ? 44 : 18}
-                  step={0.5}
+                  min={activePenKind === 'highlighter' ? 4 : 0.5}
+                  max={activePenKind === 'highlighter' ? 60 : 24}
+                  step={activePenKind === 'highlighter' ? 0.5 : 0.1}
                   value={settings.penConfigs[activePenKind].size}
                   onChange={(e) =>
                     updatePenConfig(activePenKind, { size: Number(e.target.value) })
                   }
                 />
-                <span style={{ minWidth: 32, textAlign: 'right' }}>
-                  {settings.penConfigs[activePenKind].size.toFixed(1)}
-                </span>
+                <SizeNumberInput
+                  id="input-pen-size"
+                  ariaLabel="펜 굵기"
+                  min={activePenKind === 'highlighter' ? 4 : 0.5}
+                  max={activePenKind === 'highlighter' ? 60 : 24}
+                  step={activePenKind === 'highlighter' ? 0.5 : 0.1}
+                  value={settings.penConfigs[activePenKind].size}
+                  onChange={(nextVal) => updatePenConfig(activePenKind, { size: nextVal })}
+                />
               </div>
 
               {activePenKind === 'highlighter' ? (
@@ -729,15 +814,21 @@ export function EditorToolbar({
                 <span>크기</span>
                 <input
                   type="range"
-                  min={8}
-                  max={48}
-                  step={2}
+                  min={2}
+                  max={80}
+                  step={0.5}
                   value={settings.eraserSize}
                   onChange={(e) => setEraserSize(Number(e.target.value))}
                 />
-                <span style={{ minWidth: 28, textAlign: 'right' }}>
-                  {settings.eraserSize}
-                </span>
+                <SizeNumberInput
+                  id="input-eraser-size"
+                  ariaLabel="지우개 크기"
+                  min={2}
+                  max={80}
+                  step={0.5}
+                  value={settings.eraserSize}
+                  onChange={setEraserSize}
+                />
               </div>
 
               <label className="tool-popover-row" style={{ cursor: 'pointer' }}>

@@ -280,7 +280,7 @@ async function renderElementsToPdfPage(
         width: rect.w,
         height: rect.h,
         color: hexToPdfRgb(tape.color),
-        opacity: tape.revealed ? 0.22 : 0.92,
+        opacity: tape.revealed ? 0.22 : 1,
         rotate: tape.rotation ? degrees(-tape.rotation) : undefined,
       });
       continue;

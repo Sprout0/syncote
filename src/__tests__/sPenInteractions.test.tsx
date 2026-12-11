@@ -2,12 +2,17 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SettingsModal } from '../components/common/SettingsModal.tsx';
+import { EditorToolbar } from '../components/editor/EditorToolbar.tsx';
 import { EditorView } from '../components/editor/EditorView.tsx';
+import { ElementsOverlay } from '../components/editor/ElementsOverlay.tsx';
 import { PageCanvas } from '../components/editor/PageCanvas.tsx';
 import { DEFAULT_SETTINGS } from '../db/defaults.ts';
+import * as storage from '../db/storage.ts';
 import { useAppStore } from '../store/useAppStore.ts';
 import {
   SYNCOTE_SCHEMA_VERSION,
+  type ImageElement,
+  type MaskingTapeElement,
   type NotebookMeta,
   type PageRef,
   type Stroke,
@@ -45,7 +50,7 @@ function createCanvas2dStub(arcSpy?: ReturnType<typeof vi.fn>): CanvasRenderingC
 
 function dispatchPointer(
   target: Element,
-  type: 'pointerdown' | 'pointermove' | 'pointerup' | 'pointercancel',
+  type: 'pointerdown' | 'pointermove' | 'pointerup' | 'pointercancel' | 'pointerleave',
   opts: {
     pointerId?: number;
     pointerType?: string;
@@ -57,7 +62,8 @@ function dispatchPointer(
   },
 ) {
   const EventCtor = typeof PointerEvent !== 'undefined' ? PointerEvent : MouseEvent;
-  const ev = new EventCtor(type, {
+  const domType = type === 'pointerleave' ? 'pointerout' : type;
+  const ev = new EventCtor(domType, {
     bubbles: true,
     cancelable: true,
     clientX: opts.clientX ?? 0,
@@ -69,6 +75,7 @@ function dispatchPointer(
     button: { value: opts.button ?? 0, configurable: true },
     buttons: { value: opts.buttons ?? 0, configurable: true },
     pressure: { value: opts.pressure ?? 0, configurable: true },
+    relatedTarget: { value: null, configurable: true },
     getCoalescedEvents: { value: () => [], configurable: true },
   });
   target.dispatchEvent(ev);
@@ -160,6 +167,15 @@ describe('S Pen Settings diagnostics and PageCanvas/EditorView pointer integrati
       readOnlyMode: false,
     });
 
+    vi.spyOn(storage, 'saveAppSettings').mockResolvedValue(undefined);
+    vi.spyOn(storage, 'savePageData').mockResolvedValue({
+      schemaVersion: SYNCOTE_SCHEMA_VERSION,
+      pageId: SAMPLE_PAGE_REF.pageId,
+      notebookId: 'nb_stub',
+      revision: 1,
+      updatedAt: 1,
+      strokes: [],
+    });
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() =>
       createCanvas2dStub(arcSpy),
     );
@@ -771,5 +787,553 @@ describe('S Pen Settings diagnostics and PageCanvas/EditorView pointer integrati
 
     expect(viewport.scrollLeft).toBe(100);
     expect(viewport.scrollTop).toBe(200);
+  });
+
+  it('PageCanvas contact-erase survives ACTION_HOVER_EXIT (pointerleave) and arming on pointerdown(p=0)', () => {
+    const existingStroke: Stroke = {
+      id: 'stk_leave_target',
+      tool: 'fountain',
+      color: '#1e293b',
+      size: 4,
+      opacity: 1,
+      points: [
+        { x: 0.25, y: 0.4, p: 0.5, t: 0 },
+        { x: 0.55, y: 0.4, p: 0.5, t: 10 },
+      ],
+      bbox: [0.24, 0.39, 0.56, 0.41],
+    };
+
+    const eraseSpy = vi.fn();
+    const commitSpy = vi.fn();
+    let nowVal = 4000;
+    vi.spyOn(performance, 'now').mockImplementation(() => nowVal);
+
+    // Part A: Hover arm -> pointerleave -> pointerdown within grace window
+    act(() => {
+      renderPageCanvasElement(root, {
+        strokes: [existingStroke],
+        eraserMode: 'stroke',
+        eraserSize: 24,
+        sPenButtonAction: 'contact-erase',
+        onEraseStrokes: eraseSpy,
+        onCommitStroke: commitSpy,
+      });
+    });
+
+    const liveCanvas = container.querySelector('.page-layer-active')!;
+    act(() => {
+      dispatchPointer(liveCanvas, 'pointermove', {
+        pointerId: 1,
+        pointerType: 'pen',
+        button: -1,
+        buttons: 1,
+        pressure: 0,
+        clientX: 160,
+        clientY: 240,
+      });
+      nowVal = 4050;
+      dispatchPointer(liveCanvas, 'pointerleave', {
+        pointerId: 1,
+        pointerType: 'pen',
+        button: -1,
+        buttons: 0,
+        pressure: 0,
+        clientX: 160,
+        clientY: 240,
+      });
+      nowVal = 4180;
+      dispatchPointer(liveCanvas, 'pointerdown', {
+        pointerId: 1,
+        pointerType: 'pen',
+        button: 0,
+        buttons: 1,
+        pressure: 0.4,
+        clientX: 160,
+        clientY: 240,
+      });
+      nowVal = 4210;
+      dispatchPointer(liveCanvas, 'pointerup', {
+        pointerId: 1,
+        pointerType: 'pen',
+        button: 0,
+        buttons: 0,
+        pressure: 0,
+        clientX: 160,
+        clientY: 240,
+      });
+    });
+
+    expect(eraseSpy).toHaveBeenCalledTimes(1);
+    expect(eraseSpy).toHaveBeenLastCalledWith('pg_spen_test', []);
+    expect(commitSpy).not.toHaveBeenCalled();
+
+    // Part B: pointerdown(pen, buttons=1, pressure=0) arms silently, then contact move erases
+    eraseSpy.mockClear();
+    commitSpy.mockClear();
+    nowVal = 5000;
+    act(() => {
+      renderPageCanvasElement(root, {
+        strokes: [existingStroke],
+        eraserMode: 'stroke',
+        eraserSize: 24,
+        sPenButtonAction: 'contact-erase',
+        onEraseStrokes: eraseSpy,
+        onCommitStroke: commitSpy,
+      });
+    });
+
+    const liveCanvas2 = container.querySelector('.page-layer-active')!;
+    act(() => {
+      dispatchPointer(liveCanvas2, 'pointerdown', {
+        pointerId: 2,
+        pointerType: 'pen',
+        button: 0,
+        buttons: 1,
+        pressure: 0,
+        clientX: 160,
+        clientY: 240,
+      });
+      nowVal = 5040;
+      dispatchPointer(liveCanvas2, 'pointermove', {
+        pointerId: 2,
+        pointerType: 'pen',
+        button: -1,
+        buttons: 1,
+        pressure: 0.5,
+        clientX: 160,
+        clientY: 240,
+      });
+      nowVal = 5080;
+      dispatchPointer(liveCanvas2, 'pointerup', {
+        pointerId: 2,
+        pointerType: 'pen',
+        button: 0,
+        buttons: 0,
+        pressure: 0,
+        clientX: 160,
+        clientY: 240,
+      });
+    });
+
+    expect(eraseSpy).toHaveBeenCalledTimes(1);
+    expect(eraseSpy).toHaveBeenLastCalledWith('pg_spen_test', []);
+    expect(commitSpy).not.toHaveBeenCalled();
+  });
+
+  it('toggles Masking Tape reveal cleanly on quick tap under any active tool or palm-rejected finger', () => {
+    const tapeEl: MaskingTapeElement = {
+      id: 'el_tape_uni',
+      kind: 'tape',
+      x: 0.2,
+      y: 0.2,
+      w: 0.3,
+      h: 0.1,
+      rotation: 0,
+      color: '#fde68a',
+      pattern: 'solid',
+      revealed: false,
+    };
+    const underStroke: Stroke = {
+      id: 'stk_under_tape',
+      tool: 'fountain',
+      color: '#1e293b',
+      size: 4,
+      opacity: 1,
+      points: [
+        { x: 0.25, y: 0.25, p: 0.5, t: 0 },
+        { x: 0.45, y: 0.25, p: 0.5, t: 10 },
+      ],
+      bbox: [0.24, 0.24, 0.46, 0.26],
+    };
+
+    const toggleSpy = vi.fn();
+    const commitSpy = vi.fn();
+    const eraseSpy = vi.fn();
+    let nowVal = 1000;
+    vi.spyOn(performance, 'now').mockImplementation(() => nowVal);
+
+    // 1. Fountain pen tool quick tap on tape -> toggles reveal, no dot stroke
+    act(() => {
+      renderPageCanvasElement(root, {
+        activeTool: 'fountain',
+        strokes: [underStroke],
+        elements: [tapeEl],
+        onToggleTapeReveal: toggleSpy,
+        onCommitStroke: commitSpy,
+        onEraseStrokes: eraseSpy,
+      });
+    });
+
+    const liveCanvas = container.querySelector('.page-layer-active')!;
+    act(() => {
+      dispatchPointer(liveCanvas, 'pointerdown', {
+        pointerId: 1,
+        pointerType: 'pen',
+        button: 0,
+        buttons: 1,
+        pressure: 0.4,
+        clientX: 140,
+        clientY: 150,
+      });
+      nowVal = 1060;
+      dispatchPointer(liveCanvas, 'pointerup', {
+        pointerId: 1,
+        pointerType: 'pen',
+        button: 0,
+        buttons: 0,
+        pressure: 0,
+        clientX: 140,
+        clientY: 150,
+      });
+    });
+
+    expect(toggleSpy).toHaveBeenCalledTimes(1);
+    expect(toggleSpy).toHaveBeenLastCalledWith('pg_spen_test', 'el_tape_uni');
+    expect(commitSpy).not.toHaveBeenCalled();
+
+    // 2. Eraser tool quick tap on tape -> toggles reveal without erasing underlying stroke
+    toggleSpy.mockClear();
+    nowVal = 2000;
+    act(() => {
+      renderPageCanvasElement(root, {
+        activeTool: 'eraser',
+        strokes: [underStroke],
+        elements: [tapeEl],
+        onToggleTapeReveal: toggleSpy,
+        onCommitStroke: commitSpy,
+        onEraseStrokes: eraseSpy,
+      });
+    });
+
+    act(() => {
+      dispatchPointer(liveCanvas, 'pointerdown', {
+        pointerId: 2,
+        pointerType: 'pen',
+        button: 0,
+        buttons: 1,
+        pressure: 0.4,
+        clientX: 140,
+        clientY: 150,
+      });
+      nowVal = 2060;
+      dispatchPointer(liveCanvas, 'pointerup', {
+        pointerId: 2,
+        pointerType: 'pen',
+        button: 0,
+        buttons: 0,
+        pressure: 0,
+        clientX: 140,
+        clientY: 150,
+      });
+    });
+
+    expect(toggleSpy).toHaveBeenCalledTimes(1);
+    expect(eraseSpy).not.toHaveBeenCalled();
+
+    // 3. Finger quick tap on tape even with palmRejection=true -> toggles reveal cleanly
+    toggleSpy.mockClear();
+    nowVal = 3000;
+    act(() => {
+      renderPageCanvasElement(root, {
+        activeTool: 'fountain',
+        palmRejection: true,
+        strokes: [underStroke],
+        elements: [tapeEl],
+        onToggleTapeReveal: toggleSpy,
+        onCommitStroke: commitSpy,
+      });
+    });
+
+    act(() => {
+      dispatchPointer(liveCanvas, 'pointerdown', {
+        pointerId: 7,
+        pointerType: 'touch',
+        button: 0,
+        buttons: 1,
+        pressure: 0.2,
+        clientX: 140,
+        clientY: 150,
+      });
+      nowVal = 3060;
+      dispatchPointer(liveCanvas, 'pointerup', {
+        pointerId: 7,
+        pointerType: 'touch',
+        button: 0,
+        buttons: 0,
+        pressure: 0,
+        clientX: 140,
+        clientY: 150,
+      });
+    });
+
+    expect(toggleSpy).toHaveBeenCalledTimes(1);
+    expect(toggleSpy).toHaveBeenLastCalledWith('pg_spen_test', 'el_tape_uni');
+    expect(commitSpy).not.toHaveBeenCalled();
+  });
+
+  it('selects images and masking tapes on 420ms long-press via pen or palm-rejected finger', () => {
+    vi.useFakeTimers();
+    try {
+      const imgEl: ImageElement = {
+        id: 'el_img_hold',
+        kind: 'image',
+        x: 0.2,
+        y: 0.2,
+        w: 0.3,
+        h: 0.3,
+        rotation: 0,
+        dataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+      };
+      const tapeEl: MaskingTapeElement = {
+        id: 'el_tape_hold',
+        kind: 'tape',
+        x: 0.2,
+        y: 0.6,
+        w: 0.3,
+        h: 0.1,
+        rotation: 0,
+        color: '#fde68a',
+        pattern: 'solid',
+        revealed: false,
+      };
+
+      const selectSpy = vi.fn();
+      const commitSpy = vi.fn();
+      const toggleSpy = vi.fn();
+
+      act(() => {
+        renderPageCanvasElement(root, {
+          activeTool: 'fountain',
+          palmRejection: true,
+          elements: [imgEl, tapeEl],
+          onSelectElement: selectSpy,
+          onCommitStroke: commitSpy,
+          onToggleTapeReveal: toggleSpy,
+        });
+      });
+
+      const liveCanvas = container.querySelector('.page-layer-active')!;
+
+      // 1. Pen long-press on image -> selects image, lifting pen does not commit dot stroke
+      act(() => {
+        dispatchPointer(liveCanvas, 'pointerdown', {
+          pointerId: 1,
+          pointerType: 'pen',
+          button: 0,
+          buttons: 1,
+          pressure: 0.4,
+          clientX: 140,
+          clientY: 200,
+        });
+        vi.advanceTimersByTime(450);
+      });
+
+      expect(selectSpy).toHaveBeenCalledWith('el_img_hold');
+      act(() => {
+        dispatchPointer(liveCanvas, 'pointerup', {
+          pointerId: 1,
+          pointerType: 'pen',
+          button: 0,
+          buttons: 0,
+          pressure: 0,
+          clientX: 140,
+          clientY: 200,
+        });
+      });
+      expect(commitSpy).not.toHaveBeenCalled();
+
+      // 2. Palm-rejected finger long-press on tape -> selects tape, lift does not toggle reveal
+      selectSpy.mockClear();
+      act(() => {
+        dispatchPointer(liveCanvas, 'pointerdown', {
+          pointerId: 8,
+          pointerType: 'touch',
+          button: 0,
+          buttons: 1,
+          pressure: 0.2,
+          clientX: 140,
+          clientY: 390,
+        });
+        vi.advanceTimersByTime(450);
+      });
+
+      expect(selectSpy).toHaveBeenCalledWith('el_tape_hold');
+      act(() => {
+        dispatchPointer(liveCanvas, 'pointerup', {
+          pointerId: 8,
+          pointerType: 'touch',
+          button: 0,
+          buttons: 0,
+          pressure: 0,
+          clientX: 140,
+          clientY: 390,
+        });
+      });
+      expect(toggleSpy).not.toHaveBeenCalled();
+      expect(commitSpy).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('ElementsOverlay previews resize locally and commits one history entry with preserved aspect ratio', () => {
+    const imgEl: ImageElement = {
+      id: 'el_img_resize',
+      kind: 'image',
+      x: 0.5,
+      y: 0.7,
+      w: 0.2,
+      h: 0.2,
+      rotation: 0,
+      dataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+    };
+    const updateSpy = vi.fn();
+
+    act(() => {
+      root.render(
+        <ElementsOverlay
+          pageId="pg_spen_test"
+          cssWidth={1000}
+          cssHeight={1000}
+          elements={[imgEl]}
+          activeTool="hand"
+          readOnlyMode={false}
+          editingTextId={null}
+          selectedElementId="el_img_resize"
+          onSelectElement={() => undefined}
+          onStartEditText={() => undefined}
+          onStopEditText={() => undefined}
+          onUpdateElement={updateSpy}
+          onDeleteElement={() => undefined}
+          onToggleTapeReveal={() => undefined}
+          onRecropImage={() => undefined}
+          onDuplicateElement={() => undefined}
+        />,
+      );
+    });
+
+    const handle = container.querySelector('.el-handle-resize')!;
+    expect(handle).not.toBeNull();
+
+    act(() => {
+      dispatchPointer(handle, 'pointerdown', {
+        pointerId: 11,
+        pointerType: 'mouse',
+        button: 0,
+        buttons: 1,
+        clientX: 700,
+        clientY: 900,
+      });
+      dispatchPointer(handle, 'pointermove', {
+        pointerId: 11,
+        pointerType: 'mouse',
+        button: 0,
+        buttons: 1,
+        clientX: 900,
+        clientY: 1100,
+      });
+      dispatchPointer(handle, 'pointermove', {
+        pointerId: 11,
+        pointerType: 'mouse',
+        button: 0,
+        buttons: 1,
+        clientX: 1100,
+        clientY: 1300,
+      });
+    });
+
+    // Local preview only: no store/IndexedDB churn during drag
+    expect(updateSpy).not.toHaveBeenCalled();
+
+    act(() => {
+      dispatchPointer(handle, 'pointerup', {
+        pointerId: 11,
+        pointerType: 'mouse',
+        button: 0,
+        buttons: 0,
+        clientX: 1100,
+        clientY: 1300,
+      });
+    });
+
+    expect(updateSpy).toHaveBeenCalledTimes(1);
+    const [pid, elId, patch, pushHistory] = updateSpy.mock.calls[0] as [
+      string,
+      string,
+      { w: number; h: number },
+      boolean,
+    ];
+    expect(pid).toBe('pg_spen_test');
+    expect(elId).toBe('el_img_resize');
+    expect(pushHistory).toBe(true);
+    expect(patch.w).toBeCloseTo(0.3, 5);
+    expect(patch.h).toBeCloseTo(0.3, 5);
+    expect(0.7 + patch.h).toBeLessThanOrEqual(1.0001);
+  });
+
+  it('EditorToolbar supports direct numeric size input for pen (#input-pen-size) and eraser (#input-eraser-size)', () => {
+    const notebook: NotebookMeta = {
+      schemaVersion: SYNCOTE_SCHEMA_VERSION,
+      id: 'nb_toolbar_sizes',
+      title: 'Size Input Test',
+      folderId: null,
+      tags: [],
+      favorite: false,
+      isPrimaryDiary: false,
+      coverColor: '#2c3e50',
+      viewMode: 'single',
+      hasSourcePdf: false,
+      pages: [SAMPLE_PAGE_REF],
+      dateMap: {},
+      createdAt: 1,
+      updatedAt: 1,
+    };
+
+    const setInputAndEnter = (input: HTMLInputElement, val: string) => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      setter?.call(input, val);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    };
+
+    act(() => {
+      root.render(
+        <EditorToolbar
+          notebook={notebook}
+          exporting={false}
+          onExportPdf={() => undefined}
+          onRequestImagePicker={() => undefined}
+        />,
+      );
+    });
+
+    // Open pen popover by clicking active fountain pen button
+    const fountainBtn = container.querySelector('#btn-tool-fountain') as HTMLButtonElement;
+    act(() => {
+      fountainBtn.click();
+    });
+
+    const penInput = container.querySelector('#input-pen-size') as HTMLInputElement;
+    expect(penInput).not.toBeNull();
+    act(() => {
+      setInputAndEnter(penInput, '1.3');
+    });
+    expect(useAppStore.getState().settings.penConfigs.fountain.size).toBe(1.3);
+
+    // Switch to eraser then click again to open eraser popover
+    const eraserBtn = container.querySelector('#btn-tool-eraser') as HTMLButtonElement;
+    act(() => {
+      eraserBtn.click();
+    });
+    act(() => {
+      eraserBtn.click();
+    });
+
+    const eraserInput = container.querySelector('#input-eraser-size') as HTMLInputElement;
+    expect(eraserInput).not.toBeNull();
+    act(() => {
+      setInputAndEnter(eraserInput, '5.5');
+    });
+    expect(useAppStore.getState().settings.eraserSize).toBe(5.5);
   });
 });

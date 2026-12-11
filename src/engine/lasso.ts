@@ -258,3 +258,106 @@ export function createVectorStickerFromStrokes(
     createdAt: Date.now(),
   };
 }
+
+/**
+ * Hit-test page elements in normalized coordinates from topmost (last) to bottommost (first),
+ * accounting for element rotation around center in page-aspect-corrected coordinates.
+ */
+export function findHitElementAtPoint(
+  elements: PageElement[],
+  xNorm: number,
+  yNorm: number,
+  pageAspect = 0.707,
+): PageElement | null {
+  const aspect = Math.max(0.1, pageAspect);
+  for (let i = elements.length - 1; i >= 0; i--) {
+    const el = elements[i];
+    const cx = el.x + el.w / 2;
+    const cy = el.y + el.h / 2;
+    const dxIso = (xNorm - cx) * aspect;
+    const dyIso = yNorm - cy;
+    const rad = -((el.rotation ?? 0) * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    const lxIso = dxIso * cos - dyIso * sin;
+    const lyIso = dxIso * sin + dyIso * cos;
+    const halfWIso = (el.w * aspect) / 2;
+    const halfHIso = el.h / 2;
+    if (Math.abs(lxIso) <= halfWIso && Math.abs(lyIso) <= halfHIso) {
+      return el;
+    }
+  }
+  return null;
+}
+
+/**
+ * Compute resized normalized element dimensions from bottom-right pointer drag deltas,
+ * projecting into the element's rotated frame and strictly preserving image/sticker aspect ratios
+ * at page boundaries.
+ */
+export function computeResizedElementBox(params: {
+  kind: PageElement['kind'];
+  origX: number;
+  origY: number;
+  origW: number;
+  origH: number;
+  origRot?: number;
+  dxPx: number;
+  dyPx: number;
+  cssWidth: number;
+  cssHeight: number;
+}): { w: number; h: number } {
+  const {
+    kind,
+    origX,
+    origY,
+    origW,
+    origH,
+    origRot = 0,
+    dxPx,
+    dyPx,
+    cssWidth,
+    cssHeight,
+  } = params;
+
+  if (cssWidth <= 0 || cssHeight <= 0) {
+    return { w: origW, h: origH };
+  }
+
+  const rad = (origRot * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const localDxPx = dxPx * cos + dyPx * sin;
+  const localDyPx = -dxPx * sin + dyPx * cos;
+
+  const dw = localDxPx / cssWidth;
+  const dh = localDyPx / cssHeight;
+
+  if (kind === 'image' || kind === 'sticker') {
+    const safeOrigW = Math.max(0.01, origW);
+    const ratio = origH / safeOrigW;
+    const minW = Math.min(safeOrigW, Math.max(0.04, 0.03 / Math.max(0.2, ratio)));
+    const maxWByX = Math.max(minW, 1 - origX);
+    const maxWByY = Math.max(minW, (1 - origY) / Math.max(1e-6, ratio));
+    const maxW = Math.max(minW, Math.min(maxWByX, maxWByY));
+
+    const relW = dw / safeOrigW;
+    const relH = dh / Math.max(0.01, origH);
+    const desiredW =
+      Math.abs(relW) >= Math.abs(relH) ? origW + dw : origW * (1 + relH);
+    const nextW = Math.max(minW, Math.min(maxW, desiredW));
+    const nextH = nextW * ratio;
+    return { w: nextW, h: nextH };
+  }
+
+  const minW = kind === 'tape' ? 0.04 : 0.06;
+  const minH = kind === 'tape' ? 0.018 : 0.03;
+  const maxW = Math.max(minW, 1 - origX);
+  const maxH = Math.max(minH, 1 - origY);
+
+  return {
+    w: Math.max(minW, Math.min(maxW, origW + dw)),
+    h: Math.max(minH, Math.min(maxH, origH + dh)),
+  };
+}
+

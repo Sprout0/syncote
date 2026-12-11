@@ -3,9 +3,13 @@ import { ArrowLeft, ArrowRight, CornerDownLeft, X } from 'lucide-react';
 import type { PDFDocumentProxy } from 'pdfjs-dist/types/src/display/api';
 import { applyPartialEraser, applyStrokeEraser } from '../../engine/eraser.ts';
 import {
+  SPEN_HOVER_CONTACT_ARM_MS,
   createInitialSPenHoverState,
   extractCoalescedSamples,
+  isSPenContactArmed,
+  isSPenHoverButtonSignal,
   isSPenSideButtonEraser,
+  markSPenHoverLeave,
   shouldAllowPointerForWriting,
   stepSPenHoverMove,
   type SPenHoverState,
@@ -222,7 +226,7 @@ export function ZoomWindow({ pageRef, pdfDoc, strokes }: ZoomWindowProps) {
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, paneWidth, paneHeight);
-    const r = Math.max(8, (settings.eraserSize / 1000) * fullVirtualWidth);
+    const r = Math.max(3, (settings.eraserSize / 1000) * fullVirtualWidth);
     ctx.save();
     ctx.beginPath();
     ctx.arc(xPx, yPx, r, 0, Math.PI * 2);
@@ -268,19 +272,22 @@ export function ZoomWindow({ pageRef, pdfDoc, strokes }: ZoomWindowProps) {
     ctx.restore();
   };
 
-  const endZoomHoverSession = (commit: boolean) => {
-    const wasActive = sPenHoverRef.current.active || sPenHoverRef.current.armedUntil > 0;
-    sPenHoverRef.current = {
-      ...createInitialSPenHoverState(),
-      lastPenUpTs: sPenHoverRef.current.lastPenUpTs,
-    };
-    if (wasActive) {
+  const handleZoomPointerLeave = () => {
+    if (pointerIdRef.current !== null) return;
+    const wasErasing = sPenHoverRef.current.erasing;
+    const { nextState, commitErase } = markSPenHoverLeave(
+      sPenHoverRef.current,
+      settings.sPenButtonAction,
+      performance.now(),
+    );
+    sPenHoverRef.current = nextState;
+    if (wasErasing) {
       drawLiveCropStroke(null);
     }
-    if (commit && eraseChangedRef.current) {
+    if (commitErase && eraseChangedRef.current) {
       replacePageStrokes(pageRef.pageId, workingStrokesRef.current, true);
       eraseChangedRef.current = false;
-    } else if (!commit && eraseChangedRef.current) {
+    } else if (!commitErase && eraseChangedRef.current) {
       eraseChangedRef.current = false;
       redrawZoomWorkingStrokes(strokes);
     }
@@ -351,10 +358,22 @@ export function ZoomWindow({ pageRef, pdfDoc, strokes }: ZoomWindowProps) {
 
     const nowMs = performance.now();
     const hoverState = sPenHoverRef.current;
+    if (settings.sPenButtonAction === 'contact-erase' && isSPenHoverButtonSignal(native)) {
+      e.preventDefault();
+      sPenHoverRef.current = {
+        ...hoverState,
+        active: true,
+        erasing: false,
+        armedUntil: nowMs + SPEN_HOVER_CONTACT_ARM_MS,
+        releasedAt: 0,
+      };
+      return;
+    }
+
     const hoverArmed =
       settings.sPenButtonAction === 'contact-erase' &&
       native.pointerType === 'pen' &&
-      (hoverState.active || nowMs <= hoverState.armedUntil);
+      isSPenContactArmed(hoverState, nowMs);
     const continuedHoverErase = hoverArmed && hoverState.erasing;
     const sPenErase = isSPenSideButtonEraser(native) || hoverArmed;
     if (native.pointerType !== 'pen' && e.button !== 0 && !sPenErase) return;
@@ -511,8 +530,16 @@ export function ZoomWindow({ pageRef, pdfDoc, strokes }: ZoomWindowProps) {
     pointerIdRef.current = null;
     activePointerTypeRef.current = null;
     if (endedType === 'pen') {
+      const keepArmed =
+        settings.sPenButtonAction === 'contact-erase' &&
+        modeRef.current === 'erase' &&
+        e.nativeEvent.buttons > 0;
       sPenHoverRef.current = {
         ...sPenHoverRef.current,
+        active: keepArmed,
+        erasing: false,
+        armedUntil: keepArmed ? performance.now() + SPEN_HOVER_CONTACT_ARM_MS : 0,
+        releasedAt: 0,
         lastPenUpTs: performance.now(),
       };
     }
@@ -648,11 +675,7 @@ export function ZoomWindow({ pageRef, pdfDoc, strokes }: ZoomWindowProps) {
           onPointerMove={handlePointerMove}
           onPointerUp={finishPointer}
           onPointerCancel={finishPointer}
-          onPointerLeave={() => {
-            if (pointerIdRef.current === null && sPenHoverRef.current.active) {
-              endZoomHoverSession(sPenHoverRef.current.erasing);
-            }
-          }}
+          onPointerLeave={handleZoomPointerLeave}
           onLostPointerCapture={(e) => {
             if (pointerIdRef.current === e.pointerId) {
               finishPointer(e);

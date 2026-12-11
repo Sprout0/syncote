@@ -8,7 +8,9 @@ export interface PointerSample {
 }
 
 export const SPEN_HOVER_COOLDOWN_AFTER_STROKE_MS = 120;
-export const SPEN_HOVER_CONTACT_ARM_MS = 1200;
+export const SPEN_HOVER_CONTACT_ARM_MS = 3000;
+export const SPEN_HOVER_LEAVE_GRACE_MS = 500;
+export const SPEN_HOVER_RELEASE_GRACE_MS = 220;
 
 export function isSPenSideButtonEraser(
   e: Pick<PointerEvent, 'pointerType' | 'button' | 'buttons'>,
@@ -37,6 +39,7 @@ export interface SPenHoverState {
   movedPx: number;
   erasing: boolean;
   armedUntil: number;
+  releasedAt: number;
   lastPenUpTs: number;
 }
 
@@ -49,8 +52,48 @@ export function createInitialSPenHoverState(): SPenHoverState {
     movedPx: 0,
     erasing: false,
     armedUntil: 0,
+    releasedAt: 0,
     lastPenUpTs: 0,
   };
+}
+
+export function markSPenHoverLeave(
+  state: SPenHoverState,
+  mode: SPenButtonAction,
+  now: number,
+): { nextState: SPenHoverState; commitErase: boolean } {
+  if (mode === 'contact-erase' && (state.active || now <= state.armedUntil)) {
+    return {
+      nextState: {
+        ...state,
+        active: false,
+        erasing: false,
+        armedUntil: now + SPEN_HOVER_LEAVE_GRACE_MS,
+        releasedAt: 0,
+        movedPx: 0,
+      },
+      commitErase: state.erasing,
+    };
+  }
+  return {
+    nextState: {
+      ...state,
+      active: false,
+      erasing: false,
+      armedUntil: 0,
+      releasedAt: 0,
+      movedPx: 0,
+    },
+    commitErase: state.erasing,
+  };
+}
+
+/** Whether a pen touch-down right now should be treated as contact-erase. */
+export function isSPenContactArmed(state: SPenHoverState, now: number): boolean {
+  if (state.active) return true;
+  if (now > state.armedUntil) return false;
+  // Button-release grace only bridges quick 0-button transition frames (< 40ms)
+  return state.releasedAt === 0 || now - state.releasedAt < 40;
 }
 
 export type SPenHoverStepAction =
@@ -67,12 +110,13 @@ export function stepSPenHoverMove(
   now: number,
 ): { nextState: SPenHoverState; action: SPenHoverStepAction } {
   if (mode === 'off' || e.pointerType !== 'pen') {
-    if (state.active) {
+    if (state.active || state.armedUntil > 0) {
       const nextState: SPenHoverState = {
         ...state,
         active: false,
         erasing: false,
         armedUntil: 0,
+        releasedAt: 0,
         movedPx: 0,
       };
       return {
@@ -107,6 +151,7 @@ export function stepSPenHoverMove(
             movedPx: 0,
             erasing: false,
             armedUntil: 0,
+            releasedAt: 0,
           },
           action: { kind: 'toggle-eraser' },
         };
@@ -121,6 +166,7 @@ export function stepSPenHoverMove(
           active: false,
           erasing: false,
           armedUntil: 0,
+          releasedAt: 0,
           movedPx: 0,
         },
         action: { kind: 'none' },
@@ -130,16 +176,16 @@ export function stepSPenHoverMove(
   }
 
   // Mode: 'contact-erase' — hovering arms silently, only screen contact (pressure > 0) erases
-  if (state.active && e.buttons > 0 && e.pressure > 0) {
+  if (isSPenContactArmed(state, now) && e.buttons > 0 && e.pressure > 0) {
     const armedUntil = now + SPEN_HOVER_CONTACT_ARM_MS;
     if (!state.erasing) {
       return {
-        nextState: { ...state, erasing: true, armedUntil },
+        nextState: { ...state, active: true, erasing: true, armedUntil, releasedAt: 0 },
         action: { kind: 'erase-start' },
       };
     }
     return {
-      nextState: { ...state, armedUntil },
+      nextState: { ...state, active: true, armedUntil, releasedAt: 0 },
       action: { kind: 'erase-move' },
     };
   }
@@ -148,7 +194,7 @@ export function stepSPenHoverMove(
     const armedUntil = now + SPEN_HOVER_CONTACT_ARM_MS;
     if (state.erasing) {
       return {
-        nextState: { ...state, active: true, erasing: false, armedUntil },
+        nextState: { ...state, active: true, erasing: false, armedUntil, releasedAt: 0 },
         action: { kind: 'erase-end', commit: true },
       };
     }
@@ -170,31 +216,60 @@ export function stepSPenHoverMove(
           movedPx: 0,
           erasing: false,
           armedUntil,
+          releasedAt: 0,
         },
         action: { kind: 'none' },
       };
     }
     return {
-      nextState: { ...state, armedUntil },
+      nextState: { ...state, armedUntil, releasedAt: 0 },
       action: { kind: 'none' },
     };
   }
 
-  if (!state.active) {
-    return { nextState: state, action: { kind: 'none' } };
+  if (state.active) {
+    if (state.erasing) {
+      return {
+        nextState: {
+          ...state,
+          active: false,
+          erasing: false,
+          armedUntil: 0,
+          releasedAt: 0,
+          movedPx: 0,
+        },
+        action: { kind: 'erase-end', commit: true },
+      };
+    }
+    return {
+      nextState: {
+        ...state,
+        active: false,
+        erasing: false,
+        armedUntil: now + SPEN_HOVER_RELEASE_GRACE_MS,
+        releasedAt: now,
+        movedPx: 0,
+      },
+      action: { kind: 'none' },
+    };
   }
 
-  const nextState: SPenHoverState = {
-    ...state,
-    active: false,
-    erasing: false,
-    armedUntil: 0,
-    movedPx: 0,
-  };
-  return {
-    nextState,
-    action: state.erasing ? { kind: 'erase-end', commit: true } : { kind: 'none' },
-  };
+  if (
+    state.armedUntil > 0 &&
+    (now > state.armedUntil || (state.releasedAt > 0 && now - state.releasedAt >= 40))
+  ) {
+    return {
+      nextState: {
+        ...state,
+        armedUntil: 0,
+        releasedAt: 0,
+        movedPx: 0,
+      },
+      action: { kind: 'none' },
+    };
+  }
+
+  return { nextState: state, action: { kind: 'none' } };
 }
 
 export function shouldAllowPointerForWriting(
