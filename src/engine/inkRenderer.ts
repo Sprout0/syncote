@@ -190,19 +190,14 @@ export function renderStrokeToCanvas(
   stroke: Stroke,
   pageWidthPx: number,
   pageHeightPx: number,
-  isNightInverted = false,
+  _isNightInverted = false,
 ): void {
   const outline = buildStrokeOutline(stroke, pageWidthPx, pageHeightPx);
   if (outline.length === 0) return;
 
   ctx.save();
-  if (stroke.tool === 'highlighter') {
-    ctx.globalCompositeOperation = isNightInverted ? 'source-over' : 'multiply';
-    ctx.globalAlpha = stroke.opacity;
-  } else {
-    ctx.globalCompositeOperation = 'source-over';
-    ctx.globalAlpha = stroke.opacity;
-  }
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.globalAlpha = stroke.opacity;
 
   ctx.fillStyle = stroke.color;
   ctx.beginPath();

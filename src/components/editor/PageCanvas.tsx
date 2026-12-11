@@ -188,9 +188,13 @@ export function PageCanvas({
     const canvas = inkCanvasRef.current;
     if (!canvas) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
-    canvas.width = Math.max(1, Math.round(cssWidth * dpr));
-    canvas.height = Math.max(1, Math.round(cssHeight * dpr));
-    const ctx = canvas.getContext('2d');
+    const targetW = Math.max(1, Math.round(cssWidth * dpr));
+    const targetH = Math.max(1, Math.round(cssHeight * dpr));
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+    const ctx = canvas.getContext('2d', { alpha: true });
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, cssWidth, cssHeight);
@@ -205,8 +209,12 @@ export function PageCanvas({
     const live = liveCanvasRef.current;
     if (!live) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
-    live.width = Math.max(1, Math.round(cssWidth * dpr));
-    live.height = Math.max(1, Math.round(cssHeight * dpr));
+    const targetW = Math.max(1, Math.round(cssWidth * dpr));
+    const targetH = Math.max(1, Math.round(cssHeight * dpr));
+    if (live.width !== targetW || live.height !== targetH) {
+      live.width = targetW;
+      live.height = targetH;
+    }
   }, [cssWidth, cssHeight]);
 
   const clearLongPressTimers = () => {
@@ -232,7 +240,7 @@ export function PageCanvas({
     const live = liveCanvasRef.current;
     if (!live) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
-    const ctx = live.getContext('2d', { desynchronized: true }) ?? live.getContext('2d');
+    const ctx = live.getContext('2d', { alpha: true });
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, cssWidth, cssHeight);
@@ -245,7 +253,13 @@ export function PageCanvas({
     const canvas = inkCanvasRef.current;
     if (!canvas) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
-    const ctx = canvas.getContext('2d');
+    const targetW = Math.max(1, Math.round(cssWidth * dpr));
+    const targetH = Math.max(1, Math.round(cssHeight * dpr));
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+    const ctx = canvas.getContext('2d', { alpha: true });
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, cssWidth, cssHeight);
@@ -474,6 +488,13 @@ export function PageCanvas({
         ),
       };
       activeStrokeRef.current = null;
+      const inkCanvas = inkCanvasRef.current;
+      const inkCtx = inkCanvas?.getContext('2d', { alpha: true });
+      if (inkCtx) {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+        inkCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        renderStrokeToCanvas(inkCtx, finalized, cssWidth, cssHeight, isNightInverted);
+      }
       drawLiveStroke(null);
       onCommitStroke(pageRef.pageId, finalized);
     }
