@@ -1,35 +1,45 @@
 import { create } from 'zustand';
 import {
+  addSticker,
   createFolder,
   createSampleDiaryNotebook,
   createTemplateNotebook,
   deleteFolder,
   deleteNotebook,
   deletePageData,
+  deleteSticker,
   importPdfNotebook,
   listFolders,
   listNotebooks,
+  listStickers,
   loadAppSettings,
   loadNotebookPages,
   renameFolder,
   saveAppSettings,
-  savePageStrokes,
+  savePageData,
   setPrimaryDiary,
   updateNotebookMeta,
 } from '../db/storage.ts';
-import { DEFAULT_SETTINGS } from '../db/defaults.ts';
+import { DEFAULT_SETTINGS, DEFAULT_STICKERS } from '../db/defaults.ts';
 import type {
   ActiveTool,
   AppSettings,
+  ClipboardPayload,
   EraserMode,
   Folder,
+  LassoSelection,
   NotebookMeta,
   PageData,
+  PageElement,
   PageRef,
   PaperTemplate,
   PenFavorite,
   PenKind,
+  StickerElement,
+  StickerItem,
   Stroke,
+  TapePattern,
+  TextDefaultsConfig,
   ThemeMode,
   ToolbarDock,
   ViewMode,
@@ -45,9 +55,14 @@ import {
 
 export type LibraryFilter = 'all' | 'favorites';
 
+interface PageSnapshot {
+  strokes: Stroke[];
+  elements: PageElement[];
+}
+
 interface PageHistory {
-  past: Stroke[][];
-  future: Stroke[][];
+  past: PageSnapshot[];
+  future: PageSnapshot[];
 }
 
 const MAX_HISTORY_PER_PAGE = 50;
@@ -66,6 +81,19 @@ function applyThemeToDocument(themeMode: ThemeMode): void {
   }
 }
 
+export interface ZoomBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface RecropTarget {
+  pageId: string;
+  elementId: string;
+  dataUrl: string;
+}
+
 export interface AppState {
   initialized: boolean;
   loading: boolean;
@@ -74,6 +102,7 @@ export interface AppState {
   // Library
   folders: Folder[];
   notebooks: NotebookMeta[];
+  stickers: StickerItem[];
   selectedFolderId: string | null;
   libraryFilter: LibraryFilter;
   selectedTag: string | null;
@@ -88,7 +117,18 @@ export interface AppState {
   readOnlyMode: boolean;
   pageDrawerOpen: boolean;
   settingsOpen: boolean;
+  stickerDrawerOpen: boolean;
+  zoomWindowOpen: boolean;
+  zoomBox: ZoomBox;
   linkReturnStack: string[];
+
+  // Selection, editing & modals (Milestone 2)
+  lassoSelection: LassoSelection | null;
+  clipboard: ClipboardPayload | null;
+  editingTextId: string | null;
+  selectedElementId: string | null;
+  pendingCropFile: File | null;
+  recropTarget: RecropTarget | null;
 
   // Tooling & settings
   activeTool: ActiveTool;
@@ -134,21 +174,57 @@ export interface AppState {
   setReadOnlyMode: (readOnly: boolean) => void;
   setPageDrawerOpen: (open: boolean) => void;
   setSettingsOpen: (open: boolean) => void;
+  setStickerDrawerOpen: (open: boolean) => void;
+  setZoomWindowOpen: (open: boolean) => void;
+  setZoomBox: (box: ZoomBox) => void;
   togglePageBookmark: (pageId: string) => Promise<void>;
   mapPageToTodayDate: (pageId: string) => Promise<void>;
+  mergeDateMap: (notebookId: string, entries: Record<string, string>) => Promise<void>;
   insertTemplatePage: (template: PaperTemplate, afterPageId?: string) => Promise<void>;
   duplicatePage: (pageId: string) => Promise<void>;
   rotatePage: (pageId: string) => Promise<void>;
   movePageOrder: (fromIndex: number, toIndex: number) => Promise<void>;
   deletePage: (pageId: string) => Promise<void>;
 
-  // Stroke & undo/redo actions
+  // Stroke, elements & undo/redo actions
   commitNewStroke: (pageId: string, stroke: Stroke) => void;
   replacePageStrokes: (pageId: string, nextStrokes: Stroke[], pushHistory?: boolean) => void;
+  applyPageSnapshot: (
+    pageId: string,
+    nextStrokes: Stroke[],
+    nextElements: PageElement[],
+    pushHistory?: boolean,
+  ) => void;
+  addPageElement: (pageId: string, element: PageElement) => void;
+  updatePageElement: (
+    pageId: string,
+    elementId: string,
+    patch: Partial<PageElement>,
+    pushHistory?: boolean,
+  ) => void;
+  deletePageElement: (pageId: string, elementId: string) => void;
+  toggleMaskingTapeReveal: (pageId: string, elementId: string) => void;
+  setAllTapesRevealed: (pageId: string, revealed: boolean) => void;
   undo: (pageId?: string) => void;
   redo: (pageId?: string) => void;
   canUndo: (pageId?: string) => boolean;
   canRedo: (pageId?: string) => boolean;
+
+  // Selection, clipboard, stickers, crop
+  setLassoSelection: (sel: LassoSelection | null) => void;
+  setClipboard: (payload: ClipboardPayload | null) => void;
+  pasteClipboardToPage: (pageId?: string) => void;
+  setEditingTextId: (id: string | null) => void;
+  setSelectedElementId: (id: string | null) => void;
+  setPendingCropFile: (file: File | null) => void;
+  setRecropTarget: (target: RecropTarget | null) => void;
+  addCustomSticker: (item: StickerItem) => Promise<void>;
+  removeCustomSticker: (id: string) => Promise<void>;
+  placeStickerOnPage: (
+    pageId: string,
+    sticker: StickerItem,
+    pos?: { x: number; y: number },
+  ) => void;
 
   // Tool & preferences actions
   setActiveTool: (tool: ActiveTool) => void;
@@ -157,6 +233,11 @@ export interface AppState {
   setEraserSize: (size: number) => void;
   setHighlighterOnlyEraser: (val: boolean) => void;
   setStraightLineHighlighter: (val: boolean) => void;
+  setShapeSnapEnabled: (val: boolean) => void;
+  setZoomWindowScale: (scale: number) => void;
+  setTapeColor: (color: string) => void;
+  setTapePattern: (pattern: TapePattern) => void;
+  updateTextDefaults: (patch: Partial<TextDefaultsConfig>) => void;
   applyPenFavorite: (fav: PenFavorite) => void;
   addCurrentPenToFavorites: () => void;
   removePenFavorite: (favId: string) => void;
@@ -169,12 +250,17 @@ export interface AppState {
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 const saveTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
-function schedulePageSave(notebookId: string, pageId: string, strokes: Stroke[]): void {
+function schedulePageSave(
+  notebookId: string,
+  pageId: string,
+  strokes: Stroke[],
+  elements: PageElement[],
+): void {
   const existing = saveTimers.get(pageId);
   if (existing) clearTimeout(existing);
   const timer = setTimeout(() => {
     saveTimers.delete(pageId);
-    void savePageStrokes(notebookId, pageId, strokes);
+    void savePageData(notebookId, pageId, strokes, elements);
   }, 260);
   saveTimers.set(pageId, timer);
 }
@@ -189,6 +275,8 @@ function updateSettingsAndPersist(
   void saveAppSettings(next);
 }
 
+const DEFAULT_ZOOM_BOX: ZoomBox = { x: 0.08, y: 0.16, w: 0.34, h: 0.14 };
+
 export const useAppStore = create<AppState>((set, get) => ({
   initialized: false,
   loading: false,
@@ -196,6 +284,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   folders: [],
   notebooks: [],
+  stickers: DEFAULT_STICKERS,
   selectedFolderId: null,
   libraryFilter: 'all',
   selectedTag: null,
@@ -209,25 +298,37 @@ export const useAppStore = create<AppState>((set, get) => ({
   readOnlyMode: false,
   pageDrawerOpen: false,
   settingsOpen: false,
+  stickerDrawerOpen: false,
+  zoomWindowOpen: false,
+  zoomBox: DEFAULT_ZOOM_BOX,
   linkReturnStack: [],
+
+  lassoSelection: null,
+  clipboard: null,
+  editingTextId: null,
+  selectedElementId: null,
+  pendingCropFile: null,
+  recropTarget: null,
 
   activeTool: 'fountain',
   settings: DEFAULT_SETTINGS,
 
   initApp: async () => {
-    if (get().initialized) return;
+    if (get().initialized || get().loading) return;
     set({ loading: true });
     try {
-      const [settings, folders, notebooks] = await Promise.all([
-        loadAppSettings(),
-        listFolders(),
-        listNotebooks(),
+      const [settings, folders, notebooks, stickers] = await Promise.all([
+        loadAppSettings().catch(() => DEFAULT_SETTINGS),
+        listFolders().catch(() => []),
+        listNotebooks().catch(() => []),
+        listStickers().catch(() => DEFAULT_STICKERS),
       ]);
       applyThemeToDocument(settings.themeMode);
       set({
         settings,
         folders,
         notebooks,
+        stickers: stickers.length > 0 ? stickers : DEFAULT_STICKERS,
         initialized: true,
         loading: false,
       });
@@ -348,6 +449,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       zoom: 1,
       linkReturnStack: [],
       pageDrawerOpen: false,
+      stickerDrawerOpen: false,
+      zoomWindowOpen: false,
+      lassoSelection: null,
+      editingTextId: null,
+      selectedElementId: null,
     });
 
     if (resolvedPageId && nb.lastOpenedPageId !== resolvedPageId) {
@@ -364,7 +470,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     const primary = get().notebooks.find((n) => n.isPrimaryDiary);
     if (!primary) return;
     const todayKey = getTodayDateKey();
-    const mappedPageId = primary.dateMap[todayKey] ?? primary.lastOpenedPageId ?? primary.pages[0]?.pageId;
+    const mappedPageId =
+      primary.dateMap[todayKey] ?? primary.lastOpenedPageId ?? primary.pages[0]?.pageId;
     await get().openNotebook(primary.id, mappedPageId);
   },
 
@@ -376,6 +483,13 @@ export const useAppStore = create<AppState>((set, get) => ({
       historyByPage: {},
       linkReturnStack: [],
       pageDrawerOpen: false,
+      stickerDrawerOpen: false,
+      zoomWindowOpen: false,
+      lassoSelection: null,
+      editingTextId: null,
+      selectedElementId: null,
+      pendingCropFile: null,
+      recropTarget: null,
     });
   },
 
@@ -443,6 +557,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     const activeId = get().activeNotebookId;
     set((s) => ({
       currentPageId: pageId,
+      lassoSelection: s.lassoSelection?.pageId === pageId ? s.lassoSelection : null,
+      editingTextId: null,
+      selectedElementId: null,
       linkReturnStack: pushReturnFrom
         ? [...s.linkReturnStack, pushReturnFrom]
         : s.linkReturnStack,
@@ -483,9 +600,30 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ zoom: clamped });
   },
 
-  setReadOnlyMode: (readOnlyMode) => set({ readOnlyMode }),
-  setPageDrawerOpen: (pageDrawerOpen) => set({ pageDrawerOpen }),
+  setReadOnlyMode: (readOnlyMode) =>
+    set({
+      readOnlyMode,
+      lassoSelection: null,
+      editingTextId: null,
+      selectedElementId: null,
+    }),
+
+  setPageDrawerOpen: (pageDrawerOpen) =>
+    set((s) => ({
+      pageDrawerOpen,
+      stickerDrawerOpen: pageDrawerOpen ? false : s.stickerDrawerOpen,
+    })),
+
   setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
+
+  setStickerDrawerOpen: (stickerDrawerOpen) =>
+    set((s) => ({
+      stickerDrawerOpen,
+      pageDrawerOpen: stickerDrawerOpen ? false : s.pageDrawerOpen,
+    })),
+
+  setZoomWindowOpen: (zoomWindowOpen) => set({ zoomWindowOpen }),
+  setZoomBox: (zoomBox) => set({ zoomBox }),
 
   togglePageBookmark: async (pageId) => {
     const nb = get().notebooks.find((n) => n.id === get().activeNotebookId);
@@ -512,6 +650,18 @@ export const useAppStore = create<AppState>((set, get) => ({
         notebooks: s.notebooks.map((n) => (n.id === nb.id ? updated : n)),
       }));
       get().showToast(`오늘(${todayKey}) 바로가기 페이지로 지정했습니다.`);
+    }
+  },
+
+  mergeDateMap: async (notebookId, entries) => {
+    const nb = get().notebooks.find((n) => n.id === notebookId);
+    if (!nb) return;
+    const nextDateMap = { ...nb.dateMap, ...entries };
+    const updated = await updateNotebookMeta(notebookId, { dateMap: nextDateMap });
+    if (updated) {
+      set((s) => ({
+        notebooks: s.notebooks.map((n) => (n.id === notebookId ? updated : n)),
+      }));
     }
   },
 
@@ -543,9 +693,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { pages: nextPages, duplicated } = duplicatePageRef(nb.pages, idx);
     if (!duplicated) return;
 
-    const sourceStrokes = get().pagesData[pageId]?.strokes ?? [];
-    const clonedStrokes = sourceStrokes.map((st) => ({ ...st, id: createId('stk') }));
-    const savedPage = await savePageStrokes(nb.id, duplicated.pageId, clonedStrokes);
+    const srcData = get().pagesData[pageId];
+    const clonedStrokes = (srcData?.strokes ?? []).map((st) => ({ ...st, id: createId('stk') }));
+    const clonedElements = (srcData?.elements ?? []).map((el) => ({ ...el, id: createId('el') }));
+    const savedPage = await savePageData(nb.id, duplicated.pageId, clonedStrokes, clonedElements);
     const updated = await updateNotebookMeta(nb.id, { pages: nextPages });
     if (updated) {
       set((s) => ({
@@ -615,21 +766,31 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   commitNewStroke: (pageId, stroke) => {
-    const existingStrokes = get().pagesData[pageId]?.strokes ?? [];
-    get().replacePageStrokes(pageId, [...existingStrokes, stroke], true);
+    const existing = get().pagesData[pageId];
+    const existingStrokes = existing?.strokes ?? [];
+    const existingElements = existing?.elements ?? [];
+    get().applyPageSnapshot(pageId, [...existingStrokes, stroke], existingElements, true);
   },
 
   replacePageStrokes: (pageId, nextStrokes, pushHistory = true) => {
+    const existingElements = get().pagesData[pageId]?.elements ?? [];
+    get().applyPageSnapshot(pageId, nextStrokes, existingElements, pushHistory);
+  },
+
+  applyPageSnapshot: (pageId, nextStrokes, nextElements, pushHistory = true) => {
     const activeId = get().activeNotebookId;
     if (!activeId) return;
 
     const prevPageData = get().pagesData[pageId];
-    const prevStrokes = prevPageData?.strokes ?? [];
+    const prevSnapshot: PageSnapshot = {
+      strokes: prevPageData?.strokes ?? [],
+      elements: prevPageData?.elements ?? [],
+    };
     const prevHistory = get().historyByPage[pageId] ?? { past: [], future: [] };
 
-    const nextHistory = pushHistory
+    const nextHistory: PageHistory = pushHistory
       ? {
-          past: [...prevHistory.past, prevStrokes].slice(-MAX_HISTORY_PER_PAGE),
+          past: [...prevHistory.past, prevSnapshot].slice(-MAX_HISTORY_PER_PAGE),
           future: [],
         }
       : prevHistory;
@@ -641,7 +802,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       revision: (prevPageData?.revision ?? 0) + 1,
       updatedAt: Date.now(),
       strokes: nextStrokes,
-      elements: prevPageData?.elements,
+      elements: nextElements,
     };
 
     set((s) => ({
@@ -650,7 +811,60 @@ export const useAppStore = create<AppState>((set, get) => ({
       historyByPage: { ...s.historyByPage, [pageId]: nextHistory },
     }));
 
-    schedulePageSave(activeId, pageId, nextStrokes);
+    schedulePageSave(activeId, pageId, nextStrokes, nextElements);
+  },
+
+  addPageElement: (pageId, element) => {
+    const prev = get().pagesData[pageId];
+    const strokes = prev?.strokes ?? [];
+    const elements = prev?.elements ?? [];
+    get().applyPageSnapshot(pageId, strokes, [...elements, element], true);
+  },
+
+  updatePageElement: (pageId, elementId, patch, pushHistory = false) => {
+    const prev = get().pagesData[pageId];
+    const strokes = prev?.strokes ?? [];
+    const elements = prev?.elements ?? [];
+    const nextElements = elements.map((el) =>
+      el.id === elementId ? ({ ...el, ...patch } as PageElement) : el,
+    );
+    get().applyPageSnapshot(pageId, strokes, nextElements, pushHistory);
+  },
+
+  deletePageElement: (pageId, elementId) => {
+    const prev = get().pagesData[pageId];
+    const strokes = prev?.strokes ?? [];
+    const elements = prev?.elements ?? [];
+    const nextElements = elements.filter((el) => el.id !== elementId);
+    if (nextElements.length === elements.length) return;
+    get().applyPageSnapshot(pageId, strokes, nextElements, true);
+    set((s) => ({
+      editingTextId: s.editingTextId === elementId ? null : s.editingTextId,
+      selectedElementId: s.selectedElementId === elementId ? null : s.selectedElementId,
+    }));
+  },
+
+  toggleMaskingTapeReveal: (pageId, elementId) => {
+    const prev = get().pagesData[pageId];
+    const elements = prev?.elements ?? [];
+    const target = elements.find((el) => el.id === elementId && el.kind === 'tape');
+    if (!target || target.kind !== 'tape') return;
+    get().updatePageElement(
+      pageId,
+      elementId,
+      { revealed: !target.revealed },
+      false,
+    );
+  },
+
+  setAllTapesRevealed: (pageId, revealed) => {
+    const prev = get().pagesData[pageId];
+    const strokes = prev?.strokes ?? [];
+    const elements = prev?.elements ?? [];
+    const nextElements = elements.map((el) =>
+      el.kind === 'tape' ? { ...el, revealed } : el,
+    );
+    get().applyPageSnapshot(pageId, strokes, nextElements, false);
   },
 
   undo: (targetPageId) => {
@@ -661,30 +875,34 @@ export const useAppStore = create<AppState>((set, get) => ({
     const hist = get().historyByPage[pageId];
     if (!hist || hist.past.length === 0) return;
 
-    const currentStrokes = get().pagesData[pageId]?.strokes ?? [];
-    const previousStrokes = hist.past[hist.past.length - 1];
+    const prevPageData = get().pagesData[pageId];
+    const currentSnapshot: PageSnapshot = {
+      strokes: prevPageData?.strokes ?? [],
+      elements: prevPageData?.elements ?? [],
+    };
+    const previousSnapshot = hist.past[hist.past.length - 1];
     const nextHist: PageHistory = {
       past: hist.past.slice(0, -1),
-      future: [currentStrokes, ...hist.future].slice(0, MAX_HISTORY_PER_PAGE),
+      future: [currentSnapshot, ...hist.future].slice(0, MAX_HISTORY_PER_PAGE),
     };
 
-    const prevPageData = get().pagesData[pageId];
     const nextPageData: PageData = {
       schemaVersion: 1,
       pageId,
       notebookId: activeId,
       revision: (prevPageData?.revision ?? 0) + 1,
       updatedAt: Date.now(),
-      strokes: previousStrokes,
-      elements: prevPageData?.elements,
+      strokes: previousSnapshot.strokes,
+      elements: previousSnapshot.elements,
     };
 
     set((s) => ({
       pagesData: { ...s.pagesData, [pageId]: nextPageData },
       historyByPage: { ...s.historyByPage, [pageId]: nextHist },
+      lassoSelection: null,
     }));
 
-    schedulePageSave(activeId, pageId, previousStrokes);
+    schedulePageSave(activeId, pageId, previousSnapshot.strokes, previousSnapshot.elements);
   },
 
   redo: (targetPageId) => {
@@ -695,30 +913,34 @@ export const useAppStore = create<AppState>((set, get) => ({
     const hist = get().historyByPage[pageId];
     if (!hist || hist.future.length === 0) return;
 
-    const currentStrokes = get().pagesData[pageId]?.strokes ?? [];
-    const nextStrokes = hist.future[0];
+    const prevPageData = get().pagesData[pageId];
+    const currentSnapshot: PageSnapshot = {
+      strokes: prevPageData?.strokes ?? [],
+      elements: prevPageData?.elements ?? [],
+    };
+    const nextSnapshot = hist.future[0];
     const nextHist: PageHistory = {
-      past: [...hist.past, currentStrokes].slice(-MAX_HISTORY_PER_PAGE),
+      past: [...hist.past, currentSnapshot].slice(-MAX_HISTORY_PER_PAGE),
       future: hist.future.slice(1),
     };
 
-    const prevPageData = get().pagesData[pageId];
     const nextPageData: PageData = {
       schemaVersion: 1,
       pageId,
       notebookId: activeId,
       revision: (prevPageData?.revision ?? 0) + 1,
       updatedAt: Date.now(),
-      strokes: nextStrokes,
-      elements: prevPageData?.elements,
+      strokes: nextSnapshot.strokes,
+      elements: nextSnapshot.elements,
     };
 
     set((s) => ({
       pagesData: { ...s.pagesData, [pageId]: nextPageData },
       historyByPage: { ...s.historyByPage, [pageId]: nextHist },
+      lassoSelection: null,
     }));
 
-    schedulePageSave(activeId, pageId, nextStrokes);
+    schedulePageSave(activeId, pageId, nextSnapshot.strokes, nextSnapshot.elements);
   },
 
   canUndo: (targetPageId) => {
@@ -735,7 +957,105 @@ export const useAppStore = create<AppState>((set, get) => ({
     return Boolean(hist && hist.future.length > 0);
   },
 
-  setActiveTool: (activeTool) => set({ activeTool, readOnlyMode: false }),
+  setLassoSelection: (lassoSelection) => set({ lassoSelection }),
+  setClipboard: (clipboard) => set({ clipboard }),
+
+  pasteClipboardToPage: (targetPageId) => {
+    const pageId = targetPageId ?? get().currentPageId;
+    const clip = get().clipboard;
+    if (!pageId || !clip) return;
+    if (clip.strokes.length === 0 && clip.elements.length === 0) return;
+
+    const prev = get().pagesData[pageId];
+    const existingStrokes = prev?.strokes ?? [];
+    const existingElements = prev?.elements ?? [];
+
+    const dx = 0.03;
+    const dy = 0.03;
+    const newStrokes = clip.strokes.map((st) => {
+      const pts = st.points.map((pt) => ({
+        ...pt,
+        x: Math.min(1, pt.x + dx),
+        y: Math.min(1, pt.y + dy),
+      }));
+      return {
+        ...st,
+        id: createId('stk'),
+        points: pts,
+        bbox: [
+          Math.min(1, st.bbox[0] + dx),
+          Math.min(1, st.bbox[1] + dy),
+          Math.min(1, st.bbox[2] + dx),
+          Math.min(1, st.bbox[3] + dy),
+        ] as [number, number, number, number],
+      };
+    });
+    const newElements = clip.elements.map((el) => ({
+      ...el,
+      id: createId('el'),
+      x: Math.min(0.9, el.x + dx),
+      y: Math.min(0.9, el.y + dy),
+    })) as PageElement[];
+
+    get().applyPageSnapshot(
+      pageId,
+      [...existingStrokes, ...newStrokes],
+      [...existingElements, ...newElements],
+      true,
+    );
+    get().showToast('복사한 항목을 붙여넣었습니다.');
+  },
+
+  setEditingTextId: (editingTextId) => set({ editingTextId }),
+  setSelectedElementId: (selectedElementId) => set({ selectedElementId }),
+  setPendingCropFile: (pendingCropFile) => set({ pendingCropFile }),
+  setRecropTarget: (recropTarget) => set({ recropTarget }),
+
+  addCustomSticker: async (item) => {
+    await addSticker(item);
+    set((s) => ({ stickers: [item, ...s.stickers] }));
+    get().showToast(`스티커 "${item.name}"을(를) 스티커북에 저장했습니다.`);
+  },
+
+  removeCustomSticker: async (id) => {
+    await deleteSticker(id);
+    set((s) => ({ stickers: s.stickers.filter((st) => st.id !== id) }));
+  },
+
+  placeStickerOnPage: (pageId, sticker, pos) => {
+    const w = 0.16;
+    const aspect = sticker.aspectRatio > 0 ? sticker.aspectRatio : 1;
+    // Assume standard A4 ratio ~0.707 so normalized h preserves sticker aspect cleanly
+    const h = Math.max(0.05, Math.min(0.4, (w / aspect) * 0.707));
+    const x = pos ? Math.max(0, Math.min(1 - w, pos.x - w / 2)) : 0.42;
+    const y = pos ? Math.max(0, Math.min(1 - h, pos.y - h / 2)) : 0.35;
+
+    const el: StickerElement = {
+      id: createId('el'),
+      kind: 'sticker',
+      x,
+      y,
+      w,
+      h,
+      rotation: 0,
+      stickerKind: sticker.kind,
+      dataUrl: sticker.dataUrl,
+      strokes: sticker.strokes,
+    };
+    get().addPageElement(pageId, el);
+    set({
+      selectedElementId: el.id,
+      stickerDrawerOpen: false,
+    });
+  },
+
+  setActiveTool: (activeTool) =>
+    set((s) => ({
+      activeTool,
+      readOnlyMode: false,
+      lassoSelection: activeTool === 'lasso' ? s.lassoSelection : null,
+      editingTextId: activeTool === 'text' ? s.editingTextId : null,
+    })),
 
   updatePenConfig: (pen, patch) => {
     updateSettingsAndPersist(get, set, (prev) => ({
@@ -763,6 +1083,30 @@ export const useAppStore = create<AppState>((set, get) => ({
     updateSettingsAndPersist(get, set, (prev) => ({ ...prev, straightLineHighlighter }));
   },
 
+  setShapeSnapEnabled: (shapeSnapEnabled) => {
+    updateSettingsAndPersist(get, set, (prev) => ({ ...prev, shapeSnapEnabled }));
+  },
+
+  setZoomWindowScale: (zoomWindowScale) => {
+    const clamped = Math.max(1.5, Math.min(3.5, zoomWindowScale));
+    updateSettingsAndPersist(get, set, (prev) => ({ ...prev, zoomWindowScale: clamped }));
+  },
+
+  setTapeColor: (tapeColor) => {
+    updateSettingsAndPersist(get, set, (prev) => ({ ...prev, tapeColor }));
+  },
+
+  setTapePattern: (tapePattern) => {
+    updateSettingsAndPersist(get, set, (prev) => ({ ...prev, tapePattern }));
+  },
+
+  updateTextDefaults: (patch) => {
+    updateSettingsAndPersist(get, set, (prev) => ({
+      ...prev,
+      textDefaults: { ...prev.textDefaults, ...patch },
+    }));
+  },
+
   applyPenFavorite: (fav) => {
     set({ activeTool: fav.tool, readOnlyMode: false });
     updateSettingsAndPersist(get, set, (prev) => ({
@@ -784,7 +1128,12 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   addCurrentPenToFavorites: () => {
     const tool = get().activeTool;
-    if (tool === 'eraser' || tool === 'hand') {
+    if (
+      tool !== 'fountain' &&
+      tool !== 'ballpoint' &&
+      tool !== 'brush' &&
+      tool !== 'highlighter'
+    ) {
       get().showToast('펜 도구를 선택한 상태에서 즐겨찾기에 추가할 수 있습니다.');
       return;
     }

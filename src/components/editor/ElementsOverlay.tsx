@@ -1,0 +1,733 @@
+import { useRef, useState } from 'react';
+import {
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
+  CheckSquare,
+  Copy,
+  Crop,
+  Eye,
+  EyeOff,
+  ListTodo,
+  Move,
+  RotateCw,
+  Trash2,
+  Type,
+} from 'lucide-react';
+import { PEN_SWATCHES, TEXT_BG_SWATCHES } from '../../db/defaults.ts';
+import { getStrokeSvgPath } from '../../engine/inkRenderer.ts';
+import type {
+  ActiveTool,
+  PageElement,
+  StickerElement,
+  TapePattern,
+  TextElement,
+  TextFontFamily,
+} from '../../types/schema.ts';
+import { createId } from '../../utils/pageOps.ts';
+
+interface ElementsOverlayProps {
+  pageId: string;
+  cssWidth: number;
+  cssHeight: number;
+  elements: PageElement[];
+  activeTool: ActiveTool;
+  readOnlyMode: boolean;
+  editingTextId: string | null;
+  selectedElementId: string | null;
+  onSelectElement: (id: string | null) => void;
+  onStartEditText: (id: string | null) => void;
+  onStopEditText: () => void;
+  onUpdateElement: (
+    pageId: string,
+    elementId: string,
+    patch: Partial<PageElement>,
+    pushHistory?: boolean,
+  ) => void;
+  onDeleteElement: (pageId: string, elementId: string) => void;
+  onToggleTapeReveal: (pageId: string, elementId: string) => void;
+  onRecropImage: (pageId: string, elementId: string, dataUrl: string) => void;
+  onDuplicateElement: (pageId: string, el: PageElement) => void;
+}
+
+function getFontFamilyCss(family: TextFontFamily): string {
+  if (family === 'serif') return 'Georgia, "Noto Serif KR", serif';
+  if (family === 'mono') return '"JetBrains Mono", "Fira Code", monospace';
+  return 'var(--font-sans)';
+}
+
+function getTapeStyleVars(pattern: TapePattern, color: string): React.CSSProperties {
+  if (pattern === 'stripe') {
+    return {
+      backgroundColor: color,
+      backgroundImage:
+        'repeating-linear-gradient(45deg, rgba(255,255,255,0.28) 0 6px, transparent 6px 12px)',
+    };
+  }
+  if (pattern === 'dot') {
+    return {
+      backgroundColor: color,
+      backgroundImage: 'radial-gradient(rgba(255,255,255,0.45) 1.6px, transparent 1.6px)',
+      backgroundSize: '10px 10px',
+    };
+  }
+  if (pattern === 'study') {
+    return {
+      backgroundColor: color,
+      backgroundImage:
+        'repeating-linear-gradient(90deg, rgba(255,255,255,0.16) 0 18px, transparent 18px 22px)',
+    };
+  }
+  return { backgroundColor: color };
+}
+
+function VectorStickerSvg({ sticker }: { sticker: StickerElement }) {
+  const strokes = sticker.strokes ?? [];
+  return (
+    <svg
+      viewBox="0 0 1000 1000"
+      preserveAspectRatio="none"
+      style={{ width: '100%', height: '100%', display: 'block', pointerEvents: 'none' }}
+    >
+      {strokes.map((st) => {
+        const d = getStrokeSvgPath(st, 1000, 1000);
+        if (!d) return null;
+        return (
+          <path
+            key={st.id}
+            d={d}
+            fill={st.color}
+            fillOpacity={st.opacity}
+          />
+        );
+      })}
+    </svg>
+  );
+}
+
+export function ElementsOverlay({
+  pageId,
+  cssWidth,
+  cssHeight,
+  elements,
+  activeTool,
+  readOnlyMode,
+  editingTextId,
+  selectedElementId,
+  onSelectElement,
+  onStartEditText,
+  onStopEditText,
+  onUpdateElement,
+  onDeleteElement,
+  onToggleTapeReveal,
+  onRecropImage,
+  onDuplicateElement,
+}: ElementsOverlayProps) {
+  const [checklistDraft, setChecklistDraft] = useState('');
+  const dragStateRef = useRef<{
+    type: 'move' | 'resize' | 'rotate';
+    elId: string;
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+    origW: number;
+    origH: number;
+    origRot: number;
+    centerX: number;
+    centerY: number;
+    moved: boolean;
+  } | null>(null);
+
+  const isElementInteractive = (el: PageElement): boolean => {
+    if (readOnlyMode) {
+      return el.kind === 'tape';
+    }
+    if (el.id === selectedElementId || el.id === editingTextId) return true;
+    if (activeTool === 'hand') return true;
+    if (activeTool === 'text' && el.kind === 'text') return true;
+    if (activeTool === 'image' && el.kind === 'image') return true;
+    if (activeTool === 'sticker' && el.kind === 'sticker') return true;
+    if (activeTool === 'tape' && el.kind === 'tape') return true;
+    return false;
+  };
+
+  const startManipulation = (
+    e: React.PointerEvent,
+    el: PageElement,
+    type: 'move' | 'resize' | 'rotate',
+  ) => {
+    e.stopPropagation();
+    const target = e.currentTarget as HTMLElement;
+    try {
+      target.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore synthetic events
+    }
+    const parentRect = target.closest('.page-frame')?.getBoundingClientRect();
+    const centerX = parentRect
+      ? parentRect.left + (el.x + el.w / 2) * parentRect.width
+      : e.clientX;
+    const centerY = parentRect
+      ? parentRect.top + (el.y + el.h / 2) * parentRect.height
+      : e.clientY;
+
+    dragStateRef.current = {
+      type,
+      elId: el.id,
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: el.x,
+      origY: el.y,
+      origW: el.w,
+      origH: el.h,
+      origRot: el.rotation ?? 0,
+      centerX,
+      centerY,
+      moved: false,
+    };
+    onSelectElement(el.id);
+  };
+
+  const handleManipulationMove = (e: React.PointerEvent, el: PageElement) => {
+    const d = dragStateRef.current;
+    if (!d || d.elId !== el.id) return;
+    const dxPx = e.clientX - d.startX;
+    const dyPx = e.clientY - d.startY;
+    if (Math.hypot(dxPx, dyPx) > 3) {
+      d.moved = true;
+    }
+
+    if (d.type === 'move') {
+      const dx = dxPx / Math.max(1, cssWidth);
+      const dy = dyPx / Math.max(1, cssHeight);
+      onUpdateElement(
+        pageId,
+        el.id,
+        {
+          x: Math.max(0, Math.min(1 - d.origW, d.origX + dx)),
+          y: Math.max(0, Math.min(1 - d.origH, d.origY + dy)),
+        },
+        false,
+      );
+    } else if (d.type === 'resize') {
+      const dw = dxPx / Math.max(1, cssWidth);
+      const dh = dyPx / Math.max(1, cssHeight);
+      if (el.kind === 'image' || el.kind === 'sticker') {
+        const ratio = d.origH / Math.max(0.01, d.origW);
+        const nextW = Math.max(0.04, Math.min(1 - d.origX, d.origW + dw));
+        const nextH = Math.max(0.03, Math.min(1 - d.origY, nextW * ratio));
+        onUpdateElement(pageId, el.id, { w: nextW, h: nextH }, false);
+      } else {
+        const nextW = Math.max(0.06, Math.min(1 - d.origX, d.origW + dw));
+        const nextH = Math.max(0.025, Math.min(1 - d.origY, d.origH + dh));
+        onUpdateElement(pageId, el.id, { w: nextW, h: nextH }, false);
+      }
+    } else if (d.type === 'rotate') {
+      const startAngle = Math.atan2(d.startY - d.centerY, d.startX - d.centerX);
+      const currAngle = Math.atan2(e.clientY - d.centerY, e.clientX - d.centerX);
+      const deg = d.origRot + ((currAngle - startAngle) * 180) / Math.PI;
+      onUpdateElement(pageId, el.id, { rotation: Math.round(deg) }, false);
+    }
+  };
+
+  const finishManipulation = (e: React.PointerEvent, el: PageElement) => {
+    const d = dragStateRef.current;
+    if (!d || d.elId !== el.id) return;
+    dragStateRef.current = null;
+    try {
+      const target = e.currentTarget as HTMLElement;
+      if (target.hasPointerCapture(e.pointerId)) {
+        target.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore synthetic events
+    }
+
+    if (!d.moved && el.kind === 'tape') {
+      onToggleTapeReveal(pageId, el.id);
+    }
+  };
+
+  const renderTextFormatBar = (el: TextElement) => {
+    const fontPx = Math.max(11, Math.round((el.fontSize / 1000) * cssWidth));
+    return (
+      <div
+        className="element-floating-bar"
+        onMouseDown={(e) => {
+          if ((e.target as HTMLElement).tagName !== 'SELECT') {
+            e.preventDefault();
+          }
+        }}
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <button
+          type="button"
+          className={`el-bar-btn ${el.mode === 'text' ? 'is-active' : ''}`}
+          onClick={() => onUpdateElement(pageId, el.id, { mode: 'text' }, true)}
+          title="일반 텍스트"
+        >
+          <Type size={13} />
+        </button>
+        <button
+          type="button"
+          className={`el-bar-btn ${el.mode === 'checklist' ? 'is-active' : ''}`}
+          onClick={() => {
+            const items =
+              el.checklist.length > 0
+                ? el.checklist
+                : (el.text || '할 일 항목')
+                    .split(/\r?\n/)
+                    .filter(Boolean)
+                    .map((line) => ({ id: createId('chk'), text: line, checked: false }));
+            onUpdateElement(pageId, el.id, { mode: 'checklist', checklist: items }, true);
+          }}
+          title="체크리스트"
+        >
+          <ListTodo size={13} />
+        </button>
+
+        <span className="el-bar-sep" />
+
+        <select
+          className="el-bar-select"
+          value={el.fontFamily}
+          onChange={(e) =>
+            onUpdateElement(pageId, el.id, { fontFamily: e.target.value as TextFontFamily }, true)
+          }
+          aria-label="글꼴"
+        >
+          <option value="sans">고딕</option>
+          <option value="serif">명조</option>
+          <option value="mono">고정폭</option>
+        </select>
+
+        <button
+          type="button"
+          className="el-bar-btn"
+          onClick={() =>
+            onUpdateElement(pageId, el.id, { fontSize: Math.max(11, el.fontSize - 2) }, true)
+          }
+          title="글자 작게"
+        >
+          A-
+        </button>
+        <span style={{ fontSize: 11, minWidth: 22, textAlign: 'center' }}>{fontPx}</span>
+        <button
+          type="button"
+          className="el-bar-btn"
+          onClick={() =>
+            onUpdateElement(pageId, el.id, { fontSize: Math.min(48, el.fontSize + 2) }, true)
+          }
+          title="글자 크게"
+        >
+          A+
+        </button>
+
+        <button
+          type="button"
+          className={`el-bar-btn ${el.bold ? 'is-active' : ''}`}
+          onClick={() => onUpdateElement(pageId, el.id, { bold: !el.bold }, true)}
+          title="굵게"
+        >
+          <strong>B</strong>
+        </button>
+        <button
+          type="button"
+          className={`el-bar-btn ${el.italic ? 'is-active' : ''}`}
+          onClick={() => onUpdateElement(pageId, el.id, { italic: !el.italic }, true)}
+          title="기울임"
+        >
+          <em>I</em>
+        </button>
+
+        <button
+          type="button"
+          className="el-bar-btn"
+          onClick={() => {
+            const order: ('left' | 'center' | 'right')[] = ['left', 'center', 'right'];
+            const next = order[(order.indexOf(el.align) + 1) % order.length];
+            onUpdateElement(pageId, el.id, { align: next }, true);
+          }}
+          title="정렬"
+        >
+          {el.align === 'center' ? (
+            <AlignCenter size={13} />
+          ) : el.align === 'right' ? (
+            <AlignRight size={13} />
+          ) : (
+            <AlignLeft size={13} />
+          )}
+        </button>
+
+        <span className="el-bar-sep" />
+
+        {PEN_SWATCHES.slice(0, 4).map((c) => (
+          <button
+            key={c}
+            type="button"
+            className={`el-color-dot ${el.color === c ? 'is-active' : ''}`}
+            style={{ backgroundColor: c }}
+            onClick={() => onUpdateElement(pageId, el.id, { color: c }, true)}
+            aria-label={`글자 색상 ${c}`}
+          />
+        ))}
+
+        {TEXT_BG_SWATCHES.slice(0, 4).map((bg) => (
+          <button
+            key={bg}
+            type="button"
+            className={`el-color-dot ${el.backgroundColor === bg ? 'is-active' : ''}`}
+            style={{
+              backgroundColor: bg === 'transparent' ? '#ffffff' : bg,
+              backgroundImage:
+                bg === 'transparent'
+                  ? 'linear-gradient(45deg, transparent 42%, #dc2626 45%, #dc2626 55%, transparent 58%)'
+                  : undefined,
+            }}
+            onClick={() => onUpdateElement(pageId, el.id, { backgroundColor: bg }, true)}
+            aria-label={`배경색 ${bg}`}
+            title={bg === 'transparent' ? '투명 배경' : '배경색'}
+          />
+        ))}
+
+        <button
+          type="button"
+          className="el-bar-btn is-danger"
+          onClick={() => onDeleteElement(pageId, el.id)}
+          title="텍스트 상자 삭제"
+        >
+          <Trash2 size={13} />
+        </button>
+      </div>
+    );
+  };
+
+  if (elements.length === 0) return null;
+
+  return (
+    <div className="page-elements-layer">
+      {elements.map((el) => {
+        const interactive = isElementInteractive(el);
+        const isSelected = !readOnlyMode && (el.id === selectedElementId || el.id === editingTextId);
+        const isEditing = !readOnlyMode && el.id === editingTextId;
+
+        const baseStyle: React.CSSProperties = {
+          left: `${el.x * 100}%`,
+          top: `${el.y * 100}%`,
+          width: `${el.w * 100}%`,
+          height: `${el.h * 100}%`,
+          transform: el.rotation ? `rotate(${el.rotation}deg)` : undefined,
+          pointerEvents: interactive ? 'auto' : 'none',
+        };
+
+        if (el.kind === 'tape') {
+          return (
+            <div
+              key={el.id}
+              className={`page-el-box page-el-tape ${el.revealed ? 'is-revealed' : ''} ${
+                isSelected ? 'is-selected' : ''
+              }`}
+              style={{
+                ...baseStyle,
+                ...getTapeStyleVars(el.pattern, el.color),
+              }}
+              onPointerDown={(e) => {
+                if (readOnlyMode) {
+                  e.stopPropagation();
+                  onToggleTapeReveal(pageId, el.id);
+                  return;
+                }
+                startManipulation(e, el, 'move');
+              }}
+              onPointerMove={(e) => {
+                if (!readOnlyMode) handleManipulationMove(e, el);
+              }}
+              onPointerUp={(e) => {
+                if (!readOnlyMode) finishManipulation(e, el);
+              }}
+              title={el.revealed ? '탭하여 다시 가리기' : '탭하여 내용 보기'}
+            >
+              <span className="tape-status-badge">
+                {el.revealed ? <Eye size={12} /> : <EyeOff size={12} />}
+              </span>
+
+              {isSelected && (
+                <>
+                  <div
+                    className="element-floating-bar"
+                    onPointerDown={(e) => e.stopPropagation()}
+                  >
+                    <button
+                      type="button"
+                      className="el-bar-btn"
+                      onClick={() => onToggleTapeReveal(pageId, el.id)}
+                      title={el.revealed ? '가리기' : '내용 보기'}
+                    >
+                      {el.revealed ? <EyeOff size={13} /> : <Eye size={13} />}
+                    </button>
+                    <button
+                      type="button"
+                      className="el-bar-btn is-danger"
+                      onClick={() => onDeleteElement(pageId, el.id)}
+                      title="테이프 삭제"
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    className="el-handle-resize"
+                    onPointerDown={(e) => startManipulation(e, el, 'resize')}
+                    onPointerMove={(e) => handleManipulationMove(e, el)}
+                    onPointerUp={(e) => finishManipulation(e, el)}
+                    aria-label="크기 조절"
+                  />
+                </>
+              )}
+            </div>
+          );
+        }
+
+        if (el.kind === 'image' || el.kind === 'sticker') {
+          return (
+            <div
+              key={el.id}
+              className={`page-el-box ${isSelected ? 'is-selected' : ''}`}
+              style={baseStyle}
+              onPointerDown={(e) => startManipulation(e, el, 'move')}
+              onPointerMove={(e) => handleManipulationMove(e, el)}
+              onPointerUp={(e) => finishManipulation(e, el)}
+            >
+              {el.kind === 'image' ? (
+                <img
+                  src={el.dataUrl}
+                  alt="삽입된 이미지"
+                  className="page-el-media"
+                  draggable={false}
+                />
+              ) : el.stickerKind === 'image' && el.dataUrl ? (
+                <img
+                  src={el.dataUrl}
+                  alt="스티커"
+                  className="page-el-media"
+                  draggable={false}
+                />
+              ) : (
+                <VectorStickerSvg sticker={el} />
+              )}
+
+              {isSelected && (
+                <>
+                  <div
+                    className="element-floating-bar"
+                    onPointerDown={(e) => e.stopPropagation()}
+                  >
+                    {el.kind === 'image' && (
+                      <button
+                        type="button"
+                        className="el-bar-btn"
+                        onClick={() => onRecropImage(pageId, el.id, el.dataUrl)}
+                        title="이미지 자르기"
+                      >
+                        <Crop size={13} /> 자르기
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="el-bar-btn"
+                      onClick={() => onDuplicateElement(pageId, el)}
+                      title="복제"
+                    >
+                      <Copy size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      className="el-bar-btn is-danger"
+                      onClick={() => onDeleteElement(pageId, el.id)}
+                      title="삭제"
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    className="el-handle-rotate"
+                    onPointerDown={(e) => startManipulation(e, el, 'rotate')}
+                    onPointerMove={(e) => handleManipulationMove(e, el)}
+                    onPointerUp={(e) => finishManipulation(e, el)}
+                    aria-label="회전"
+                  >
+                    <RotateCw size={11} />
+                  </button>
+                  <button
+                    type="button"
+                    className="el-handle-resize"
+                    onPointerDown={(e) => startManipulation(e, el, 'resize')}
+                    onPointerMove={(e) => handleManipulationMove(e, el)}
+                    onPointerUp={(e) => finishManipulation(e, el)}
+                    aria-label="크기 조절"
+                  />
+                </>
+              )}
+            </div>
+          );
+        }
+
+        // TextElement (Text or Checklist)
+        const fontSizePx = Math.max(11, (el.fontSize / 1000) * cssWidth);
+        return (
+          <div
+            key={el.id}
+            data-element-id={el.id}
+            className={`page-el-box page-el-text ${isSelected ? 'is-selected' : ''}`}
+            style={{
+              ...baseStyle,
+              backgroundColor: el.backgroundColor,
+              color: el.color,
+              fontFamily: getFontFamilyCss(el.fontFamily),
+              fontSize: `${fontSizePx}px`,
+              fontWeight: el.bold ? 700 : 450,
+              fontStyle: el.italic ? 'italic' : 'normal',
+              textAlign: el.align,
+            }}
+            onClick={(e) => {
+              if (!interactive) return;
+              e.stopPropagation();
+              onSelectElement(el.id);
+              onStartEditText(el.id);
+            }}
+          >
+            {isSelected && (
+              <>
+                {renderTextFormatBar(el)}
+                <button
+                  type="button"
+                  className="el-handle-move"
+                  onPointerDown={(e) => startManipulation(e, el, 'move')}
+                  onPointerMove={(e) => handleManipulationMove(e, el)}
+                  onPointerUp={(e) => finishManipulation(e, el)}
+                  title="드래그하여 이동"
+                  aria-label="텍스트 상자 이동"
+                >
+                  <Move size={11} />
+                </button>
+                <button
+                  type="button"
+                  className="el-handle-resize"
+                  onPointerDown={(e) => startManipulation(e, el, 'resize')}
+                  onPointerMove={(e) => handleManipulationMove(e, el)}
+                  onPointerUp={(e) => finishManipulation(e, el)}
+                  aria-label="텍스트 상자 크기 조절"
+                />
+              </>
+            )}
+
+            {el.mode === 'checklist' ? (
+              <div
+                className="el-checklist"
+                onClick={(e) => e.stopPropagation()}
+                onPointerDown={(e) => e.stopPropagation()}
+              >
+                {el.checklist.map((item) => (
+                  <div key={item.id} className="el-checklist-row">
+                    <button
+                      type="button"
+                      className="el-checklist-toggle"
+                      onClick={() => {
+                        const next = el.checklist.map((c) =>
+                          c.id === item.id ? { ...c, checked: !c.checked } : c,
+                        );
+                        onUpdateElement(pageId, el.id, { checklist: next }, true);
+                      }}
+                      aria-label="체크 토글"
+                    >
+                      <CheckSquare
+                        size={Math.max(13, Math.round(fontSizePx * 0.95))}
+                        color={item.checked ? '#0f766e' : el.color}
+                      />
+                    </button>
+                    {isEditing ? (
+                      <input
+                        className={`el-checklist-input ${item.checked ? 'is-checked' : ''}`}
+                        value={item.text}
+                        onChange={(e) => {
+                          const next = el.checklist.map((c) =>
+                            c.id === item.id ? { ...c, text: e.target.value } : c,
+                          );
+                          onUpdateElement(pageId, el.id, { checklist: next }, false);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            const next = [
+                              ...el.checklist,
+                              { id: createId('chk'), text: '', checked: false },
+                            ];
+                            onUpdateElement(pageId, el.id, { checklist: next }, true);
+                          } else if (e.key === 'Backspace' && item.text === '' && el.checklist.length > 1) {
+                            e.preventDefault();
+                            const next = el.checklist.filter((c) => c.id !== item.id);
+                            onUpdateElement(pageId, el.id, { checklist: next }, true);
+                          }
+                        }}
+                      />
+                    ) : (
+                      <span
+                        className={`el-checklist-label ${item.checked ? 'is-checked' : ''}`}
+                      >
+                        {item.text || '빈 항목'}
+                      </span>
+                    )}
+                  </div>
+                ))}
+
+                {isEditing && (
+                  <div className="el-checklist-add">
+                    <input
+                      className="el-checklist-input"
+                      placeholder="+ 할 일 추가 (Enter)"
+                      value={checklistDraft}
+                      onChange={(e) => setChecklistDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && checklistDraft.trim()) {
+                          e.preventDefault();
+                          const next = [
+                            ...el.checklist,
+                            { id: createId('chk'), text: checklistDraft.trim(), checked: false },
+                          ];
+                          setChecklistDraft('');
+                          onUpdateElement(pageId, el.id, { checklist: next }, true);
+                        }
+                      }}
+                    />
+                  </div>
+                )}
+              </div>
+            ) : isEditing ? (
+              <textarea
+                className="el-textarea"
+                autoFocus
+                value={el.text}
+                placeholder="텍스트를 입력하세요..."
+                style={{ textAlign: el.align }}
+                onPointerDown={(e) => e.stopPropagation()}
+                onChange={(e) =>
+                  onUpdateElement(pageId, el.id, { text: e.target.value }, false)
+                }
+                onBlur={() => {
+                  onStopEditText();
+                }}
+              />
+            ) : (
+              <div className="el-text-display">
+                {el.text || '텍스트를 입력하세요...'}
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}

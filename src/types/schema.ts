@@ -6,7 +6,19 @@ export type ToolbarDock = 'top' | 'left' | 'right';
 export type PaperTemplate = 'blank' | 'lined' | 'grid' | 'dot' | 'cornell';
 export type PenKind = 'fountain' | 'ballpoint' | 'brush' | 'highlighter';
 export type EraserMode = 'stroke' | 'partial';
-export type ActiveTool = PenKind | 'eraser' | 'hand';
+export type ActiveTool =
+  | PenKind
+  | 'eraser'
+  | 'hand'
+  | 'lasso'
+  | 'text'
+  | 'image'
+  | 'sticker'
+  | 'tape';
+
+export type TextFontFamily = 'sans' | 'serif' | 'mono';
+export type TextAlign = 'left' | 'center' | 'right';
+export type TapePattern = 'solid' | 'stripe' | 'dot' | 'study';
 
 export interface Folder {
   id: string;
@@ -68,6 +80,87 @@ export interface Stroke {
   bbox: [number, number, number, number];
 }
 
+export interface TextChecklistItem {
+  id: string;
+  text: string;
+  checked: boolean;
+}
+
+export interface TextElement {
+  id: string;
+  kind: 'text';
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  rotation: number;
+  mode: 'text' | 'checklist';
+  text: string;
+  checklist: TextChecklistItem[];
+  fontFamily: TextFontFamily;
+  /** Font size relative to a 1000px reference page width */
+  fontSize: number;
+  color: string;
+  backgroundColor: string;
+  bold: boolean;
+  italic: boolean;
+  align: TextAlign;
+}
+
+export interface ImageElement {
+  id: string;
+  kind: 'image';
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  rotation: number;
+  dataUrl: string;
+}
+
+export interface StickerElement {
+  id: string;
+  kind: 'sticker';
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  rotation: number;
+  stickerKind: 'image' | 'strokes';
+  dataUrl?: string;
+  strokes?: Stroke[];
+}
+
+export interface MaskingTapeElement {
+  id: string;
+  kind: 'tape';
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  rotation: number;
+  color: string;
+  pattern: TapePattern;
+  revealed: boolean;
+}
+
+export type PageElement =
+  | TextElement
+  | ImageElement
+  | StickerElement
+  | MaskingTapeElement;
+
+export interface StickerItem {
+  id: string;
+  name: string;
+  category: string;
+  kind: 'image' | 'strokes';
+  dataUrl?: string;
+  strokes?: Stroke[];
+  aspectRatio: number;
+  createdAt: number;
+}
+
 export interface PageData {
   schemaVersion: number;
   pageId: string;
@@ -75,8 +168,7 @@ export interface PageData {
   revision: number;
   updatedAt: number;
   strokes: Stroke[];
-  /** Reserved for Milestone 2 (text boxes, stickers, images, masking tapes) */
-  elements?: unknown[];
+  elements?: PageElement[];
 }
 
 export interface PenPresetConfig {
@@ -95,6 +187,13 @@ export interface PenFavorite {
   straightLine?: boolean;
 }
 
+export interface TextDefaultsConfig {
+  fontFamily: TextFontFamily;
+  fontSize: number;
+  color: string;
+  backgroundColor: string;
+}
+
 export interface AppSettings {
   themeMode: ThemeMode;
   toolbarDock: ToolbarDock;
@@ -104,8 +203,25 @@ export interface AppSettings {
   eraserSize: number;
   highlighterOnlyEraser: boolean;
   straightLineHighlighter: boolean;
+  shapeSnapEnabled: boolean;
+  zoomWindowScale: number;
+  tapeColor: string;
+  tapePattern: TapePattern;
+  textDefaults: TextDefaultsConfig;
   penConfigs: Record<PenKind, PenPresetConfig>;
   penFavorites: PenFavorite[];
+}
+
+export interface LassoSelection {
+  pageId: string;
+  strokeIds: string[];
+  elementIds: string[];
+  bbox: [number, number, number, number];
+}
+
+export interface ClipboardPayload {
+  strokes: Stroke[];
+  elements: PageElement[];
 }
 
 export interface PdfLinkAnnotation {

@@ -14,16 +14,20 @@ import { downloadNotebookPdf } from '../../engine/pdfExport.ts';
 import { extractPdfOutline, loadPdfDocument } from '../../engine/pdfLoader.ts';
 import { useAppStore } from '../../store/useAppStore.ts';
 import type {
+  ImageElement,
   NotebookMeta,
   PageData,
   PageRef,
   PdfLinkAnnotation,
   PdfOutlineItem,
 } from '../../types/schema.ts';
-import { getEffectivePageDimensionsPt } from '../../utils/pageOps.ts';
+import { createId, getEffectivePageDimensionsPt } from '../../utils/pageOps.ts';
 import { EditorToolbar } from './EditorToolbar.tsx';
+import { ImageCropModal } from './ImageCropModal.tsx';
 import { PageCanvas } from './PageCanvas.tsx';
 import { PageDrawer } from './PageDrawer.tsx';
+import { StickerDrawer } from './StickerDrawer.tsx';
+import { ZoomWindow } from './ZoomWindow.tsx';
 
 interface EditorViewProps {
   notebook: NotebookMeta;
@@ -44,15 +48,37 @@ export function EditorView({ notebook }: EditorViewProps) {
     zoom,
     readOnlyMode,
     pageDrawerOpen,
+    stickerDrawerOpen,
+    zoomWindowOpen,
+    zoomBox,
     linkReturnStack,
     activeTool,
     settings,
+    lassoSelection,
+    editingTextId,
+    selectedElementId,
+    pendingCropFile,
+    recropTarget,
     setCurrentPageId,
     popLinkReturn,
     setZoom,
+    setZoomBox,
     togglePageBookmark,
     commitNewStroke,
     replacePageStrokes,
+    applyPageSnapshot,
+    addPageElement,
+    updatePageElement,
+    deletePageElement,
+    toggleMaskingTapeReveal,
+    setSelectedElementId,
+    setEditingTextId,
+    setLassoSelection,
+    setClipboard,
+    pasteClipboardToPage,
+    setPendingCropFile,
+    setRecropTarget,
+    addCustomSticker,
     undo,
     redo,
     showToast,
@@ -60,6 +86,7 @@ export function EditorView({ notebook }: EditorViewProps) {
 
   const viewportRef = useRef<HTMLDivElement>(null);
   const frameRefsMap = useRef<Map<string, HTMLDivElement>>(new Map());
+  const imageInputRef = useRef<HTMLInputElement>(null);
 
   const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null);
   const [outline, setOutline] = useState<PdfOutlineItem[]>([]);
@@ -67,14 +94,12 @@ export function EditorView({ notebook }: EditorViewProps) {
   const [exporting, setExporting] = useState(false);
   const [linkHoldPos, setLinkHoldPos] = useState<{ x: number; y: number } | null>(null);
 
-  // Touch gesture tracking for 2-finger pinch zoom, 1-finger scroll (palm rejection), 2/3-finger tap undo/redo
   const touchesRef = useRef<Map<number, TouchTrack>>(new Map());
   const maxTouchCountRef = useRef<number>(0);
   const pinchStartDistRef = useRef<number | null>(null);
   const pinchStartZoomRef = useRef<number>(1);
   const panPrevRef = useRef<{ x: number; y: number } | null>(null);
 
-  // Load PDF document & outline when notebook opens
   useEffect(() => {
     let active = true;
     if (!notebook.hasSourcePdf) return;
@@ -96,7 +121,6 @@ export function EditorView({ notebook }: EditorViewProps) {
     };
   }, [notebook.id, notebook.hasSourcePdf, showToast]);
 
-  // Observe viewport size for responsive page sizing
   useEffect(() => {
     const el = viewportRef.current;
     if (!el) return;
@@ -120,7 +144,6 @@ export function EditorView({ notebook }: EditorViewProps) {
     if (notebook.viewMode === 'vertical') return notebook.pages;
     if (notebook.viewMode === 'single') return [currentPage];
 
-    // Spread mode: pairs [0,1], [2,3], ...
     const pairStart = Math.floor(currentIndex / 2) * 2;
     return notebook.pages.slice(pairStart, pairStart + 2);
   }, [notebook.pages, notebook.viewMode, currentIndex, currentPage]);
@@ -180,7 +203,7 @@ export function EditorView({ notebook }: EditorViewProps) {
     [notebook.pages, jumpToPageByIndex],
   );
 
-  // Keyboard shortcuts: Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z, Arrow Left/Right
+  // Keyboard shortcuts: Ctrl+Z/Y, Ctrl+C/V, Delete selection, Arrow Left/Right
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -209,6 +232,42 @@ export function EditorView({ notebook }: EditorViewProps) {
         return;
       }
 
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'c' && lassoSelection) {
+        e.preventDefault();
+        const pgData = pagesData[lassoSelection.pageId];
+        if (!pgData) return;
+        const sSet = new Set(lassoSelection.strokeIds);
+        const eSet = new Set(lassoSelection.elementIds);
+        setClipboard({
+          strokes: pgData.strokes.filter((s) => sSet.has(s.id)),
+          elements: (pgData.elements ?? []).filter((el) => eSet.has(el.id)),
+        });
+        showToast('선택한 항목을 복사했습니다.');
+        return;
+      }
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'v') {
+        e.preventDefault();
+        pasteClipboardToPage();
+        return;
+      }
+
+      if ((e.key === 'Delete' || e.key === 'Backspace') && lassoSelection) {
+        e.preventDefault();
+        const pgData = pagesData[lassoSelection.pageId];
+        if (!pgData) return;
+        const sSet = new Set(lassoSelection.strokeIds);
+        const eSet = new Set(lassoSelection.elementIds);
+        applyPageSnapshot(
+          lassoSelection.pageId,
+          pgData.strokes.filter((s) => !sSet.has(s.id)),
+          (pgData.elements ?? []).filter((el) => !eSet.has(el.id)),
+          true,
+        );
+        setLassoSelection(null);
+        return;
+      }
+
       if (notebook.viewMode !== 'vertical') {
         const step = notebook.viewMode === 'spread' ? 2 : 1;
         if (e.key === 'ArrowLeft') {
@@ -222,9 +281,21 @@ export function EditorView({ notebook }: EditorViewProps) {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [notebook.viewMode, currentIndex, jumpToPageByIndex, undo, redo]);
+  }, [
+    notebook.viewMode,
+    currentIndex,
+    jumpToPageByIndex,
+    undo,
+    redo,
+    lassoSelection,
+    pagesData,
+    setClipboard,
+    pasteClipboardToPage,
+    applyPageSnapshot,
+    setLassoSelection,
+    showToast,
+  ]);
 
-  // Ctrl + Wheel zoom
   useEffect(() => {
     const el = viewportRef.current;
     if (!el) return;
@@ -239,7 +310,6 @@ export function EditorView({ notebook }: EditorViewProps) {
     return () => el.removeEventListener('wheel', onWheel);
   }, [setZoom]);
 
-  // Track touch gestures on viewport for pinch-zoom, 1-finger pan (when palmRejection on), and 2/3-finger tap Undo/Redo
   const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
     const now = performance.now();
     for (let i = 0; i < e.changedTouches.length; i += 1) {
@@ -353,7 +423,7 @@ export function EditorView({ notebook }: EditorViewProps) {
         map.set(k, v);
       }
       await downloadNotebookPdf(notebook, blob, map);
-      showToast('필기가 합쳐진 PDF를 내보냈습니다.');
+      showToast('필기와 요소가 합쳐진 PDF를 내보냈습니다.');
     } catch {
       showToast('PDF 내보내기 중 오류가 발생했습니다.');
     } finally {
@@ -368,6 +438,43 @@ export function EditorView({ notebook }: EditorViewProps) {
       frameRefsMap.current.delete(pageId);
     }
   }, []);
+
+  const handleConfirmImageCrop = (dataUrl: string, aspectRatio: number) => {
+    if (recropTarget) {
+      const existing = pagesData[recropTarget.pageId]?.elements?.find(
+        (el) => el.id === recropTarget.elementId,
+      );
+      if (existing && existing.kind === 'image') {
+        const nextH = Math.max(0.04, Math.min(0.85, (existing.w / Math.max(0.2, aspectRatio)) * 0.707));
+        updatePageElement(
+          recropTarget.pageId,
+          recropTarget.elementId,
+          { dataUrl, h: nextH },
+          true,
+        );
+      }
+      setRecropTarget(null);
+      return;
+    }
+
+    if (currentPage) {
+      const w = 0.34;
+      const h = Math.max(0.06, Math.min(0.6, (w / Math.max(0.2, aspectRatio)) * 0.707));
+      const newImg: ImageElement = {
+        id: createId('el'),
+        kind: 'image',
+        x: 0.33,
+        y: 0.28,
+        w,
+        h,
+        rotation: 0,
+        dataUrl,
+      };
+      addPageElement(currentPage.pageId, newImg);
+      setSelectedElementId(newImg.id);
+    }
+    setPendingCropFile(null);
+  };
 
   const returnTargetId = linkReturnStack[linkReturnStack.length - 1];
   const returnTargetIdx = returnTargetId
@@ -386,10 +493,25 @@ export function EditorView({ notebook }: EditorViewProps) {
 
   return (
     <div className="editor-shell" data-dock={settings.toolbarDock}>
+      <input
+        ref={imageInputRef}
+        type="file"
+        accept="image/*"
+        className="sr-only"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) {
+            setPendingCropFile(f);
+            e.target.value = '';
+          }
+        }}
+      />
+
       <EditorToolbar
         notebook={notebook}
         exporting={exporting}
         onExportPdf={() => void handleExportPdf()}
+        onRequestImagePicker={() => imageInputRef.current?.click()}
       />
 
       <div className="editor-workspace">
@@ -415,7 +537,9 @@ export function EditorView({ notebook }: EditorViewProps) {
 
         <div
           ref={viewportRef}
-          className={`canvas-viewport ${isWritingActive ? 'is-writing' : ''}`}
+          className={`canvas-viewport ${isWritingActive ? 'is-writing' : ''} ${
+            zoomWindowOpen ? 'has-zoom-dock' : ''
+          }`}
           onTouchStart={handleTouchStart}
           onTouchMove={handleTouchMove}
           onTouchEnd={handleTouchEnd}
@@ -424,7 +548,10 @@ export function EditorView({ notebook }: EditorViewProps) {
           <div className={stageClass}>
             {visiblePages.map((pg) => {
               const { cssWidth, cssHeight } = computePageCssDimensions(pg);
-              const strokes = pagesData[pg.pageId]?.strokes ?? [];
+              const pgData = pagesData[pg.pageId];
+              const strokes = pgData?.strokes ?? [];
+              const elements = pgData?.elements ?? [];
+              const isCurr = pg.pageId === currentPage?.pageId;
               return (
                 <PageCanvas
                   key={pg.pageId}
@@ -440,14 +567,42 @@ export function EditorView({ notebook }: EditorViewProps) {
                   eraserSize={settings.eraserSize}
                   highlighterOnlyEraser={settings.highlighterOnlyEraser}
                   straightLineHighlighter={settings.straightLineHighlighter}
+                  shapeSnapEnabled={settings.shapeSnapEnabled}
+                  tapeColor={settings.tapeColor}
+                  tapePattern={settings.tapePattern}
+                  textDefaults={settings.textDefaults}
                   palmRejection={settings.palmRejection}
                   isNightInverted={settings.pdfNightMode}
                   strokes={strokes}
+                  elements={elements}
                   lazyLoad={notebook.viewMode === 'vertical'}
+                  isCurrentPage={isCurr}
+                  zoomWindowOpen={zoomWindowOpen}
+                  zoomBox={zoomBox}
+                  lassoSelection={lassoSelection}
+                  editingTextId={editingTextId}
+                  selectedElementId={selectedElementId}
                   onCommitStroke={commitNewStroke}
                   onEraseStrokes={(pageId, next) =>
                     replacePageStrokes(pageId, next, true)
                   }
+                  onApplyPageSnapshot={applyPageSnapshot}
+                  onAddElement={addPageElement}
+                  onUpdateElement={updatePageElement}
+                  onDeleteElement={deletePageElement}
+                  onToggleTapeReveal={toggleMaskingTapeReveal}
+                  onSelectElement={setSelectedElementId}
+                  onStartEditText={setEditingTextId}
+                  onStopEditText={() => setEditingTextId(null)}
+                  onRecropImage={(pId, elId, dataUrl) =>
+                    setRecropTarget({ pageId: pId, elementId: elId, dataUrl })
+                  }
+                  onRequestImagePicker={() => imageInputRef.current?.click()}
+                  onSetLassoSelection={setLassoSelection}
+                  onSetClipboard={setClipboard}
+                  onSaveVectorSticker={(st) => void addCustomSticker(st)}
+                  onMoveZoomBox={setZoomBox}
+                  onShowToast={showToast}
                   onNavigateLink={handleNavigateLink}
                   onLinkHoldStateChange={setLinkHoldPos}
                   registerFrameRef={registerFrameRef}
@@ -458,7 +613,7 @@ export function EditorView({ notebook }: EditorViewProps) {
         </div>
 
         {/* Bottom Floating HUD */}
-        <div className="editor-bottom-hud">
+        <div className={`editor-bottom-hud ${zoomWindowOpen ? 'is-raised' : ''}`}>
           <button
             type="button"
             id="btn-prev-page"
@@ -542,17 +697,42 @@ export function EditorView({ notebook }: EditorViewProps) {
           </button>
         </div>
 
+        {/* Magnified Zoom Window Dock */}
+        {zoomWindowOpen && currentPage && (
+          <ZoomWindow
+            pageRef={currentPage}
+            pdfDoc={pdfDoc}
+            strokes={pagesData[currentPage.pageId]?.strokes ?? []}
+          />
+        )}
+
         {pageDrawerOpen && (
           <PageDrawer
             notebook={notebook}
+            pdfDoc={pdfDoc}
             outline={outline}
             onJumpToPageId={handleJumpToPageId}
             onJumpToPdfPageNumber={handleJumpToPdfPageNumber}
           />
         )}
+
+        {stickerDrawerOpen && currentPage && (
+          <StickerDrawer currentPageId={currentPage.pageId} />
+        )}
       </div>
 
-      {/* Animated Long-Press Link Hold Indicator */}
+      {(pendingCropFile || recropTarget) && (
+        <ImageCropModal
+          file={pendingCropFile}
+          initialDataUrl={recropTarget?.dataUrl}
+          onClose={() => {
+            setPendingCropFile(null);
+            setRecropTarget(null);
+          }}
+          onConfirm={handleConfirmImageCrop}
+        />
+      )}
+
       {linkHoldPos && (
         <svg
           className="link-hold-ring"

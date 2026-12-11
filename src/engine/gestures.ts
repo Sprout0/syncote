@@ -5,9 +5,13 @@ export interface PointerSample {
   timeStamp: number;
 }
 
-export function isSPenSideButtonEraser(e: PointerEvent): boolean {
-  // Galaxy S Pen barrel button reports buttons bit 32 or button 5 while hovering/pressed
-  return (e.buttons & 32) !== 0 || e.button === 5;
+export function isSPenSideButtonEraser(
+  e: Pick<PointerEvent, 'pointerType' | 'button' | 'buttons'>,
+): boolean {
+  // W3C eraser end / tail button (button 5 / buttons bit 32)
+  if ((e.buttons & 32) !== 0 || e.button === 5) return true;
+  // Samsung Galaxy Tab S Pen barrel button reports pen + secondary button (button 2 / buttons bit 2)
+  return e.pointerType === 'pen' && (e.button === 2 || (e.buttons & 2) !== 0);
 }
 
 export function shouldAllowPointerForWriting(
@@ -15,7 +19,6 @@ export function shouldAllowPointerForWriting(
   palmRejection: boolean,
 ): boolean {
   if (!palmRejection) return true;
-  // In palm-rejection mode, only stylus ('pen') or desktop mouse ('mouse') draw; touch is reserved for pan/zoom
   return e.pointerType === 'pen' || e.pointerType === 'mouse';
 }
 
@@ -52,6 +55,9 @@ export function hasExceededLongPressDrift(
   return Math.hypot(currX - startX, currY - startY) > LONG_PRESS_MAX_DRIFT_PX;
 }
 
-export function getTouchDistance(t1: { clientX: number; clientY: number }, t2: { clientX: number; clientY: number }): number {
+export function getTouchDistance(
+  t1: { clientX: number; clientY: number },
+  t2: { clientX: number; clientY: number },
+): number {
   return Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
 }

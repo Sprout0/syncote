@@ -1,4 +1,9 @@
-import type { AppSettings, PaperTemplate } from '../types/schema.ts';
+import type {
+  AppSettings,
+  PaperTemplate,
+  StickerItem,
+  TextDefaultsConfig,
+} from '../types/schema.ts';
 
 export const COVER_PALETTE = [
   '#2c3e50', // Slate Navy
@@ -31,6 +36,24 @@ export const HIGHLIGHTER_SWATCHES = [
   '#d8b4fe', // Lavender
 ];
 
+export const TAPE_SWATCHES = [
+  '#f59e0b', // Warm Amber Study Tape
+  '#60a5fa', // Sky Blue
+  '#34d399', // Sage Mint
+  '#fb7185', // Coral Rose
+  '#64748b', // Slate Grey
+  '#1e293b', // Dark Charcoal
+];
+
+export const TEXT_BG_SWATCHES = [
+  'transparent',
+  '#ffffff',
+  '#fef9c3',
+  '#dcfce7',
+  '#dbeafe',
+  '#ffe4e6',
+];
+
 export const TEMPLATE_LABELS: Record<PaperTemplate, string> = {
   blank: '무지 (Blank)',
   lined: '줄노트 (Lined)',
@@ -38,6 +61,86 @@ export const TEMPLATE_LABELS: Record<PaperTemplate, string> = {
   dot: '도트 (Dot)',
   cornell: '코넬 (Cornell)',
 };
+
+export const DEFAULT_TEXT_CONFIG: TextDefaultsConfig = {
+  fontFamily: 'sans',
+  fontSize: 18,
+  color: '#1e293b',
+  backgroundColor: 'transparent',
+};
+
+function svgToDataUrl(svg: string): string {
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg.trim())}`;
+}
+
+export const DEFAULT_STICKERS: StickerItem[] = [
+  {
+    id: 'stk_builtin_check',
+    name: '완료 체크',
+    category: '기본 다이어리',
+    kind: 'image',
+    aspectRatio: 1,
+    createdAt: 1,
+    dataUrl: svgToDataUrl(
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120"><circle cx="60" cy="60" r="50" fill="#0f766e"/><path d="M36 62l16 16 34-36" fill="none" stroke="#fff" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+    ),
+  },
+  {
+    id: 'stk_builtin_star',
+    name: '중요 별표',
+    category: '기본 다이어리',
+    kind: 'image',
+    aspectRatio: 1,
+    createdAt: 2,
+    dataUrl: svgToDataUrl(
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120"><path d="M60 12l14 31 34 4-25 23 7 34-30-17-30 17 7-34-25-23 34-4z" fill="#f59e0b" stroke="#b45309" stroke-width="4" stroke-linejoin="round"/></svg>`,
+    ),
+  },
+  {
+    id: 'stk_builtin_pin',
+    name: '메모 핀',
+    category: '기본 다이어리',
+    kind: 'image',
+    aspectRatio: 1,
+    createdAt: 3,
+    dataUrl: svgToDataUrl(
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120"><rect x="16" y="22" width="88" height="82" rx="10" fill="#fef3c7" stroke="#d97706" stroke-width="4"/><circle cx="60" cy="22" r="11" fill="#dc2626"/><path d="M32 54h56M32 74h42" stroke="#92400e" stroke-width="6" stroke-linecap="round"/></svg>`,
+    ),
+  },
+  {
+    id: 'stk_builtin_coffee',
+    name: '휴식 커피',
+    category: '기본 다이어리',
+    kind: 'image',
+    aspectRatio: 1,
+    createdAt: 4,
+    dataUrl: svgToDataUrl(
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120"><path d="M26 48h54v32a24 24 0 0 1-24 24H50a24 24 0 0 1-24-24V48z" fill="#fffbeb" stroke="#78350f" stroke-width="6"/><path d="M80 54h12a12 12 0 0 1 0 24H80" fill="none" stroke="#78350f" stroke-width="6"/><path d="M40 30c0-8 8-8 8-16M58 30c0-8 8-8 8-16" fill="none" stroke="#92400e" stroke-width="5" stroke-linecap="round"/></svg>`,
+    ),
+  },
+  {
+    id: 'stk_builtin_heart',
+    name: '하트',
+    category: '기본 다이어리',
+    kind: 'image',
+    aspectRatio: 1,
+    createdAt: 5,
+    dataUrl: svgToDataUrl(
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120"><path d="M60 100S18 72 18 42a22 22 0 0 1 42-9 22 22 0 0 1 42 9c0 30-42 58-42 58z" fill="#e11d48"/></svg>`,
+    ),
+  },
+  {
+    id: 'stk_builtin_important',
+    name: 'IMPORTANT',
+    category: '기본 다이어리',
+    kind: 'image',
+    aspectRatio: 2.6,
+    createdAt: 6,
+    dataUrl: svgToDataUrl(
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 260 100"><rect x="6" y="10" width="248" height="80" rx="14" fill="#1e293b"/><text x="130" y="61" text-anchor="middle" font-family="sans-serif" font-weight="700" font-size="30" fill="#fde047" letter-spacing="3">IMPORTANT</text></svg>`,
+    ),
+  },
+];
 
 export const DEFAULT_SETTINGS: AppSettings = {
   themeMode: 'light',
@@ -48,6 +151,11 @@ export const DEFAULT_SETTINGS: AppSettings = {
   eraserSize: 18,
   highlighterOnlyEraser: false,
   straightLineHighlighter: true,
+  shapeSnapEnabled: true,
+  zoomWindowScale: 2.2,
+  tapeColor: '#f59e0b',
+  tapePattern: 'study',
+  textDefaults: DEFAULT_TEXT_CONFIG,
   penConfigs: {
     fountain: { color: '#1e293b', size: 3.6, opacity: 1 },
     ballpoint: { color: '#1d4ed8', size: 2.8, opacity: 1 },

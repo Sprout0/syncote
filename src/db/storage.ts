@@ -5,8 +5,10 @@ import {
   type Folder,
   type NotebookMeta,
   type PageData,
+  type PageElement,
   type PageRef,
   type PaperTemplate,
+  type StickerItem,
   type Stroke,
   type ViewMode,
 } from '../types/schema.ts';
@@ -17,7 +19,7 @@ import {
   createTemplatePageRef,
   getTodayDateKey,
 } from '../utils/pageOps.ts';
-import { COVER_PALETTE, DEFAULT_SETTINGS } from './defaults.ts';
+import { COVER_PALETTE, DEFAULT_SETTINGS, DEFAULT_STICKERS } from './defaults.ts';
 
 export interface PdfBlobRecord {
   notebookId: string;
@@ -36,6 +38,7 @@ class SyncoteDatabase extends Dexie {
   pages!: Table<PageData, string>;
   pdfBlobs!: Table<PdfBlobRecord, string>;
   settings!: Table<SettingsRecord, string>;
+  stickers!: Table<StickerItem, string>;
 
   constructor() {
     super('syncote_db_v1');
@@ -45,6 +48,17 @@ class SyncoteDatabase extends Dexie {
       pages: 'pageId, notebookId, updatedAt',
       pdfBlobs: 'notebookId',
       settings: 'key',
+    });
+    this.version(2).stores({
+      folders: 'id, parentId, updatedAt',
+      notebooks: 'id, folderId, isPrimaryDiary, favorite, updatedAt',
+      pages: 'pageId, notebookId, updatedAt',
+      pdfBlobs: 'notebookId',
+      settings: 'key',
+      stickers: 'id, category, createdAt',
+    });
+    this.on('versionchange', () => {
+      this.close();
     });
   }
 }
@@ -62,6 +76,10 @@ export async function loadAppSettings(): Promise<AppSettings> {
   return {
     ...DEFAULT_SETTINGS,
     ...saved,
+    textDefaults: {
+      ...DEFAULT_SETTINGS.textDefaults,
+      ...(saved.textDefaults ?? {}),
+    },
     penConfigs: {
       ...DEFAULT_SETTINGS.penConfigs,
       ...(saved.penConfigs ?? {}),
@@ -77,13 +95,33 @@ export async function saveAppSettings(settings: AppSettings): Promise<void> {
   await db.settings.put({ key: SETTINGS_KEY, value: settings });
 }
 
+export async function listStickers(): Promise<StickerItem[]> {
+  let custom: StickerItem[] = [];
+  try {
+    const builtinIds = new Set(DEFAULT_STICKERS.map((s) => s.id));
+    const rows = await db.stickers.orderBy('createdAt').reverse().toArray();
+    custom = rows.filter((s) => !builtinIds.has(s.id));
+  } catch {
+    custom = [];
+  }
+  return [...custom, ...DEFAULT_STICKERS];
+}
+
+export async function addSticker(item: StickerItem): Promise<StickerItem> {
+  await db.stickers.put(item);
+  return item;
+}
+
+export async function deleteSticker(id: string): Promise<void> {
+  await db.stickers.delete(id);
+}
+
 export async function listFolders(): Promise<Folder[]> {
   return db.folders.orderBy('createdAt').toArray();
 }
 
 export async function listNotebooks(): Promise<NotebookMeta[]> {
-  const list = await db.notebooks.orderBy('updatedAt').reverse().toArray();
-  return list;
+  return db.notebooks.orderBy('updatedAt').reverse().toArray();
 }
 
 export async function createFolder(name: string, parentId: string | null = null): Promise<Folder> {
@@ -148,6 +186,7 @@ export async function createTemplateNotebook(params: {
     revision: 1,
     updatedAt: now,
     strokes: [],
+    elements: [],
   };
 
   await db.transaction('rw', db.notebooks, db.pages, async () => {
@@ -260,15 +299,19 @@ export async function loadNotebookPages(notebookId: string): Promise<Map<string,
   const rows = await db.pages.where('notebookId').equals(notebookId).toArray();
   const map = new Map<string, PageData>();
   for (const row of rows) {
-    map.set(row.pageId, row);
+    map.set(row.pageId, {
+      ...row,
+      elements: Array.isArray(row.elements) ? row.elements : [],
+    });
   }
   return map;
 }
 
-export async function savePageStrokes(
+export async function savePageData(
   notebookId: string,
   pageId: string,
   strokes: Stroke[],
+  elements: PageElement[] = [],
 ): Promise<PageData> {
   const existing = await db.pages.get(pageId);
   const now = Date.now();
@@ -279,13 +322,22 @@ export async function savePageStrokes(
     revision: (existing?.revision ?? 0) + 1,
     updatedAt: now,
     strokes,
-    elements: existing?.elements,
+    elements,
   };
   await db.transaction('rw', db.pages, db.notebooks, async () => {
     await db.pages.put(nextData);
     await db.notebooks.update(notebookId, { updatedAt: now });
   });
   return nextData;
+}
+
+export async function savePageStrokes(
+  notebookId: string,
+  pageId: string,
+  strokes: Stroke[],
+): Promise<PageData> {
+  const existing = await db.pages.get(pageId);
+  return savePageData(notebookId, pageId, strokes, existing?.elements ?? []);
 }
 
 export async function deletePageData(pageId: string): Promise<void> {

@@ -3,11 +3,15 @@ import {
   ArrowLeft,
   BookOpenCheck,
   Brush,
+  ClipboardPaste,
   Contrast,
   Download,
   Eraser,
+  EyeOff,
   Hand,
   Highlighter,
+  ImagePlus,
+  Lasso,
   Moon,
   PanelLeft,
   PanelRight,
@@ -16,19 +20,27 @@ import {
   PenTool,
   Plus,
   Redo2,
+  ScanSearch,
   Settings,
   ShieldCheck,
   SidebarOpen,
+  Sticker,
   Sun,
+  Type,
   Undo2,
   X,
 } from 'lucide-react';
-import { HIGHLIGHTER_SWATCHES, PEN_SWATCHES } from '../../db/defaults.ts';
+import {
+  HIGHLIGHTER_SWATCHES,
+  PEN_SWATCHES,
+  TAPE_SWATCHES,
+} from '../../db/defaults.ts';
 import { useAppStore } from '../../store/useAppStore.ts';
 import type {
   ActiveTool,
   NotebookMeta,
   PenKind,
+  TapePattern,
   ToolbarDock,
   ViewMode,
 } from '../../types/schema.ts';
@@ -37,6 +49,7 @@ interface EditorToolbarProps {
   notebook: NotebookMeta;
   exporting: boolean;
   onExportPdf: () => void;
+  onRequestImagePicker: () => void;
 }
 
 const PEN_TOOLS: { kind: PenKind; label: string; Icon: typeof PenTool }[] = [
@@ -50,12 +63,16 @@ export function EditorToolbar({
   notebook,
   exporting,
   onExportPdf,
+  onRequestImagePicker,
 }: EditorToolbarProps) {
   const {
     currentPageId,
     activeTool,
     readOnlyMode,
     pageDrawerOpen,
+    stickerDrawerOpen,
+    zoomWindowOpen,
+    clipboard,
     settings,
     canUndo,
     canRedo,
@@ -71,18 +88,25 @@ export function EditorToolbar({
     setEraserSize,
     setHighlighterOnlyEraser,
     setStraightLineHighlighter,
+    setShapeSnapEnabled,
+    setTapeColor,
+    setTapePattern,
+    setAllTapesRevealed,
     applyPenFavorite,
     addCurrentPenToFavorites,
     removePenFavorite,
+    pasteClipboardToPage,
     setPalmRejection,
     setPdfNightMode,
     setThemeMode,
     setToolbarDock,
     setPageDrawerOpen,
+    setStickerDrawerOpen,
+    setZoomWindowOpen,
     setSettingsOpen,
   } = useAppStore();
 
-  const [openPopover, setOpenPopover] = useState<'tool' | 'dock' | null>(null);
+  const [openPopover, setOpenPopover] = useState<'tool' | 'dock' | 'tape' | null>(null);
   const [popoverPos, setPopoverPos] = useState<{ top: number; left: number }>({
     top: 64,
     left: 16,
@@ -110,29 +134,40 @@ export function EditorToolbar({
   const positionPopoverFromButton = (el: HTMLElement) => {
     const rect = el.getBoundingClientRect();
     const dock = settings.toolbarDock;
-    const popW = 264;
+    const popW = 268;
     const vw = window.innerWidth;
     const vh = window.innerHeight;
 
     if (dock === 'top') {
       const left = Math.max(12, Math.min(vw - popW - 12, rect.left));
-      const top = Math.min(vh - 280, rect.bottom + 8);
+      const top = Math.min(vh - 300, rect.bottom + 8);
       setPopoverPos({ top, left });
     } else if (dock === 'left') {
       const left = Math.min(vw - popW - 12, rect.right + 10);
-      const top = Math.max(12, Math.min(vh - 300, rect.top));
+      const top = Math.max(12, Math.min(vh - 320, rect.top));
       setPopoverPos({ top, left });
     } else {
       const left = Math.max(12, rect.left - popW - 10);
-      const top = Math.max(12, Math.min(vh - 300, rect.top));
+      const top = Math.max(12, Math.min(vh - 320, rect.top));
       setPopoverPos({ top, left });
     }
   };
 
   const handleToolClick = (tool: ActiveTool, el: HTMLElement) => {
-    if (tool === 'hand') {
-      setActiveTool('hand');
+    if (tool === 'hand' || tool === 'lasso' || tool === 'text') {
+      setActiveTool(tool);
       setOpenPopover(null);
+      return;
+    }
+
+    if (tool === 'tape') {
+      if (activeTool === 'tape' && !readOnlyMode) {
+        positionPopoverFromButton(el);
+        setOpenPopover((prev) => (prev === 'tape' ? null : 'tape'));
+      } else {
+        setActiveTool('tape');
+        setOpenPopover(null);
+      }
       return;
     }
 
@@ -160,6 +195,9 @@ export function EditorToolbar({
 
   const undoEnabled = canUndo(currentPageId ?? undefined);
   const redoEnabled = canRedo(currentPageId ?? undefined);
+  const hasClipboard = Boolean(
+    clipboard && (clipboard.strokes.length > 0 || clipboard.elements.length > 0),
+  );
 
   const activePenKind: PenKind | null =
     activeTool === 'fountain' ||
@@ -232,7 +270,7 @@ export function EditorToolbar({
 
         <div className="toolbar-divider" />
 
-        {/* Undo/Redo & Drawing Tools Group */}
+        {/* Undo/Redo & Drawing + Milestone 2 Tools Group */}
         <div className="toolbar-group">
           <button
             type="button"
@@ -275,7 +313,7 @@ export function EditorToolbar({
                       : undefined,
                 }}
                 onClick={(e) => handleToolClick(kind, e.currentTarget)}
-                title={`${label} (선택된 상태에서 다시 누르면 굵기·색상 조절)`}
+                title={`${label} (다시 누르면 굵기·색상·도형 보정 설정)`}
                 aria-label={label}
               >
                 <Icon size={17} />
@@ -296,14 +334,106 @@ export function EditorToolbar({
 
           <button
             type="button"
+            id="btn-tool-lasso"
+            className={`icon-btn ${activeTool === 'lasso' && !readOnlyMode ? 'is-active' : ''}`}
+            onClick={(e) => handleToolClick('lasso', e.currentTarget)}
+            title="올가미 (선택 · 이동 · 크기 · 회전 · 색상 변경 · 복사 · 스티커 저장)"
+            aria-label="올가미 도구"
+          >
+            <Lasso size={17} />
+          </button>
+
+          <button
+            type="button"
+            id="btn-tool-text"
+            className={`icon-btn ${activeTool === 'text' && !readOnlyMode ? 'is-active' : ''}`}
+            onClick={(e) => handleToolClick('text', e.currentTarget)}
+            title="텍스트 & 체크리스트 타이핑"
+            aria-label="텍스트 입력"
+          >
+            <Type size={17} />
+          </button>
+
+          <button
+            type="button"
+            id="btn-tool-image"
+            className={`icon-btn ${activeTool === 'image' && !readOnlyMode ? 'is-active' : ''}`}
+            onClick={() => {
+              setActiveTool('image');
+              setOpenPopover(null);
+              onRequestImagePicker();
+            }}
+            title="사진 삽입 및 사각형/자유 자르기"
+            aria-label="이미지 삽입"
+          >
+            <ImagePlus size={17} />
+          </button>
+
+          <button
+            type="button"
+            id="btn-tool-sticker"
+            className={`icon-btn ${stickerDrawerOpen ? 'is-active' : ''}`}
+            onClick={() => {
+              setStickerDrawerOpen(!stickerDrawerOpen);
+              setOpenPopover(null);
+            }}
+            title="커스텀 스티커북"
+            aria-label="스티커북"
+          >
+            <Sticker size={17} />
+          </button>
+
+          <button
+            type="button"
+            id="btn-tool-tape"
+            className={`icon-btn ${activeTool === 'tape' && !readOnlyMode ? 'is-active' : ''}`}
+            style={{
+              borderBottom:
+                settings.toolbarDock === 'top'
+                  ? `2.5px solid ${settings.tapeColor}`
+                  : undefined,
+            }}
+            onClick={(e) => handleToolClick('tape', e.currentTarget)}
+            title="마스킹 테이프 / 암기용 가림막 (다시 누르면 색상·패턴 설정)"
+            aria-label="마스킹 테이프"
+          >
+            <EyeOff size={17} />
+          </button>
+
+          <button
+            type="button"
             id="btn-tool-hand"
             className={`icon-btn ${activeTool === 'hand' && !readOnlyMode ? 'is-active' : ''}`}
             onClick={(e) => handleToolClick('hand', e.currentTarget)}
-            title="이동 / 스크롤 손 도구"
+            title="손 도구 (이동 · 선택 · 스크롤)"
             aria-label="손 도구"
           >
             <Hand size={17} />
           </button>
+
+          <button
+            type="button"
+            id="btn-zoom-window"
+            className={`icon-btn ${zoomWindowOpen ? 'is-active' : ''}`}
+            onClick={() => setZoomWindowOpen(!zoomWindowOpen)}
+            title="확대 필기창 (자동 줄 이동)"
+            aria-label="확대 필기창"
+          >
+            <ScanSearch size={17} />
+          </button>
+
+          {hasClipboard && (
+            <button
+              type="button"
+              id="btn-paste"
+              className="icon-btn is-active"
+              onClick={() => pasteClipboardToPage()}
+              title="복사한 항목 붙여넣기 (Ctrl+V)"
+              aria-label="붙여넣기"
+            >
+              <ClipboardPaste size={17} />
+            </button>
+          )}
 
           <div className="toolbar-divider" />
 
@@ -420,7 +550,7 @@ export function EditorToolbar({
             id="btn-page-drawer"
             className={`icon-btn ${pageDrawerOpen ? 'is-active' : ''}`}
             onClick={() => setPageDrawerOpen(!pageDrawerOpen)}
-            title="페이지 관리 · 북마크 · 목차"
+            title="페이지 관리 · 북마크 · 목차 · 날짜 연결"
             aria-label="페이지 서랍"
           >
             <SidebarOpen size={17} />
@@ -443,7 +573,7 @@ export function EditorToolbar({
             id="btn-editor-settings"
             className="icon-btn"
             onClick={() => setSettingsOpen(true)}
-            title="환경설정"
+            title="환경설정 & S펜 테스트"
             aria-label="환경설정"
           >
             <Settings size={17} />
@@ -494,7 +624,7 @@ export function EditorToolbar({
                 </span>
               </div>
 
-              {activePenKind === 'highlighter' && (
+              {activePenKind === 'highlighter' ? (
                 <>
                   <div className="tool-popover-row">
                     <span>투명도</span>
@@ -522,6 +652,15 @@ export function EditorToolbar({
                     />
                   </label>
                 </>
+              ) : (
+                <label className="tool-popover-row" style={{ cursor: 'pointer' }}>
+                  <span>도형 자동 보정 (끝에서 멈추기)</span>
+                  <input
+                    type="checkbox"
+                    checked={settings.shapeSnapEnabled}
+                    onChange={(e) => setShapeSnapEnabled(e.target.checked)}
+                  />
+                </label>
               )}
 
               <div className="field-group">
@@ -610,6 +749,95 @@ export function EditorToolbar({
                 />
               </label>
             </>
+          )}
+        </div>
+      )}
+
+      {/* Masking Tape Configuration Popover */}
+      {openPopover === 'tape' && (
+        <div
+          ref={popoverRef}
+          className="tool-popover"
+          style={{ top: popoverPos.top, left: popoverPos.left }}
+        >
+          <div className="tool-popover-row">
+            <strong>마스킹 테이프 설정</strong>
+            <button
+              type="button"
+              className="icon-btn"
+              style={{ width: 26, height: 26 }}
+              onClick={() => setOpenPopover(null)}
+              aria-label="닫기"
+            >
+              <X size={14} />
+            </button>
+          </div>
+
+          <div className="field-group">
+            <span className="field-label">테이프 패턴</span>
+            <div className="segmented-control">
+              {(
+                [
+                  { p: 'study', label: '암기' },
+                  { p: 'solid', label: '단색' },
+                  { p: 'stripe', label: '줄무늬' },
+                  { p: 'dot', label: '도트' },
+                ] as { p: TapePattern; label: string }[]
+              ).map((item) => (
+                <button
+                  key={item.p}
+                  type="button"
+                  className={`segmented-btn ${settings.tapePattern === item.p ? 'is-active' : ''}`}
+                  style={{ flex: 1 }}
+                  onClick={() => setTapePattern(item.p)}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="field-group">
+            <span className="field-label">테이프 색상</span>
+            <div className="swatch-row">
+              {TAPE_SWATCHES.map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  className={`swatch-dot ${settings.tapeColor === c ? 'is-selected' : ''}`}
+                  style={{ backgroundColor: c }}
+                  onClick={() => setTapeColor(c)}
+                  aria-label={`테이프 색상 ${c}`}
+                />
+              ))}
+            </div>
+          </div>
+
+          {currentPageId && (
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button
+                type="button"
+                className="btn"
+                style={{ flex: 1, height: 32, fontSize: 12 }}
+                onClick={() => {
+                  setAllTapesRevealed(currentPageId, false);
+                  setOpenPopover(null);
+                }}
+              >
+                모두 가리기
+              </button>
+              <button
+                type="button"
+                className="btn"
+                style={{ flex: 1, height: 32, fontSize: 12 }}
+                onClick={() => {
+                  setAllTapesRevealed(currentPageId, true);
+                  setOpenPopover(null);
+                }}
+              >
+                모두 보기
+              </button>
+            </div>
           )}
         </div>
       )}

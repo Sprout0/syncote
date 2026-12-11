@@ -9,18 +9,36 @@ import {
   shouldAllowPointerForWriting,
 } from '../../engine/gestures.ts';
 import { computeStrokeBBox, renderStrokeToCanvas } from '../../engine/inkRenderer.ts';
+import {
+  createVectorStickerFromStrokes,
+  selectItemsInLasso,
+  transformSelectedItems,
+  type Point2D,
+} from '../../engine/lasso.ts';
 import { renderPaperTemplateToCanvas } from '../../engine/paperTemplates.ts';
 import { extractPdfLinks, renderPdfPageToCanvas } from '../../engine/pdfLoader.ts';
+import { recognizeShape } from '../../engine/shapeRecognition.ts';
+import type { ZoomBox } from '../../store/useAppStore.ts';
 import type {
   ActiveTool,
+  ClipboardPayload,
   EraserMode,
+  LassoSelection,
+  MaskingTapeElement,
+  PageElement,
   PageRef,
   PdfLinkAnnotation,
   PenKind,
   PenPresetConfig,
+  StickerItem,
   Stroke,
+  TapePattern,
+  TextDefaultsConfig,
+  TextElement,
 } from '../../types/schema.ts';
 import { createId, normalizePointToPage } from '../../utils/pageOps.ts';
+import { ElementsOverlay } from './ElementsOverlay.tsx';
+import { LassoSelectionOverlay } from './LassoSelectionOverlay.tsx';
 
 interface PageCanvasProps {
   pageRef: PageRef;
@@ -35,16 +53,54 @@ interface PageCanvasProps {
   eraserSize: number;
   highlighterOnlyEraser: boolean;
   straightLineHighlighter: boolean;
+  shapeSnapEnabled: boolean;
+  tapeColor: string;
+  tapePattern: TapePattern;
+  textDefaults: TextDefaultsConfig;
   palmRejection: boolean;
   isNightInverted: boolean;
   strokes: Stroke[];
+  elements: PageElement[];
   lazyLoad: boolean;
+  isCurrentPage: boolean;
+  zoomWindowOpen: boolean;
+  zoomBox: ZoomBox;
+  lassoSelection: LassoSelection | null;
+  editingTextId: string | null;
+  selectedElementId: string | null;
   onCommitStroke: (pageId: string, stroke: Stroke) => void;
   onEraseStrokes: (pageId: string, nextStrokes: Stroke[]) => void;
+  onApplyPageSnapshot: (
+    pageId: string,
+    nextStrokes: Stroke[],
+    nextElements: PageElement[],
+    pushHistory?: boolean,
+  ) => void;
+  onAddElement: (pageId: string, element: PageElement) => void;
+  onUpdateElement: (
+    pageId: string,
+    elementId: string,
+    patch: Partial<PageElement>,
+    pushHistory?: boolean,
+  ) => void;
+  onDeleteElement: (pageId: string, elementId: string) => void;
+  onToggleTapeReveal: (pageId: string, elementId: string) => void;
+  onSelectElement: (id: string | null) => void;
+  onStartEditText: (id: string | null) => void;
+  onStopEditText: () => void;
+  onRecropImage: (pageId: string, elementId: string, dataUrl: string) => void;
+  onRequestImagePicker: () => void;
+  onSetLassoSelection: (sel: LassoSelection | null) => void;
+  onSetClipboard: (payload: ClipboardPayload) => void;
+  onSaveVectorSticker: (item: StickerItem) => void;
+  onMoveZoomBox: (box: ZoomBox) => void;
+  onShowToast: (msg: string) => void;
   onNavigateLink: (link: PdfLinkAnnotation, fromPageId: string) => void;
   onLinkHoldStateChange: (pos: { x: number; y: number } | null) => void;
   registerFrameRef?: (pageId: string, el: HTMLDivElement | null) => void;
 }
+
+const SHAPE_HOLD_MS = 460;
 
 export function PageCanvas({
   pageRef,
@@ -59,12 +115,38 @@ export function PageCanvas({
   eraserSize,
   highlighterOnlyEraser,
   straightLineHighlighter,
+  shapeSnapEnabled,
+  tapeColor,
+  tapePattern,
+  textDefaults,
   palmRejection,
   isNightInverted,
   strokes,
+  elements,
   lazyLoad,
+  isCurrentPage,
+  zoomWindowOpen,
+  zoomBox,
+  lassoSelection,
+  editingTextId,
+  selectedElementId,
   onCommitStroke,
   onEraseStrokes,
+  onApplyPageSnapshot,
+  onAddElement,
+  onUpdateElement,
+  onDeleteElement,
+  onToggleTapeReveal,
+  onSelectElement,
+  onStartEditText,
+  onStopEditText,
+  onRecropImage,
+  onRequestImagePicker,
+  onSetLassoSelection,
+  onSetClipboard,
+  onSaveVectorSticker,
+  onMoveZoomBox,
+  onShowToast,
   onNavigateLink,
   onLinkHoldStateChange,
   registerFrameRef,
@@ -77,6 +159,7 @@ export function PageCanvas({
   const [observedVisible, setObservedVisible] = useState(!lazyLoad);
   const [links, setLinks] = useState<PdfLinkAnnotation[]>([]);
   const [debouncedDims, setDebouncedDims] = useState({ w: cssWidth, h: cssHeight });
+  const [activeLassoPath, setActiveLassoPath] = useState<Point2D[]>([]);
 
   const isVisible = !lazyLoad || observedVisible;
   const effectiveLinks =
@@ -84,11 +167,18 @@ export function PageCanvas({
 
   // Active pointer interaction refs
   const pointerIdRef = useRef<number | null>(null);
-  const modeRef = useRef<'draw' | 'erase' | null>(null);
+  const modeRef = useRef<'draw' | 'erase' | 'lasso' | 'tape' | null>(null);
   const activeStrokeRef = useRef<Stroke | null>(null);
   const strokeStartTimeRef = useRef<number>(0);
   const workingStrokesRef = useRef<Stroke[]>([]);
   const eraseChangedRef = useRef<boolean>(false);
+  const lassoPathRef = useRef<Point2D[]>([]);
+  const tapeStartRef = useRef<Point2D | null>(null);
+
+  // Shape hold-to-snap timer refs
+  const shapeHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const shapeAnchorRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const shapeSnappedRef = useRef<boolean>(false);
 
   // Long-press hyperlink refs (writing mode)
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -96,7 +186,14 @@ export function PageCanvas({
   const longPressTriggeredRef = useRef<boolean>(false);
   const downClientRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
 
-  // Debounce PDF background canvas re-render during zoom/resize
+  // ZoomBox frame drag ref
+  const zoomBoxDragRef = useRef<{
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+  } | null>(null);
+
   useEffect(() => {
     const timer = setTimeout(() => {
       setDebouncedDims({ w: cssWidth, h: cssHeight });
@@ -104,7 +201,6 @@ export function PageCanvas({
     return () => clearTimeout(timer);
   }, [cssWidth, cssHeight, zoom]);
 
-  // Lazy visibility observer in vertical scroll mode
   useEffect(() => {
     if (!lazyLoad || observedVisible) return;
     const el = frameRef.current;
@@ -121,7 +217,6 @@ export function PageCanvas({
     return () => observer.disconnect();
   }, [lazyLoad, observedVisible]);
 
-  // Extract PDF links once per PDF page + rotation
   useEffect(() => {
     let cancelled = false;
     if (pageRef.sourceType !== 'pdf' || !pdfDoc || !pageRef.pdfPageNumber || !isVisible) {
@@ -139,7 +234,6 @@ export function PageCanvas({
     };
   }, [pageRef.sourceType, pageRef.pdfPageNumber, pageRef.rotation, pdfDoc, isVisible]);
 
-  // Render static PDF or paper template background
   useEffect(() => {
     if (!isVisible) return;
     const canvas = bgCanvasRef.current;
@@ -183,7 +277,6 @@ export function PageCanvas({
     debouncedDims.h,
   ]);
 
-  // Render committed strokes
   useEffect(() => {
     const canvas = inkCanvasRef.current;
     if (!canvas) return;
@@ -204,7 +297,6 @@ export function PageCanvas({
     }
   }, [strokes, cssWidth, cssHeight, isNightInverted]);
 
-  // Keep live canvas sized cleanly
   useEffect(() => {
     const live = liveCanvasRef.current;
     if (!live) return;
@@ -229,10 +321,18 @@ export function PageCanvas({
     onLinkHoldStateChange(null);
   };
 
+  const clearShapeTimer = () => {
+    if (shapeHoldTimerRef.current) {
+      clearTimeout(shapeHoldTimerRef.current);
+      shapeHoldTimerRef.current = null;
+    }
+  };
+
   useEffect(() => {
     return () => {
       if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
       if (holdRingTimerRef.current) clearTimeout(holdRingTimerRef.current);
+      if (shapeHoldTimerRef.current) clearTimeout(shapeHoldTimerRef.current);
     };
   }, []);
 
@@ -247,6 +347,29 @@ export function PageCanvas({
     if (stroke) {
       renderStrokeToCanvas(ctx, stroke, cssWidth, cssHeight, isNightInverted);
     }
+  };
+
+  const drawTapePreview = (a: Point2D, b: Point2D) => {
+    const live = liveCanvasRef.current;
+    if (!live) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    const ctx = live.getContext('2d', { alpha: true });
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, cssWidth, cssHeight);
+
+    const x = Math.min(a.x, b.x) * cssWidth;
+    const y = Math.min(a.y, b.y) * cssHeight;
+    const w = Math.max(18, Math.abs(b.x - a.x) * cssWidth);
+    const h = Math.max(22, Math.abs(b.y - a.y) * cssHeight);
+    ctx.save();
+    ctx.globalAlpha = 0.72;
+    ctx.fillStyle = tapeColor;
+    ctx.fillRect(x, y, w, h);
+    ctx.strokeStyle = '#ffffff';
+    ctx.setLineDash([4, 3]);
+    ctx.strokeRect(x, y, w, h);
+    ctx.restore();
   };
 
   const redrawWorkingStrokesPreview = (list: Stroke[]) => {
@@ -299,14 +422,45 @@ export function PageCanvas({
     }
   };
 
+  const scheduleShapeSnapCheck = (penKind: PenKind) => {
+    clearShapeTimer();
+    if (!shapeSnapEnabled || penKind === 'highlighter' || shapeSnappedRef.current) return;
+    shapeHoldTimerRef.current = setTimeout(() => {
+      const current = activeStrokeRef.current;
+      if (!current || current.points.length < 4) return;
+      const aspect = cssWidth / Math.max(1, cssHeight);
+      const recognized = recognizeShape(current.points, aspect);
+      if (recognized) {
+        shapeSnappedRef.current = true;
+        const snappedStroke: Stroke = {
+          ...current,
+          straightLine: false,
+          points: recognized.points,
+          bbox: computeStrokeBBox(recognized.points, current.size),
+        };
+        activeStrokeRef.current = snappedStroke;
+        drawLiveStroke(snappedStroke);
+        onShowToast(`도형 자동 보정: ${recognized.labelKo}`);
+      }
+    }, SHAPE_HOLD_MS);
+  };
+
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (readOnlyMode || activeTool === 'hand') return;
+
+    // Clicking empty canvas clears active element/text focus
+    onSelectElement(null);
+    if (editingTextId) {
+      onStopEditText();
+    }
+
     if (pointerIdRef.current !== null) {
-      // Multi-touch started; abort any accidental 1-point stroke
       clearLongPressTimers();
+      clearShapeTimer();
       pointerIdRef.current = null;
       modeRef.current = null;
       activeStrokeRef.current = null;
+      setActiveLassoPath([]);
       drawLiveStroke(null);
       return;
     }
@@ -320,17 +474,6 @@ export function PageCanvas({
     const canvas = liveCanvasRef.current;
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
-
-    pointerIdRef.current = e.pointerId;
-    longPressTriggeredRef.current = false;
-    downClientRef.current = { x: e.clientX, y: e.clientY };
-
-    try {
-      canvas.setPointerCapture(e.pointerId);
-    } catch {
-      // Ignore synthetic events that lack pointer capture
-    }
-
     const now = performance.now();
     strokeStartTimeRef.current = now;
     const firstPt = normalizePointToPage(
@@ -342,9 +485,59 @@ export function PageCanvas({
       now,
     );
 
-    const effectiveTool = sPenErase ? 'eraser' : activeTool;
+    // Handle Text tool single-tap creation
+    if (!sPenErase && activeTool === 'text') {
+      e.preventDefault();
+      const boxW = 0.36;
+      const boxH = 0.085;
+      const x = Math.max(0.02, Math.min(1 - boxW - 0.02, firstPt.x));
+      const y = Math.max(0.02, Math.min(1 - boxH - 0.02, firstPt.y));
+      const newTextEl: TextElement = {
+        id: createId('el'),
+        kind: 'text',
+        x,
+        y,
+        w: boxW,
+        h: boxH,
+        rotation: 0,
+        mode: 'text',
+        text: '',
+        checklist: [],
+        fontFamily: textDefaults.fontFamily,
+        fontSize: textDefaults.fontSize,
+        color: textDefaults.color,
+        backgroundColor: textDefaults.backgroundColor,
+        bold: false,
+        italic: false,
+        align: 'left',
+      };
+      onAddElement(pageRef.pageId, newTextEl);
+      onSelectElement(newTextEl.id);
+      onStartEditText(newTextEl.id);
+      return;
+    }
 
-    if (effectiveTool === 'eraser') {
+    if (!sPenErase && activeTool === 'image') {
+      onRequestImagePicker();
+      return;
+    }
+
+    if (!sPenErase && activeTool === 'sticker') {
+      return;
+    }
+
+    pointerIdRef.current = e.pointerId;
+    longPressTriggeredRef.current = false;
+    shapeSnappedRef.current = false;
+    downClientRef.current = { x: e.clientX, y: e.clientY };
+
+    try {
+      canvas.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore synthetic events
+    }
+
+    if (sPenErase || activeTool === 'eraser') {
       modeRef.current = 'erase';
       workingStrokesRef.current = strokes.slice();
       eraseChangedRef.current = false;
@@ -352,10 +545,29 @@ export function PageCanvas({
       return;
     }
 
+    if (activeTool === 'lasso') {
+      modeRef.current = 'lasso';
+      onSetLassoSelection(null);
+      lassoPathRef.current = [{ x: firstPt.x, y: firstPt.y }];
+      setActiveLassoPath([{ x: firstPt.x, y: firstPt.y }]);
+      return;
+    }
+
+    if (activeTool === 'tape') {
+      modeRef.current = 'tape';
+      tapeStartRef.current = { x: firstPt.x, y: firstPt.y };
+      drawTapePreview(firstPt, firstPt);
+      return;
+    }
+
     // Pen drawing mode
-    const penKind: PenKind = effectiveTool;
+    const penKind: PenKind =
+      activeTool === 'ballpoint' || activeTool === 'brush' || activeTool === 'highlighter'
+        ? activeTool
+        : 'fountain';
     const cfg = penConfigs[penKind];
     modeRef.current = 'draw';
+    shapeAnchorRef.current = { x: e.clientX, y: e.clientY };
 
     const hitLink = findHitLink(firstPt.x, firstPt.y);
     if (hitLink) {
@@ -368,6 +580,7 @@ export function PageCanvas({
       longPressTimerRef.current = setTimeout(() => {
         longPressTriggeredRef.current = true;
         activeStrokeRef.current = null;
+        clearShapeTimer();
         drawLiveStroke(null);
         clearLongPressTimers();
         onNavigateLink(hitLink, pageRef.pageId);
@@ -410,6 +623,16 @@ export function PageCanvas({
     const rect = canvas.getBoundingClientRect();
     const samples = extractCoalescedSamples(e.nativeEvent);
 
+    // Allow holding S Pen barrel button mid-stroke to erase cleanly
+    if (modeRef.current === 'draw' && isSPenSideButtonEraser(e.nativeEvent)) {
+      clearShapeTimer();
+      activeStrokeRef.current = null;
+      drawLiveStroke(null);
+      modeRef.current = 'erase';
+      workingStrokesRef.current = strokes.slice();
+      eraseChangedRef.current = false;
+    }
+
     if (modeRef.current === 'erase') {
       for (const sample of samples) {
         const pt = normalizePointToPage(
@@ -424,7 +647,46 @@ export function PageCanvas({
       return;
     }
 
+    if (modeRef.current === 'lasso') {
+      const nextPts = lassoPathRef.current.slice();
+      for (const sample of samples) {
+        const pt = normalizePointToPage(
+          sample.x,
+          sample.y,
+          rect,
+          sample.pressure,
+          strokeStartTimeRef.current,
+        );
+        nextPts.push({ x: pt.x, y: pt.y });
+      }
+      lassoPathRef.current = nextPts;
+      setActiveLassoPath(nextPts);
+      return;
+    }
+
+    if (modeRef.current === 'tape' && tapeStartRef.current) {
+      const pt = normalizePointToPage(
+        e.clientX,
+        e.clientY,
+        rect,
+        e.pressure,
+        strokeStartTimeRef.current,
+      );
+      drawTapePreview(tapeStartRef.current, { x: pt.x, y: pt.y });
+      return;
+    }
+
     if (modeRef.current === 'draw' && activeStrokeRef.current) {
+      if (shapeSnappedRef.current) {
+        // Keep snapped shape crisp once hold-to-snap triggers until pointer up
+        return;
+      }
+
+      if (Math.hypot(e.clientX - shapeAnchorRef.current.x, e.clientY - shapeAnchorRef.current.y) > 5) {
+        shapeAnchorRef.current = { x: e.clientX, y: e.clientY };
+        scheduleShapeSnapCheck(activeStrokeRef.current.tool);
+      }
+
       const nextPoints = activeStrokeRef.current.points.slice();
       for (const sample of samples) {
         nextPoints.push(
@@ -448,6 +710,7 @@ export function PageCanvas({
   const finishPointer = (e: React.PointerEvent<HTMLCanvasElement>, cancelled = false) => {
     if (pointerIdRef.current !== e.pointerId) return;
     clearLongPressTimers();
+    clearShapeTimer();
 
     try {
       if (e.currentTarget.hasPointerCapture(e.pointerId)) {
@@ -464,6 +727,9 @@ export function PageCanvas({
     if (longPressTriggeredRef.current || cancelled) {
       longPressTriggeredRef.current = false;
       activeStrokeRef.current = null;
+      lassoPathRef.current = [];
+      tapeStartRef.current = null;
+      setActiveLassoPath([]);
       drawLiveStroke(null);
       if (cancelled && mode === 'erase') {
         redrawWorkingStrokesPreview(strokes);
@@ -476,6 +742,57 @@ export function PageCanvas({
         onEraseStrokes(pageRef.pageId, workingStrokesRef.current);
       }
       eraseChangedRef.current = false;
+      return;
+    }
+
+    if (mode === 'lasso') {
+      const poly = lassoPathRef.current;
+      lassoPathRef.current = [];
+      setActiveLassoPath([]);
+      const picked = selectItemsInLasso(poly, strokes, elements);
+      if (picked.bbox && (picked.strokeIds.length > 0 || picked.elementIds.length > 0)) {
+        onSetLassoSelection({
+          pageId: pageRef.pageId,
+          strokeIds: picked.strokeIds,
+          elementIds: picked.elementIds,
+          bbox: picked.bbox,
+        });
+      } else {
+        onSetLassoSelection(null);
+      }
+      return;
+    }
+
+    if (mode === 'tape' && tapeStartRef.current) {
+      const start = tapeStartRef.current;
+      tapeStartRef.current = null;
+      drawLiveStroke(null);
+      const rect = e.currentTarget.getBoundingClientRect();
+      const endPt = normalizePointToPage(
+        e.clientX,
+        e.clientY,
+        rect,
+        e.pressure,
+        strokeStartTimeRef.current,
+      );
+      const x = Math.min(start.x, endPt.x);
+      const y = Math.min(start.y, endPt.y);
+      const w = Math.max(0.12, Math.abs(endPt.x - start.x));
+      const h = Math.max(0.036, Math.abs(endPt.y - start.y));
+
+      const tapeEl: MaskingTapeElement = {
+        id: createId('el'),
+        kind: 'tape',
+        x: Math.min(1 - w, x),
+        y: Math.min(1 - h, y),
+        w,
+        h,
+        rotation: 0,
+        color: tapeColor,
+        pattern: tapePattern,
+        revealed: false,
+      };
+      onAddElement(pageRef.pageId, tapeEl);
       return;
     }
 
@@ -500,11 +817,51 @@ export function PageCanvas({
     }
   };
 
+  // Lasso transform handlers scoped to this page
+  const pageSelection =
+    lassoSelection && lassoSelection.pageId === pageRef.pageId ? lassoSelection : null;
+  const pageAspect = cssWidth / Math.max(1, cssHeight);
+
+  const runSelectionTransform = (
+    transform: Parameters<typeof transformSelectedItems>[4],
+    pushHistory: boolean,
+  ) => {
+    if (!pageSelection) return;
+    const strokeSet = new Set(pageSelection.strokeIds);
+    const elSet = new Set(pageSelection.elementIds);
+    const result = transformSelectedItems(
+      strokes,
+      elements,
+      strokeSet,
+      elSet,
+      { ...transform, pageAspectRatio: pageAspect },
+    );
+    onApplyPageSnapshot(pageRef.pageId, result.strokes, result.elements, pushHistory);
+    if (result.bbox) {
+      onSetLassoSelection({
+        ...pageSelection,
+        bbox: result.bbox,
+      });
+    }
+  };
+
+  const handleDuplicateElement = (pId: string, el: PageElement) => {
+    const cloned: PageElement = {
+      ...el,
+      id: createId('el'),
+      x: Math.min(0.9, el.x + 0.03),
+      y: Math.min(0.9, el.y + 0.03),
+    };
+    onAddElement(pId, cloned);
+    onSelectElement(cloned.id);
+  };
+
   const activeLayerClass = [
     'page-layer-canvas',
     'page-layer-active',
     activeTool === 'eraser' ? 'is-eraser' : '',
     activeTool === 'hand' ? 'is-hand' : '',
+    activeTool === 'text' ? 'is-text-tool' : '',
   ]
     .filter(Boolean)
     .join(' ');
@@ -525,12 +882,129 @@ export function PageCanvas({
         <canvas
           ref={liveCanvasRef}
           className={activeLayerClass}
+          onContextMenu={(e) => e.preventDefault()}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={(e) => finishPointer(e, false)}
           onPointerCancel={(e) => finishPointer(e, true)}
         />
       </div>
+
+      {/* Milestone 2 Page Elements Overlay (Text, Images, Stickers, Masking Tape) */}
+      <ElementsOverlay
+        pageId={pageRef.pageId}
+        cssWidth={cssWidth}
+        cssHeight={cssHeight}
+        elements={elements}
+        activeTool={activeTool}
+        readOnlyMode={readOnlyMode}
+        editingTextId={editingTextId}
+        selectedElementId={selectedElementId}
+        onSelectElement={onSelectElement}
+        onStartEditText={onStartEditText}
+        onStopEditText={onStopEditText}
+        onUpdateElement={onUpdateElement}
+        onDeleteElement={onDeleteElement}
+        onToggleTapeReveal={onToggleTapeReveal}
+        onRecropImage={onRecropImage}
+        onDuplicateElement={handleDuplicateElement}
+      />
+
+      {/* Lasso Active Path & Selection Box */}
+      <LassoSelectionOverlay
+        activePath={activeLassoPath}
+        selection={pageSelection}
+        cssWidth={cssWidth}
+        cssHeight={cssHeight}
+        onTranslate={(dx, dy) => runSelectionTransform({ dx, dy }, false)}
+        onScale={(sx, sy, ox, oy) =>
+          runSelectionTransform({ scaleX: sx, scaleY: sy, originX: ox, originY: oy }, false)
+        }
+        onRotate={(deg, ox, oy) =>
+          runSelectionTransform({ rotateDeg: deg, originX: ox, originY: oy }, false)
+        }
+        onRecolor={(hex) => runSelectionTransform({ recolorHex: hex }, true)}
+        onCopy={() => {
+          if (!pageSelection) return;
+          const sSet = new Set(pageSelection.strokeIds);
+          const eSet = new Set(pageSelection.elementIds);
+          onSetClipboard({
+            strokes: strokes.filter((s) => sSet.has(s.id)),
+            elements: elements.filter((el) => eSet.has(el.id)),
+          });
+          onShowToast('선택한 항목을 복사했습니다.');
+        }}
+        onSaveAsSticker={() => {
+          if (!pageSelection) return;
+          const sSet = new Set(pageSelection.strokeIds);
+          const picked = strokes.filter((s) => sSet.has(s.id));
+          const sticker = createVectorStickerFromStrokes(picked, '내 필기 스티커', pageAspect);
+          if (sticker) {
+            onSaveVectorSticker(sticker);
+          }
+        }}
+        onDelete={() => {
+          if (!pageSelection) return;
+          const sSet = new Set(pageSelection.strokeIds);
+          const eSet = new Set(pageSelection.elementIds);
+          onApplyPageSnapshot(
+            pageRef.pageId,
+            strokes.filter((s) => !sSet.has(s.id)),
+            elements.filter((el) => !eSet.has(el.id)),
+            true,
+          );
+          onSetLassoSelection(null);
+        }}
+      />
+
+      {/* Zoom Window Target Box Indicator */}
+      {isCurrentPage && zoomWindowOpen && (
+        <div
+          className="zoom-target-rect"
+          style={{
+            left: `${zoomBox.x * 100}%`,
+            top: `${zoomBox.y * 100}%`,
+            width: `${zoomBox.w * 100}%`,
+            height: `${zoomBox.h * 100}%`,
+          }}
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            try {
+              e.currentTarget.setPointerCapture(e.pointerId);
+            } catch {
+              // Ignore
+            }
+            zoomBoxDragRef.current = {
+              startX: e.clientX,
+              startY: e.clientY,
+              origX: zoomBox.x,
+              origY: zoomBox.y,
+            };
+          }}
+          onPointerMove={(e) => {
+            const d = zoomBoxDragRef.current;
+            if (!d) return;
+            const dx = (e.clientX - d.startX) / Math.max(1, cssWidth);
+            const dy = (e.clientY - d.startY) / Math.max(1, cssHeight);
+            onMoveZoomBox({
+              ...zoomBox,
+              x: Math.max(0, Math.min(1 - zoomBox.w, d.origX + dx)),
+              y: Math.max(0, Math.min(1 - zoomBox.h, d.origY + dy)),
+            });
+          }}
+          onPointerUp={(e) => {
+            zoomBoxDragRef.current = null;
+            try {
+              if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                e.currentTarget.releasePointerCapture(e.pointerId);
+              }
+            } catch {
+              // Ignore
+            }
+          }}
+          title="드래그하여 확대 필기 영역 이동"
+        />
+      )}
 
       {/* PDF Hyperlinks Overlay */}
       {effectiveLinks.length > 0 && (

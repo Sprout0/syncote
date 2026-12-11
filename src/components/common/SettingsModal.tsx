@@ -1,4 +1,6 @@
-import { Cloud, X } from 'lucide-react';
+import { useState } from 'react';
+import { Cloud, PenTool, X } from 'lucide-react';
+import { isSPenSideButtonEraser } from '../../engine/gestures.ts';
 import { useAppStore } from '../../store/useAppStore.ts';
 import type { ThemeMode, ToolbarDock } from '../../types/schema.ts';
 
@@ -10,7 +12,25 @@ export function SettingsModal() {
     setToolbarDock,
     setPalmRejection,
     setPdfNightMode,
+    setShapeSnapEnabled,
   } = useAppStore();
+
+  const [penProbe, setPenProbe] = useState<{
+    pointerType: string;
+    button: number;
+    buttons: number;
+    eraserDetected: boolean;
+  } | null>(null);
+
+  const inspectPointer = (e: React.PointerEvent<HTMLDivElement>) => {
+    const native = e.nativeEvent;
+    setPenProbe({
+      pointerType: native.pointerType || 'unknown',
+      button: native.button,
+      buttons: native.buttons,
+      eraserDetected: isSPenSideButtonEraser(native),
+    });
+  };
 
   return (
     <div className="modal-backdrop" onClick={() => setSettingsOpen(false)}>
@@ -78,7 +98,7 @@ export function SettingsModal() {
           </div>
         </div>
 
-        <div className="tool-popover-row">
+        <label className="tool-popover-row" style={{ cursor: 'pointer' }}>
           <div>
             <div>PDF 야간 반전 모드</div>
             <div style={{ fontSize: 11.5, color: 'var(--text-muted)', fontWeight: 400 }}>
@@ -90,9 +110,9 @@ export function SettingsModal() {
             checked={settings.pdfNightMode}
             onChange={(e) => setPdfNightMode(e.target.checked)}
           />
-        </div>
+        </label>
 
-        <div className="tool-popover-row">
+        <label className="tool-popover-row" style={{ cursor: 'pointer' }}>
           <div>
             <div>펜 전용 모드 (팜 리젝션)</div>
             <div style={{ fontSize: 11.5, color: 'var(--text-muted)', fontWeight: 400 }}>
@@ -104,6 +124,56 @@ export function SettingsModal() {
             checked={settings.palmRejection}
             onChange={(e) => setPalmRejection(e.target.checked)}
           />
+        </label>
+
+        <label className="tool-popover-row" style={{ cursor: 'pointer' }}>
+          <div>
+            <div>도형 자동 보정</div>
+            <div style={{ fontSize: 11.5, color: 'var(--text-muted)', fontWeight: 400 }}>
+              직선·화살표·원·사각형·삼각형을 그린 뒤 끝에서 잠깐 멈추면 깔끔하게 보정합니다
+            </div>
+          </div>
+          <input
+            type="checkbox"
+            checked={settings.shapeSnapEnabled}
+            onChange={(e) => setShapeSnapEnabled(e.target.checked)}
+          />
+        </label>
+
+        {/* S Pen Side Button Signal Probe */}
+        <div
+          id="spen-signal-tester"
+          onContextMenu={(e) => e.preventDefault()}
+          onPointerDown={inspectPointer}
+          onPointerMove={(e) => {
+            if (e.buttons > 0 || e.pointerType === 'pen') inspectPointer(e);
+          }}
+          style={{
+            padding: '12px 14px',
+            borderRadius: 'var(--radius-md)',
+            background: 'var(--bg-surface-elevated)',
+            border: '1px dashed var(--border-strong)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '6px',
+            touchAction: 'none',
+            userSelect: 'none',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 650 }}>
+            <PenTool size={14} color="var(--accent)" />
+            S펜 지우개 버튼 테스트 영역
+          </div>
+          <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+            갤럭시 탭에서 S펜 측면 버튼을 누른 채 이 박스를 터치·드래그하면 신호가 표시됩니다.
+          </div>
+          <div style={{ fontSize: 12, fontFamily: 'monospace', color: 'var(--text-primary)' }}>
+            {penProbe
+              ? `type=${penProbe.pointerType} | btn=${penProbe.button} | btns=${penProbe.buttons} | ${
+                  penProbe.eraserDetected ? '지우개 감지됨 ✓' : '일반 펜/터치'
+                }`
+              : '여기를 터치하거나 S펜 버튼으로 눌러 테스트하세요'}
+          </div>
         </div>
 
         <div
@@ -127,12 +197,12 @@ export function SettingsModal() {
             }}
           >
             <Cloud size={15} color="var(--accent)" />
-            Google Drive 동기화 (Milestone 3 준비 완료)
+            Google Drive 동기화 (Milestone 3 예정)
           </div>
           <div style={{ fontSize: '12px', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-            현재 모든 노트와 필기는 브라우저 IndexedDB에 로컬 우선 저장되며, 페이지별
-            정규화 JSON(`Syncote/` 호환 스키마) 구조로 기록되어 추후 구글 드라이브
-            증분 동기화 및 캘린더 패널과 바로 연결됩니다.
+            현재 모든 노트·필기·텍스트·이미지·스티커·테이프는 브라우저 IndexedDB에
+            `Syncote/` 호환 구조로 저장되며, 다음 단계에서 구글 드라이브 증분 동기화 및
+            캘린더 패널이 연결됩니다.
           </div>
         </div>
 
