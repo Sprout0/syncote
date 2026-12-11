@@ -76,9 +76,11 @@ export async function loadAppSettings(): Promise<AppSettings> {
   const saved = row.value as Partial<AppSettings>;
   const rawAction = (saved as { sPenButtonAction?: string }).sPenButtonAction;
   const sPenButtonAction: SPenButtonAction =
-    rawAction === 'hover-toggle' || rawAction === 'hover-erase' || rawAction === 'off'
-      ? rawAction
-      : 'off';
+    rawAction === 'toggle' || rawAction === 'hover-toggle'
+      ? 'toggle'
+      : rawAction === 'contact-erase' || rawAction === 'hover-erase'
+        ? 'contact-erase'
+        : 'off';
   return {
     ...DEFAULT_SETTINGS,
     ...saved,

@@ -60,7 +60,7 @@ describe('dateDetect, S Pen barrel button & elements PDF export', () => {
     expect(isSPenHoverButtonSignal({ pointerType: 'mouse', buttons: 1, pressure: 0 })).toBe(false);
   });
 
-  it('drives S Pen hover state machine cleanly across off, hover-toggle, and hover-erase modes', () => {
+  it('drives S Pen hover state machine cleanly across off, toggle (rising-edge), and contact-erase modes', () => {
     // 1. Default 'off' mode always ignores hover signals
     let step = stepSPenHoverMove(
       createInitialSPenHoverState(),
@@ -70,41 +70,53 @@ describe('dateDetect, S Pen barrel button & elements PDF export', () => {
     );
     expect(step.action.kind).toBe('none');
 
-    // 2. 'hover-toggle': quick hover click toggles, movement never erases, contact does not erase
+    // 2. 'toggle': fires toggle-eraser on rising edge immediately, stays latched while held, re-arms on release
     let s = createInitialSPenHoverState();
     step = stepSPenHoverMove(
       s,
       { pointerType: 'pen', button: -1, buttons: 1, pressure: 0, clientX: 100, clientY: 100 },
-      'hover-toggle',
+      'toggle',
       1000,
     );
-    expect(step.action.kind).toBe('hover-armed');
+    expect(step.action.kind).toBe('toggle-eraser');
+    expect(step.nextState.active).toBe(true);
     s = step.nextState;
 
+    // Repeated move frames while button remains held do not re-trigger
     step = stepSPenHoverMove(
       s,
       { pointerType: 'pen', button: -1, buttons: 1, pressure: 0, clientX: 128, clientY: 100 },
-      'hover-toggle',
+      'toggle',
       1100,
     );
-    expect(step.action.kind).toBe('hover-armed');
+    expect(step.action.kind).toBe('none');
     s = step.nextState;
 
+    // Release re-arms cleanly
     step = stepSPenHoverMove(
       s,
       { pointerType: 'pen', button: -1, buttons: 0, pressure: 0, clientX: 128, clientY: 100 },
-      'hover-toggle',
+      'toggle',
       1150,
     );
-    expect(step.action.kind).toBe('toggle-eraser');
+    expect(step.action.kind).toBe('none');
     expect(step.nextState.active).toBe(false);
+
+    // Second press toggles back
+    step = stepSPenHoverMove(
+      step.nextState,
+      { pointerType: 'pen', button: -1, buttons: 1, pressure: 0, clientX: 128, clientY: 100 },
+      'toggle',
+      1250,
+    );
+    expect(step.action.kind).toBe('toggle-eraser');
 
     // Post-stroke cooldown suppresses stray hover signal within 120ms of pen-up
     const cooledState = { ...createInitialSPenHoverState(), lastPenUpTs: 1000 };
     step = stepSPenHoverMove(
       cooledState,
       { pointerType: 'pen', button: -1, buttons: 1, pressure: 0, clientX: 100, clientY: 100 },
-      'hover-toggle',
+      'toggle',
       1050,
     );
     expect(step.action.kind).toBe('none');
@@ -112,70 +124,85 @@ describe('dateDetect, S Pen barrel button & elements PDF export', () => {
     step = stepSPenHoverMove(
       cooledState,
       { pointerType: 'pen', button: -1, buttons: 1, pressure: 0, clientX: 100, clientY: 100 },
-      'hover-toggle',
+      'toggle',
       1200,
     );
-    expect(step.action.kind).toBe('hover-armed');
+    expect(step.action.kind).toBe('toggle-eraser');
 
-    // 3. 'hover-erase': starts erasing immediately on hover button, sweeps, and commits without toggling
+    // 3. 'contact-erase': hovering with button arms silently without erasing; only contact (pressure>0) erases
     s = createInitialSPenHoverState();
     step = stepSPenHoverMove(
       s,
       { pointerType: 'pen', button: -1, buttons: 1, pressure: 0, clientX: 100, clientY: 100 },
-      'hover-erase',
+      'contact-erase',
       2000,
+    );
+    expect(step.action.kind).toBe('none');
+    expect(step.nextState.active).toBe(true);
+    expect(step.nextState.erasing).toBe(false);
+    expect(step.nextState.armedUntil).toBeGreaterThan(2000);
+    s = step.nextState;
+
+    // Still hovering and sweeping in mid-air -> stays silent ('none'), never erases
+    step = stepSPenHoverMove(
+      s,
+      { pointerType: 'pen', button: -1, buttons: 1, pressure: 0, clientX: 140, clientY: 100 },
+      'contact-erase',
+      2060,
+    );
+    expect(step.action.kind).toBe('none');
+    expect(step.nextState.erasing).toBe(false);
+    s = step.nextState;
+
+    // Now contact screen (pressure > 0) while armed -> starts and moves erase
+    step = stepSPenHoverMove(
+      s,
+      { pointerType: 'pen', button: -1, buttons: 1, pressure: 0.4, clientX: 145, clientY: 100 },
+      'contact-erase',
+      2100,
     );
     expect(step.action.kind).toBe('erase-start');
     s = step.nextState;
 
     step = stepSPenHoverMove(
       s,
-      { pointerType: 'pen', button: -1, buttons: 1, pressure: 0, clientX: 120, clientY: 100 },
-      'hover-erase',
-      2060,
+      { pointerType: 'pen', button: -1, buttons: 1, pressure: 0.4, clientX: 165, clientY: 100 },
+      'contact-erase',
+      2140,
     );
     expect(step.action.kind).toBe('erase-move');
     s = step.nextState;
 
+    // Lift off screen back into hover while button still held -> commits erase-end while keeping armed
     step = stepSPenHoverMove(
       s,
-      { pointerType: 'pen', button: -1, buttons: 0, pressure: 0, clientX: 135, clientY: 100 },
-      'hover-erase',
-      2140,
+      { pointerType: 'pen', button: -1, buttons: 1, pressure: 0, clientX: 165, clientY: 100 },
+      'contact-erase',
+      2180,
     );
     expect(step.action).toEqual({ kind: 'erase-end', commit: true });
+    expect(step.nextState.active).toBe(true);
+    expect(step.nextState.erasing).toBe(false);
 
-    // Cooldown also applies to hover-erase right after pen-up
+    // Release button -> disarms cleanly
+    step = stepSPenHoverMove(
+      step.nextState,
+      { pointerType: 'pen', button: -1, buttons: 0, pressure: 0, clientX: 165, clientY: 100 },
+      'contact-erase',
+      2220,
+    );
+    expect(step.action.kind).toBe('none');
+    expect(step.nextState.active).toBe(false);
+    expect(step.nextState.armedUntil).toBe(0);
+
+    // Cooldown also applies right after pen-up
     step = stepSPenHoverMove(
       { ...createInitialSPenHoverState(), lastPenUpTs: 2500 },
       { pointerType: 'pen', button: -1, buttons: 1, pressure: 0, clientX: 50, clientY: 50 },
-      'hover-erase',
+      'contact-erase',
       2550,
     );
     expect(step.action.kind).toBe('none');
-
-    // 4. 'hover-erase' hover-to-glass contact transitions seamlessly through erase-move -> erase-end
-    s = createInitialSPenHoverState();
-    s = stepSPenHoverMove(
-      s,
-      { pointerType: 'pen', button: -1, buttons: 1, pressure: 0, clientX: 50, clientY: 50 },
-      'hover-erase',
-      3000,
-    ).nextState;
-    step = stepSPenHoverMove(
-      s,
-      { pointerType: 'pen', button: -1, buttons: 1, pressure: 0.4, clientX: 52, clientY: 50 },
-      'hover-erase',
-      3040,
-    );
-    expect(step.action.kind).toBe('erase-move');
-    step = stepSPenHoverMove(
-      step.nextState,
-      { pointerType: 'pen', button: -1, buttons: 0, pressure: 0, clientX: 52, clientY: 50 },
-      'hover-erase',
-      3100,
-    );
-    expect(step.action).toEqual({ kind: 'erase-end', commit: true });
   });
 
   it('exports template page containing text, vector sticker, and masking tape elements', async () => {

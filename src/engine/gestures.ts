@@ -8,11 +8,7 @@ export interface PointerSample {
 }
 
 export const SPEN_HOVER_COOLDOWN_AFTER_STROKE_MS = 120;
-export const SPEN_HOVER_ERASE_MOVE_PX = 14;
-export const SPEN_HOVER_ERASE_HOLD_MS = 380;
-export const SPEN_HOVER_CLICK_MAX_MS = 650;
-export const SPEN_HOVER_CLICK_MAX_MOVE_PX = 20;
-export const SPEN_HOVER_CONTACT_ARM_MS = 600;
+export const SPEN_HOVER_CONTACT_ARM_MS = 1200;
 
 export function isSPenSideButtonEraser(
   e: Pick<PointerEvent, 'pointerType' | 'button' | 'buttons'>,
@@ -59,12 +55,10 @@ export function createInitialSPenHoverState(): SPenHoverState {
 
 export type SPenHoverStepAction =
   | { kind: 'none' }
-  | { kind: 'hover-armed' }
   | { kind: 'erase-start' }
   | { kind: 'erase-move' }
   | { kind: 'erase-end'; commit: boolean }
-  | { kind: 'toggle-eraser' }
-  | { kind: 'clear-ring' };
+  | { kind: 'toggle-eraser' };
 
 export function stepSPenHoverMove(
   state: SPenHoverState,
@@ -83,7 +77,7 @@ export function stepSPenHoverMove(
       };
       return {
         nextState,
-        action: state.erasing ? { kind: 'erase-end', commit: true } : { kind: 'clear-ring' },
+        action: state.erasing ? { kind: 'erase-end', commit: true } : { kind: 'none' },
       };
     }
     return { nextState: state, action: { kind: 'none' } };
@@ -92,13 +86,72 @@ export function stepSPenHoverMove(
   const isHoverBtn =
     isSPenHoverButtonSignal(e) ||
     (e.pointerType === 'pen' && isSPenSideButtonEraser(e) && e.buttons > 0);
-  const isContinuedContact =
-    state.active &&
-    e.buttons > 0 &&
-    e.pressure > 0 &&
-    mode === 'hover-erase';
 
-  if (isHoverBtn || isContinuedContact) {
+  if (mode === 'toggle') {
+    if (isHoverBtn) {
+      if (!state.active) {
+        if (
+          state.lastPenUpTs > 0 &&
+          now - state.lastPenUpTs < SPEN_HOVER_COOLDOWN_AFTER_STROKE_MS &&
+          !isSPenSideButtonEraser(e)
+        ) {
+          return { nextState: state, action: { kind: 'none' } };
+        }
+        return {
+          nextState: {
+            ...state,
+            active: true,
+            startX: e.clientX,
+            startY: e.clientY,
+            startTime: now,
+            movedPx: 0,
+            erasing: false,
+            armedUntil: 0,
+          },
+          action: { kind: 'toggle-eraser' },
+        };
+      }
+      return { nextState: state, action: { kind: 'none' } };
+    }
+
+    if (state.active) {
+      return {
+        nextState: {
+          ...state,
+          active: false,
+          erasing: false,
+          armedUntil: 0,
+          movedPx: 0,
+        },
+        action: { kind: 'none' },
+      };
+    }
+    return { nextState: state, action: { kind: 'none' } };
+  }
+
+  // Mode: 'contact-erase' — hovering arms silently, only screen contact (pressure > 0) erases
+  if (state.active && e.buttons > 0 && e.pressure > 0) {
+    const armedUntil = now + SPEN_HOVER_CONTACT_ARM_MS;
+    if (!state.erasing) {
+      return {
+        nextState: { ...state, erasing: true, armedUntil },
+        action: { kind: 'erase-start' },
+      };
+    }
+    return {
+      nextState: { ...state, armedUntil },
+      action: { kind: 'erase-move' },
+    };
+  }
+
+  if (isHoverBtn && e.pressure === 0) {
+    const armedUntil = now + SPEN_HOVER_CONTACT_ARM_MS;
+    if (state.erasing) {
+      return {
+        nextState: { ...state, active: true, erasing: false, armedUntil },
+        action: { kind: 'erase-end', commit: true },
+      };
+    }
     if (!state.active) {
       if (
         state.lastPenUpTs > 0 &&
@@ -107,46 +160,23 @@ export function stepSPenHoverMove(
       ) {
         return { nextState: state, action: { kind: 'none' } };
       }
-      const erasing = mode === 'hover-erase';
-      const nextState: SPenHoverState = {
-        ...state,
-        active: true,
-        startX: e.clientX,
-        startY: e.clientY,
-        startTime: now,
-        movedPx: 0,
-        erasing,
-        armedUntil: erasing ? now + SPEN_HOVER_CONTACT_ARM_MS : 0,
-      };
       return {
-        nextState,
-        action: erasing ? { kind: 'erase-start' } : { kind: 'hover-armed' },
+        nextState: {
+          ...state,
+          active: true,
+          startX: e.clientX,
+          startY: e.clientY,
+          startTime: now,
+          movedPx: 0,
+          erasing: false,
+          armedUntil,
+        },
+        action: { kind: 'none' },
       };
     }
-
-    const movedPx = Math.max(
-      state.movedPx,
-      Math.hypot(e.clientX - state.startX, e.clientY - state.startY),
-    );
-    const armedUntil = mode === 'hover-erase' ? now + SPEN_HOVER_CONTACT_ARM_MS : 0;
-
-    if (mode === 'hover-erase') {
-      if (state.erasing) {
-        return {
-          nextState: { ...state, movedPx, armedUntil },
-          action: { kind: 'erase-move' },
-        };
-      }
-      return {
-        nextState: { ...state, movedPx, armedUntil, erasing: true },
-        action: { kind: 'erase-start' },
-      };
-    }
-
-    // Explicit 'hover-toggle' mode: never enters erase-start/move
     return {
-      nextState: { ...state, movedPx, armedUntil: 0 },
-      action: { kind: 'hover-armed' },
+      nextState: { ...state, armedUntil },
+      action: { kind: 'none' },
     };
   }
 
@@ -161,17 +191,10 @@ export function stepSPenHoverMove(
     armedUntil: 0,
     movedPx: 0,
   };
-
-  if (state.erasing) {
-    return { nextState, action: { kind: 'erase-end', commit: true } };
-  }
-
-  const elapsed = now - state.startTime;
-  if (mode === 'hover-toggle' && elapsed <= 900 && state.movedPx < 36) {
-    return { nextState, action: { kind: 'toggle-eraser' } };
-  }
-
-  return { nextState, action: { kind: 'clear-ring' } };
+  return {
+    nextState,
+    action: state.erasing ? { kind: 'erase-end', commit: true } : { kind: 'none' },
+  };
 }
 
 export function shouldAllowPointerForWriting(

@@ -532,7 +532,7 @@ export function PageCanvas({
     const now = performance.now();
     const hoverState = sPenHoverRef.current;
     const hoverArmed =
-      sPenButtonAction === 'hover-erase' &&
+      sPenButtonAction === 'contact-erase' &&
       native.pointerType === 'pen' &&
       (hoverState.active || now <= hoverState.armedUntil);
     const continuedHoverErase = hoverArmed && hoverState.erasing;
@@ -623,6 +623,7 @@ export function PageCanvas({
         eraseChangedRef.current = false;
       }
       runEraserAt(firstPt.x, firstPt.y);
+      drawEraserCursor(e.clientX - rect.left, e.clientY - rect.top, true);
       return;
     }
 
@@ -700,10 +701,7 @@ export function PageCanvas({
         );
         sPenHoverRef.current = nextState;
 
-        if (action.kind === 'hover-armed') {
-          const rect = canvas.getBoundingClientRect();
-          drawEraserCursor(e.clientX - rect.left, e.clientY - rect.top, false);
-        } else if (action.kind === 'erase-start') {
+        if (action.kind === 'erase-start') {
           workingStrokesRef.current = strokes.slice();
           eraseChangedRef.current = false;
           const rect = canvas.getBoundingClientRect();
@@ -742,8 +740,6 @@ export function PageCanvas({
         } else if (action.kind === 'toggle-eraser') {
           drawLiveStroke(null);
           onToggleSPenEraser();
-        } else if (action.kind === 'clear-ring') {
-          drawLiveStroke(null);
         }
       }
       return;
@@ -791,6 +787,7 @@ export function PageCanvas({
         );
         runEraserAt(pt.x, pt.y);
       }
+      drawEraserCursor(e.clientX - rect.left, e.clientY - rect.top, true);
       return;
     }
 
@@ -879,11 +876,6 @@ export function PageCanvas({
             redrawWorkingStrokesPreview(strokes);
           }
           eraseChangedRef.current = false;
-        } else if (action.kind === 'toggle-eraser' && !cancelled) {
-          drawLiveStroke(null);
-          onToggleSPenEraser();
-        } else if (action.kind !== 'none') {
-          drawLiveStroke(null);
         }
       }
       return;
@@ -927,6 +919,7 @@ export function PageCanvas({
     }
 
     if (mode === 'erase') {
+      drawLiveStroke(null);
       if (eraseChangedRef.current) {
         onEraseStrokes(pageRef.pageId, workingStrokesRef.current);
       }

@@ -133,7 +133,7 @@ export interface AppState {
 
   // Tooling & settings
   activeTool: ActiveTool;
-  lastNonEraserTool: ActiveTool;
+  lastPenTool: PenKind;
   settings: AppSettings;
 
   // Actions
@@ -279,6 +279,17 @@ function updateSettingsAndPersist(
   void saveAppSettings(next);
 }
 
+const PEN_TOOL_LABELS: Record<PenKind, string> = {
+  fountain: '만년필',
+  ballpoint: '볼펜',
+  brush: '브러시',
+  highlighter: '형광펜',
+};
+
+function isPenKind(t: ActiveTool): t is PenKind {
+  return t === 'fountain' || t === 'ballpoint' || t === 'brush' || t === 'highlighter';
+}
+
 const DEFAULT_ZOOM_BOX: ZoomBox = { x: 0.08, y: 0.16, w: 0.34, h: 0.14 };
 
 export const useAppStore = create<AppState>((set, get) => ({
@@ -315,7 +326,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   recropTarget: null,
 
   activeTool: 'fountain',
-  lastNonEraserTool: 'fountain',
+  lastPenTool: 'fountain',
   settings: DEFAULT_SETTINGS,
 
   initApp: async () => {
@@ -1057,10 +1068,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   setActiveTool: (activeTool) =>
     set((s) => ({
       activeTool,
-      lastNonEraserTool:
-        activeTool !== 'eraser' && activeTool !== 'hand'
-          ? activeTool
-          : s.lastNonEraserTool,
+      lastPenTool: isPenKind(activeTool) ? activeTool : s.lastPenTool,
       readOnlyMode: false,
       lassoSelection: activeTool === 'lasso' ? s.lassoSelection : null,
       editingTextId: activeTool === 'text' ? s.editingTextId : null,
@@ -1069,15 +1077,15 @@ export const useAppStore = create<AppState>((set, get) => ({
   toggleEraserWithSPen: () => {
     const curr = get().activeTool;
     if (curr === 'eraser') {
-      const target = get().lastNonEraserTool || 'fountain';
+      const target = get().lastPenTool || 'fountain';
       get().setActiveTool(target);
-      get().showToast('S펜 버튼: 펜 모드로 전환');
+      get().showToast(`S펜 버튼: ${PEN_TOOL_LABELS[target]}(으)로 전환`);
     } else {
-      if (curr !== 'hand') {
-        set({ lastNonEraserTool: curr });
+      if (isPenKind(curr)) {
+        set({ lastPenTool: curr });
       }
       get().setActiveTool('eraser');
-      get().showToast('S펜 버튼: 지우개 모드로 전환');
+      get().showToast('S펜 버튼: 지우개로 전환');
     }
   },
 
@@ -1136,7 +1144,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   applyPenFavorite: (fav) => {
-    set({ activeTool: fav.tool, lastNonEraserTool: fav.tool, readOnlyMode: false });
+    set({ activeTool: fav.tool, lastPenTool: fav.tool, readOnlyMode: false });
     updateSettingsAndPersist(get, set, (prev) => ({
       ...prev,
       straightLineHighlighter:

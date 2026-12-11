@@ -15,7 +15,7 @@ import {
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-function createCanvas2dStub(): CanvasRenderingContext2D {
+function createCanvas2dStub(arcSpy?: ReturnType<typeof vi.fn>): CanvasRenderingContext2D {
   const noop = () => undefined;
   const stub = new Proxy(
     {
@@ -27,6 +27,7 @@ function createCanvas2dStub(): CanvasRenderingContext2D {
       lineJoin: 'round',
       globalAlpha: 1,
       globalCompositeOperation: 'source-over',
+      arc: arcSpy ?? noop,
     } as Record<string, unknown>,
     {
       get(target, prop) {
@@ -144,19 +145,24 @@ function renderPageCanvasElement(
 describe('S Pen Settings diagnostics and PageCanvas/EditorView pointer integration', () => {
   let container: HTMLDivElement;
   let root: Root;
+  let arcSpy: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
+    arcSpy = vi.fn();
 
     useAppStore.setState({
       settings: { ...DEFAULT_SETTINGS },
       activeTool: 'fountain',
+      lastPenTool: 'fountain',
       readOnlyMode: false,
     });
 
-    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => createCanvas2dStub());
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() =>
+      createCanvas2dStub(arcSpy),
+    );
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
       () =>
         ({
@@ -181,15 +187,17 @@ describe('S Pen Settings diagnostics and PageCanvas/EditorView pointer integrati
     vi.restoreAllMocks();
   });
 
-  it('SettingsModal defaults S Pen action to off and preserves pointerdown button in #spen-signal-tester', () => {
+  it('SettingsModal defaults S Pen action to off, shows updated labels, and preserves pointerdown button', () => {
     act(() => {
       root.render(<SettingsModal />);
     });
 
     const selector = container.querySelector('#spen-action-selector');
     expect(selector).not.toBeNull();
-    const buttons = selector?.querySelectorAll('button');
-    expect(buttons?.length).toBe(3);
+    const buttons = Array.from(selector?.querySelectorAll('button') ?? []).map(
+      (b) => b.textContent,
+    );
+    expect(buttons).toEqual(['끄기', '지우개 전환', '누른 채 지우기']);
     const activeBtn = selector?.querySelector('.segmented-btn.is-active');
     expect(activeBtn?.textContent).toBe('끄기');
 
@@ -233,6 +241,18 @@ describe('S Pen Settings diagnostics and PageCanvas/EditorView pointer integrati
     expect(lastDownEl?.textContent).toContain('마지막 누름(down): btn=0');
     expect(container.querySelector('#spen-probe-live')?.textContent).toContain('btn=-1');
     expect(container.querySelector('#spen-probe-log')?.textContent).toContain('down');
+  });
+
+  it('toggleEraserWithSPen strictly alternates between eraser and most recent PenKind', () => {
+    const store = useAppStore.getState();
+    store.setActiveTool('ballpoint');
+    store.setActiveTool('lasso');
+
+    store.toggleEraserWithSPen();
+    expect(useAppStore.getState().activeTool).toBe('eraser');
+
+    store.toggleEraserWithSPen();
+    expect(useAppStore.getState().activeTool).toBe('ballpoint');
   });
 
   it('PageCanvas protects active S Pen stroke from palm/finger touch interruption', () => {
@@ -302,7 +322,7 @@ describe('S Pen Settings diagnostics and PageCanvas/EditorView pointer integrati
     expect(committedStroke.points.length).toBeGreaterThanOrEqual(3);
   });
 
-  it('PageCanvas ignores hover buttons when off and toggles cleanly when hover-toggle is selected', () => {
+  it('PageCanvas ignores hover buttons when off and toggles on press without drawing any hover ring in toggle mode', () => {
     const toggleSpy = vi.fn();
     const eraseSpy = vi.fn();
     const existingStroke: Stroke = {
@@ -346,36 +366,28 @@ describe('S Pen Settings diagnostics and PageCanvas/EditorView pointer integrati
         pointerId: 1,
         pointerType: 'pen',
         button: -1,
-        buttons: 1,
-        pressure: 0,
-        clientX: 200,
-        clientY: 150,
-      });
-      nowVal = 1200;
-      dispatchPointer(liveCanvas, 'pointermove', {
-        pointerId: 1,
-        pointerType: 'pen',
-        button: -1,
         buttons: 0,
         pressure: 0,
-        clientX: 200,
+        clientX: 160,
         clientY: 150,
       });
     });
 
     expect(toggleSpy).not.toHaveBeenCalled();
     expect(eraseSpy).not.toHaveBeenCalled();
+    expect(arcSpy).not.toHaveBeenCalled();
 
-    // 2. Explicit 'hover-toggle' toggles on quick click and never erases
+    // 2. 'toggle' toggles immediately on rising edge without drawing a hover circle
     act(() => {
       renderPageCanvasElement(root, {
         strokes: [existingStroke],
-        sPenButtonAction: 'hover-toggle',
+        sPenButtonAction: 'toggle',
         onToggleSPenEraser: toggleSpy,
         onEraseStrokes: eraseSpy,
       });
     });
 
+    arcSpy.mockClear();
     nowVal = 2000;
     act(() => {
       dispatchPointer(liveCanvas, 'pointermove', {
@@ -387,23 +399,51 @@ describe('S Pen Settings diagnostics and PageCanvas/EditorView pointer integrati
         clientX: 200,
         clientY: 150,
       });
-      nowVal = 2150;
+      nowVal = 2060;
+      dispatchPointer(liveCanvas, 'pointermove', {
+        pointerId: 1,
+        pointerType: 'pen',
+        button: -1,
+        buttons: 1,
+        pressure: 0,
+        clientX: 220,
+        clientY: 150,
+      });
+    });
+
+    expect(toggleSpy).toHaveBeenCalledTimes(1);
+    expect(eraseSpy).not.toHaveBeenCalled();
+    expect(arcSpy).not.toHaveBeenCalled();
+
+    // Release re-arms, next press toggles again
+    act(() => {
+      nowVal = 2120;
       dispatchPointer(liveCanvas, 'pointermove', {
         pointerId: 1,
         pointerType: 'pen',
         button: -1,
         buttons: 0,
         pressure: 0,
-        clientX: 202,
-        clientY: 151,
+        clientX: 220,
+        clientY: 150,
+      });
+      nowVal = 2200;
+      dispatchPointer(liveCanvas, 'pointermove', {
+        pointerId: 1,
+        pointerType: 'pen',
+        button: -1,
+        buttons: 1,
+        pressure: 0,
+        clientX: 220,
+        clientY: 150,
       });
     });
 
-    expect(toggleSpy).toHaveBeenCalledTimes(1);
-    expect(eraseSpy).not.toHaveBeenCalled();
+    expect(toggleSpy).toHaveBeenCalledTimes(2);
+    expect(arcSpy).not.toHaveBeenCalled();
   });
 
-  it('PageCanvas supports S Pen hover-erase sweep and hover-to-contact erase bridge', () => {
+  it('PageCanvas contact-erase never erases or draws a circle while hovering, and only erases on glass contact', () => {
     const existingStroke: Stroke = {
       id: 'stk_target',
       tool: 'fountain',
@@ -428,15 +468,16 @@ describe('S Pen Settings diagnostics and PageCanvas/EditorView pointer integrati
         strokes: [existingStroke],
         eraserMode: 'stroke',
         eraserSize: 24,
-        sPenButtonAction: 'hover-erase',
+        sPenButtonAction: 'contact-erase',
         onEraseStrokes: eraseSpy,
         onCommitStroke: commitSpy,
       });
     });
 
     const liveCanvas = container.querySelector('.page-layer-active')!;
+    arcSpy.mockClear();
 
-    // 1. Hover drag erase across y=240 (0.4 * 600)
+    // 1. Hovering across stroke with button held (pressure=0) must NOT erase and must NOT draw hover circle
     act(() => {
       dispatchPointer(liveCanvas, 'pointermove', {
         pointerId: 1,
@@ -467,37 +508,14 @@ describe('S Pen Settings diagnostics and PageCanvas/EditorView pointer integrati
         clientX: 220,
         clientY: 240,
       });
-      nowVal = 2120;
-      dispatchPointer(liveCanvas, 'pointermove', {
-        pointerId: 1,
-        pointerType: 'pen',
-        button: -1,
-        buttons: 0,
-        pressure: 0,
-        clientX: 220,
-        clientY: 240,
-      });
     });
 
-    expect(eraseSpy).toHaveBeenCalledTimes(1);
-    expect(eraseSpy).toHaveBeenLastCalledWith('pg_spen_test', []);
+    expect(eraseSpy).not.toHaveBeenCalled();
+    expect(arcSpy).not.toHaveBeenCalled();
 
-    // 2. Hover-to-contact bridge: hover button frame -> touch down on glass
-    eraseSpy.mockClear();
-    commitSpy.mockClear();
-    nowVal = 3000;
-
+    // 2. Touching down on the glass while button armed (contact-erase) DOES erase & show active ring during contact
     act(() => {
-      dispatchPointer(liveCanvas, 'pointermove', {
-        pointerId: 1,
-        pointerType: 'pen',
-        button: -1,
-        buttons: 1,
-        pressure: 0,
-        clientX: 160,
-        clientY: 240,
-      });
-      nowVal = 3040;
+      nowVal = 2120;
       dispatchPointer(liveCanvas, 'pointerdown', {
         pointerId: 1,
         pointerType: 'pen',
@@ -507,7 +525,7 @@ describe('S Pen Settings diagnostics and PageCanvas/EditorView pointer integrati
         clientX: 160,
         clientY: 240,
       });
-      nowVal = 3090;
+      nowVal = 2160;
       dispatchPointer(liveCanvas, 'pointerup', {
         pointerId: 1,
         pointerType: 'pen',
@@ -521,7 +539,60 @@ describe('S Pen Settings diagnostics and PageCanvas/EditorView pointer integrati
 
     expect(eraseSpy).toHaveBeenCalledTimes(1);
     expect(eraseSpy).toHaveBeenLastCalledWith('pg_spen_test', []);
+    expect(arcSpy).toHaveBeenCalled();
     expect(commitSpy).not.toHaveBeenCalled();
+
+    // 3. Releasing button in hover disarms cleanly so subsequent touch down writes a normal stroke
+    eraseSpy.mockClear();
+    commitSpy.mockClear();
+    arcSpy.mockClear();
+    nowVal = 3000;
+
+    act(() => {
+      dispatchPointer(liveCanvas, 'pointermove', {
+        pointerId: 1,
+        pointerType: 'pen',
+        button: -1,
+        buttons: 1,
+        pressure: 0,
+        clientX: 120,
+        clientY: 200,
+      });
+      nowVal = 3040;
+      dispatchPointer(liveCanvas, 'pointermove', {
+        pointerId: 1,
+        pointerType: 'pen',
+        button: -1,
+        buttons: 0,
+        pressure: 0,
+        clientX: 120,
+        clientY: 200,
+      });
+      nowVal = 3090;
+      dispatchPointer(liveCanvas, 'pointerdown', {
+        pointerId: 1,
+        pointerType: 'pen',
+        button: 0,
+        buttons: 1,
+        pressure: 0.5,
+        clientX: 120,
+        clientY: 200,
+      });
+      nowVal = 3130;
+      dispatchPointer(liveCanvas, 'pointerup', {
+        pointerId: 1,
+        pointerType: 'pen',
+        button: 0,
+        buttons: 0,
+        pressure: 0,
+        clientX: 120,
+        clientY: 200,
+      });
+    });
+
+    expect(eraseSpy).not.toHaveBeenCalled();
+    expect(commitSpy).toHaveBeenCalledTimes(1);
+    expect(arcSpy).not.toHaveBeenCalled();
   });
 
   it('EditorView never scrolls viewport on S Pen drag or resting palm while pen hovers, yet pans on 1-finger touch', () => {
@@ -548,6 +619,7 @@ describe('S Pen Settings diagnostics and PageCanvas/EditorView pointer integrati
     useAppStore.setState({
       settings: { ...DEFAULT_SETTINGS, palmRejection: true, sPenButtonAction: 'off' },
       activeTool: 'fountain',
+      lastPenTool: 'fountain',
       readOnlyMode: false,
       notebooks: [notebook],
       activeNotebookId: notebook.id,

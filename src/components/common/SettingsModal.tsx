@@ -218,8 +218,8 @@ export function SettingsModal() {
             {(
               [
                 { value: 'off', label: '끄기' },
-                { value: 'hover-toggle', label: '호버 딸깍' },
-                { value: 'hover-erase', label: '호버 지우기' },
+                { value: 'toggle', label: '지우개 전환' },
+                { value: 'contact-erase', label: '누른 채 지우기' },
               ] as { value: SPenButtonAction; label: string }[]
             ).map((opt) => (
               <button
@@ -234,7 +234,7 @@ export function SettingsModal() {
             ))}
           </div>
           <div style={{ fontSize: 11.5, color: 'var(--text-muted)', lineHeight: 1.45 }}>
-            기본값은 '끄기'로 호버 중 버튼이 눌려도 지우개가 오작동하지 않습니다. 웹에서 S펜 버튼으로 전환하려면 '호버 딸깍'을 선택하세요. (갤럭시 탭 '설정 → 유용한 기능 → S펜'의 에어 액션/빠른 노트 단축키와 충돌할 수 있습니다.)
+            끄기(기본): 호버 버튼 무시 · 지우개 전환: 버튼 누를 때마다 지우개↔최근 펜 전환 · 누른 채 지우기: 버튼을 누른 상태에서 펜촉을 화면에 대고 문질러 지우기 (삼성 '에어 액션/빠른 노트'와 충돌 시 기기 S펜 설정에서 해제 가능)
           </div>
         </div>
 

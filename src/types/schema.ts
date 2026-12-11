@@ -19,7 +19,7 @@ export type ActiveTool =
 export type TextFontFamily = 'sans' | 'serif' | 'mono';
 export type TextAlign = 'left' | 'center' | 'right';
 export type TapePattern = 'solid' | 'stripe' | 'dot' | 'study';
-export type SPenButtonAction = 'off' | 'hover-toggle' | 'hover-erase';
+export type SPenButtonAction = 'off' | 'toggle' | 'contact-erase';
 
 export interface Folder {
   id: string;
