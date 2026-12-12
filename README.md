@@ -74,6 +74,20 @@ Syncote/
 
 ---
 
-## 로드맵
+## Google Drive & Calendar 동기화 설정 방법
 
-- **Milestone 3**: Google Drive(`Syncote/`) 페이지 단위 자동 증분 동기화, 오프라인 충돌 병합, 접이식 Google Calendar 사이드 패널 연동
+Syncote는 별도 백엔드 없이 브라우저(Google Identity Services OAuth)에서 직접 본인의 Google Drive(`Syncote/` 폴더) 및 Google Calendar와 동기화됩니다.
+
+1. [Google Cloud Console](https://console.cloud.google.com/)에서 프로젝트를 선택/생성한 뒤 **Google Drive API**와 **Google Calendar API**를 사용 설정합니다.
+2. **OAuth 동의 화면**을 구성하고, 테스트 단계일 경우 본인 Google 계정을 테스트 사용자에 추가합니다. (`drive.file`, `calendar.events` 범위 사용)
+3. **사용자 인증 정보 → OAuth 클라이언트 ID 만들기 → 웹 애플리케이션**을 선택하고 **승인된 자바스크립트 원본(Authorized JavaScript origins)**에 아래 주소를 추가합니다:
+   - `https://sprout0.github.io` (GitHub Pages 배포용)
+   - `http://localhost:5173` (로컬 개발용)
+4. 발급된 클라이언트 ID를 앱 내 **환경설정 → Google Drive & Calendar 동기화** 입력란에 붙여넣거나, GitHub 저장소 **Settings → Secrets and variables → Actions → Variables**에 `VITE_GOOGLE_CLIENT_ID` 변수로 등록하면 빌드 시 기본값으로 포함됩니다.
+
+---
+
+## 주요 구현 현황
+
+- **Milestone 3 (구현 완료)**: Google Drive(`Syncote/`) 페이지 단위 자동 증분 동기화, 오프라인 dirty queue 및 충돌 병합(`conflictMerge`), 접이식 Google Calendar 사이드 패널(일정 조회/추가/삭제/페이지 체크리스트 삽입)
+

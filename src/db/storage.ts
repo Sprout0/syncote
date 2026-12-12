@@ -11,6 +11,8 @@ import {
   type SPenButtonAction,
   type StickerItem,
   type Stroke,
+  type SyncQueueItem,
+  type SyncTombstones,
   type ViewMode,
 } from '../types/schema.ts';
 import { inspectPdfBlob, releasePdfDocument } from '../engine/pdfLoader.ts';
@@ -33,6 +35,20 @@ export interface SettingsRecord {
   value: unknown;
 }
 
+export interface SyncMetaRecord {
+  key: string;
+  value: unknown;
+}
+
+export function createEmptyTombstones(): SyncTombstones {
+  return {
+    folders: {},
+    notebooks: {},
+    pages: {},
+    stickers: {},
+  };
+}
+
 class SyncoteDatabase extends Dexie {
   folders!: Table<Folder, string>;
   notebooks!: Table<NotebookMeta, string>;
@@ -40,6 +56,8 @@ class SyncoteDatabase extends Dexie {
   pdfBlobs!: Table<PdfBlobRecord, string>;
   settings!: Table<SettingsRecord, string>;
   stickers!: Table<StickerItem, string>;
+  syncQueue!: Table<SyncQueueItem, string>;
+  syncMeta!: Table<SyncMetaRecord, string>;
 
   constructor() {
     super('syncote_db_v1');
@@ -58,6 +76,16 @@ class SyncoteDatabase extends Dexie {
       settings: 'key',
       stickers: 'id, category, createdAt',
     });
+    this.version(3).stores({
+      folders: 'id, parentId, updatedAt',
+      notebooks: 'id, folderId, isPrimaryDiary, favorite, updatedAt',
+      pages: 'pageId, notebookId, updatedAt',
+      pdfBlobs: 'notebookId',
+      settings: 'key',
+      stickers: 'id, category, createdAt',
+      syncQueue: 'id, entityType, entityId, updatedAt',
+      syncMeta: 'key',
+    });
     this.on('versionchange', () => {
       this.close();
     });
@@ -67,6 +95,139 @@ class SyncoteDatabase extends Dexie {
 export const db = new SyncoteDatabase();
 
 const SETTINGS_KEY = 'app_settings_v1';
+const TOMBSTONES_META_KEY = 'tombstones';
+
+function indexQueueOp(now: number): SyncQueueItem {
+  return { id: 'index', entityType: 'index', entityId: 'index', updatedAt: now };
+}
+
+function notebookMetaQueueOp(notebookId: string, now: number): SyncQueueItem {
+  return {
+    id: `notebook-meta:${notebookId}`,
+    entityType: 'notebook-meta',
+    entityId: notebookId,
+    notebookId,
+    updatedAt: now,
+  };
+}
+
+function notebookPdfQueueOp(notebookId: string, now: number): SyncQueueItem {
+  return {
+    id: `notebook-pdf:${notebookId}`,
+    entityType: 'notebook-pdf',
+    entityId: notebookId,
+    notebookId,
+    updatedAt: now,
+  };
+}
+
+function notebookDeleteQueueOp(notebookId: string, now: number): SyncQueueItem {
+  return {
+    id: `notebook-delete:${notebookId}`,
+    entityType: 'notebook-delete',
+    entityId: notebookId,
+    notebookId,
+    updatedAt: now,
+  };
+}
+
+function pageQueueOp(notebookId: string, pageId: string, now: number): SyncQueueItem {
+  return {
+    id: `page:${notebookId}:${pageId}`,
+    entityType: 'page',
+    entityId: pageId,
+    notebookId,
+    updatedAt: now,
+  };
+}
+
+function pageDeleteQueueOp(notebookId: string, pageId: string, now: number): SyncQueueItem {
+  return {
+    id: `page-delete:${notebookId}:${pageId}`,
+    entityType: 'page-delete',
+    entityId: pageId,
+    notebookId,
+    updatedAt: now,
+  };
+}
+
+function stickerQueueOp(stickerId: string, now: number): SyncQueueItem {
+  return {
+    id: `sticker:${stickerId}`,
+    entityType: 'sticker',
+    entityId: stickerId,
+    updatedAt: now,
+  };
+}
+
+function stickerDeleteQueueOp(stickerId: string, now: number): SyncQueueItem {
+  return {
+    id: `sticker-delete:${stickerId}`,
+    entityType: 'sticker-delete',
+    entityId: stickerId,
+    updatedAt: now,
+  };
+}
+
+async function loadTombstonesInCurrentTx(): Promise<SyncTombstones> {
+  const row = await db.syncMeta.get(TOMBSTONES_META_KEY);
+  const val = row?.value as Partial<SyncTombstones> | undefined;
+  return {
+    folders: val?.folders ?? {},
+    notebooks: val?.notebooks ?? {},
+    pages: val?.pages ?? {},
+    stickers: val?.stickers ?? {},
+  };
+}
+
+export async function enqueueSyncOp(item: SyncQueueItem): Promise<void> {
+  await db.syncQueue.put(item);
+}
+
+export async function listSyncQueue(): Promise<SyncQueueItem[]> {
+  return db.syncQueue.orderBy('updatedAt').toArray();
+}
+
+export async function countSyncQueue(): Promise<number> {
+  return db.syncQueue.count();
+}
+
+export async function removeSyncQueueItems(ids: string[]): Promise<void> {
+  if (ids.length === 0) return;
+  await db.syncQueue.bulkDelete(ids);
+}
+
+export async function clearSyncQueue(): Promise<void> {
+  await db.syncQueue.clear();
+}
+
+export async function getSyncMeta<T>(key: string): Promise<T | undefined> {
+  const row = await db.syncMeta.get(key);
+  return row?.value as T | undefined;
+}
+
+export async function setSyncMeta<T>(key: string, value: T): Promise<void> {
+  await db.syncMeta.put({ key, value });
+}
+
+export async function deleteSyncMeta(key: string): Promise<void> {
+  await db.syncMeta.delete(key);
+}
+
+export async function clearAllSyncState(): Promise<void> {
+  await db.transaction('rw', db.syncQueue, db.syncMeta, async () => {
+    await db.syncQueue.clear();
+    await db.syncMeta.clear();
+  });
+}
+
+export async function loadSyncTombstones(): Promise<SyncTombstones> {
+  return loadTombstonesInCurrentTx();
+}
+
+export async function saveSyncTombstones(tombstones: SyncTombstones): Promise<void> {
+  await db.syncMeta.put({ key: TOMBSTONES_META_KEY, value: tombstones });
+}
 
 export async function loadAppSettings(): Promise<AppSettings> {
   const row = await db.settings.get(SETTINGS_KEY);
@@ -87,6 +248,14 @@ export async function loadAppSettings(): Promise<AppSettings> {
     ...DEFAULT_SETTINGS,
     ...saved,
     sPenButtonAction,
+    googleClientId:
+      typeof saved.googleClientId === 'string'
+        ? saved.googleClientId
+        : DEFAULT_SETTINGS.googleClientId,
+    autoSyncEnabled:
+      typeof saved.autoSyncEnabled === 'boolean'
+        ? saved.autoSyncEnabled
+        : DEFAULT_SETTINGS.autoSyncEnabled,
     textDefaults: {
       ...DEFAULT_SETTINGS.textDefaults,
       ...(saved.textDefaults ?? {}),
@@ -118,13 +287,33 @@ export async function listStickers(): Promise<StickerItem[]> {
   return [...custom, ...DEFAULT_STICKERS];
 }
 
+export async function listAllCustomStickers(): Promise<StickerItem[]> {
+  const builtinIds = new Set(DEFAULT_STICKERS.map((s) => s.id));
+  const rows = await db.stickers.orderBy('createdAt').reverse().toArray();
+  return rows.filter((s) => !builtinIds.has(s.id));
+}
+
 export async function addSticker(item: StickerItem): Promise<StickerItem> {
-  await db.stickers.put(item);
+  const now = Date.now();
+  await db.transaction('rw', db.stickers, db.syncQueue, async () => {
+    await db.stickers.put(item);
+    await db.syncQueue.bulkPut([stickerQueueOp(item.id, now), indexQueueOp(now)]);
+  });
   return item;
 }
 
 export async function deleteSticker(id: string): Promise<void> {
-  await db.stickers.delete(id);
+  const now = Date.now();
+  await db.transaction('rw', db.stickers, db.syncQueue, db.syncMeta, async () => {
+    await db.stickers.delete(id);
+    if (!id.startsWith('stk_builtin_')) {
+      const tombstones = await loadTombstonesInCurrentTx();
+      tombstones.stickers[id] = now;
+      await db.syncMeta.put({ key: TOMBSTONES_META_KEY, value: tombstones });
+      await db.syncQueue.delete(`sticker:${id}`);
+      await db.syncQueue.bulkPut([stickerDeleteQueueOp(id, now), indexQueueOp(now)]);
+    }
+  });
 }
 
 export async function listFolders(): Promise<Folder[]> {
@@ -133,6 +322,10 @@ export async function listFolders(): Promise<Folder[]> {
 
 export async function listNotebooks(): Promise<NotebookMeta[]> {
   return db.notebooks.orderBy('updatedAt').reverse().toArray();
+}
+
+export async function getNotebookMeta(notebookId: string): Promise<NotebookMeta | undefined> {
+  return db.notebooks.get(notebookId);
 }
 
 export async function createFolder(name: string, parentId: string | null = null): Promise<Folder> {
@@ -144,20 +337,36 @@ export async function createFolder(name: string, parentId: string | null = null)
     createdAt: now,
     updatedAt: now,
   };
-  await db.folders.put(folder);
+  await db.transaction('rw', db.folders, db.syncQueue, async () => {
+    await db.folders.put(folder);
+    await db.syncQueue.put(indexQueueOp(now));
+  });
   return folder;
 }
 
 export async function renameFolder(folderId: string, name: string): Promise<void> {
   const trimmed = name.trim();
   if (!trimmed) return;
-  await db.folders.update(folderId, { name: trimmed, updatedAt: Date.now() });
+  const now = Date.now();
+  await db.transaction('rw', db.folders, db.syncQueue, async () => {
+    await db.folders.update(folderId, { name: trimmed, updatedAt: now });
+    await db.syncQueue.put(indexQueueOp(now));
+  });
 }
 
 export async function deleteFolder(folderId: string): Promise<void> {
-  await db.transaction('rw', db.folders, db.notebooks, async () => {
-    await db.notebooks.where('folderId').equals(folderId).modify({ folderId: null });
+  const now = Date.now();
+  await db.transaction('rw', db.folders, db.notebooks, db.syncQueue, db.syncMeta, async () => {
+    const affected = await db.notebooks.where('folderId').equals(folderId).toArray();
+    for (const nb of affected) {
+      await db.notebooks.update(nb.id, { folderId: null, updatedAt: now });
+      await db.syncQueue.put(notebookMetaQueueOp(nb.id, now));
+    }
     await db.folders.delete(folderId);
+    const tombstones = await loadTombstonesInCurrentTx();
+    tombstones.folders[folderId] = now;
+    await db.syncMeta.put({ key: TOMBSTONES_META_KEY, value: tombstones });
+    await db.syncQueue.put(indexQueueOp(now));
   });
 }
 
@@ -200,9 +409,14 @@ export async function createTemplateNotebook(params: {
     elements: [],
   };
 
-  await db.transaction('rw', db.notebooks, db.pages, async () => {
+  await db.transaction('rw', db.notebooks, db.pages, db.syncQueue, async () => {
     await db.notebooks.put(notebook);
     await db.pages.put(pageData);
+    await db.syncQueue.bulkPut([
+      notebookMetaQueueOp(notebookId, now),
+      pageQueueOp(notebookId, firstPage.pageId, now),
+      indexQueueOp(now),
+    ]);
   });
 
   return notebook;
@@ -270,13 +484,18 @@ export async function importPdfNotebook(params: {
     updatedAt: now,
   };
 
-  await db.transaction('rw', db.notebooks, db.pdfBlobs, async () => {
+  await db.transaction('rw', db.notebooks, db.pdfBlobs, db.syncQueue, async () => {
     await db.notebooks.put(notebook);
     await db.pdfBlobs.put({
       notebookId,
       blob: params.blob,
       updatedAt: now,
     });
+    await db.syncQueue.bulkPut([
+      notebookMetaQueueOp(notebookId, now),
+      notebookPdfQueueOp(notebookId, now),
+      indexQueueOp(now),
+    ]);
   });
 
   return notebook;
@@ -318,6 +537,14 @@ export async function loadNotebookPages(notebookId: string): Promise<Map<string,
   return map;
 }
 
+export async function listAllPagesForNotebook(notebookId: string): Promise<PageData[]> {
+  const rows = await db.pages.where('notebookId').equals(notebookId).toArray();
+  return rows.map((row) => ({
+    ...row,
+    elements: Array.isArray(row.elements) ? row.elements : [],
+  }));
+}
+
 export async function savePageData(
   notebookId: string,
   pageId: string,
@@ -335,9 +562,13 @@ export async function savePageData(
     strokes,
     elements,
   };
-  await db.transaction('rw', db.pages, db.notebooks, async () => {
+  await db.transaction('rw', db.pages, db.notebooks, db.syncQueue, async () => {
     await db.pages.put(nextData);
     await db.notebooks.update(notebookId, { updatedAt: now });
+    await db.syncQueue.bulkPut([
+      pageQueueOp(notebookId, pageId, now),
+      indexQueueOp(now),
+    ]);
   });
   return nextData;
 }
@@ -351,8 +582,23 @@ export async function savePageStrokes(
   return savePageData(notebookId, pageId, strokes, existing?.elements ?? []);
 }
 
-export async function deletePageData(pageId: string): Promise<void> {
-  await db.pages.delete(pageId);
+export async function deletePageData(pageId: string, notebookId?: string): Promise<void> {
+  const now = Date.now();
+  await db.transaction('rw', db.pages, db.syncQueue, db.syncMeta, async () => {
+    const existing = await db.pages.get(pageId);
+    const resolvedNbId = notebookId ?? existing?.notebookId;
+    await db.pages.delete(pageId);
+    if (resolvedNbId) {
+      const tombstones = await loadTombstonesInCurrentTx();
+      tombstones.pages[pageId] = { notebookId: resolvedNbId, deletedAt: now };
+      await db.syncMeta.put({ key: TOMBSTONES_META_KEY, value: tombstones });
+      await db.syncQueue.delete(`page:${resolvedNbId}:${pageId}`);
+      await db.syncQueue.bulkPut([
+        pageDeleteQueueOp(resolvedNbId, pageId, now),
+        indexQueueOp(now),
+      ]);
+    }
+  });
 }
 
 export async function getNotebookPdfBlob(notebookId: string): Promise<Blob | null> {
@@ -360,30 +606,135 @@ export async function getNotebookPdfBlob(notebookId: string): Promise<Blob | nul
   return rec?.blob ?? null;
 }
 
+export async function hasNotebookPdfBlob(notebookId: string): Promise<boolean> {
+  const rec = await db.pdfBlobs.get(notebookId);
+  return Boolean(rec?.blob);
+}
+
 export async function updateNotebookMeta(
   notebookId: string,
   patch: Partial<NotebookMeta>,
 ): Promise<NotebookMeta | undefined> {
   const now = Date.now();
-  await db.notebooks.update(notebookId, { ...patch, updatedAt: now });
+  await db.transaction('rw', db.notebooks, db.syncQueue, async () => {
+    await db.notebooks.update(notebookId, { ...patch, updatedAt: now });
+    await db.syncQueue.bulkPut([
+      notebookMetaQueueOp(notebookId, now),
+      indexQueueOp(now),
+    ]);
+  });
   return db.notebooks.get(notebookId);
 }
 
 export async function setPrimaryDiary(notebookId: string): Promise<void> {
   const now = Date.now();
-  await db.transaction('rw', db.notebooks, async () => {
-    await db.notebooks.toCollection().modify((nb) => {
-      nb.isPrimaryDiary = nb.id === notebookId;
-    });
-    await db.notebooks.update(notebookId, { updatedAt: now });
+  await db.transaction('rw', db.notebooks, db.syncQueue, async () => {
+    const all = await db.notebooks.toArray();
+    for (const nb of all) {
+      const nextPrimary = nb.id === notebookId;
+      if (nb.isPrimaryDiary !== nextPrimary || nb.id === notebookId) {
+        await db.notebooks.update(nb.id, {
+          isPrimaryDiary: nextPrimary,
+          updatedAt: now,
+        });
+        await db.syncQueue.put(notebookMetaQueueOp(nb.id, now));
+      }
+    }
+    await db.syncQueue.put(indexQueueOp(now));
   });
 }
 
 export async function deleteNotebook(notebookId: string): Promise<void> {
+  const now = Date.now();
   await releasePdfDocument(notebookId);
-  await db.transaction('rw', db.notebooks, db.pages, db.pdfBlobs, async () => {
+  await db.transaction(
+    'rw',
+    [db.notebooks, db.pages, db.pdfBlobs, db.syncQueue, db.syncMeta],
+    async () => {
+      await db.pages.where('notebookId').equals(notebookId).delete();
+      await db.pdfBlobs.delete(notebookId);
+      await db.notebooks.delete(notebookId);
+
+      const staleIds = (await db.syncQueue.filter((it) => it.notebookId === notebookId).toArray()).map(
+        (it) => it.id,
+      );
+      if (staleIds.length > 0) {
+        await db.syncQueue.bulkDelete(staleIds);
+      }
+
+      const tombstones = await loadTombstonesInCurrentTx();
+      tombstones.notebooks[notebookId] = now;
+      await db.syncMeta.put({ key: TOMBSTONES_META_KEY, value: tombstones });
+
+      await db.syncQueue.bulkPut([
+        notebookDeleteQueueOp(notebookId, now),
+        indexQueueOp(now),
+      ]);
+    },
+  );
+}
+
+// --- Non-enqueuing remote apply helpers used solely by syncEngine ---
+
+export async function applyRemoteFolders(folders: Folder[]): Promise<void> {
+  await db.transaction('rw', db.folders, async () => {
+    await db.folders.clear();
+    if (folders.length > 0) {
+      await db.folders.bulkPut(folders);
+    }
+  });
+}
+
+export async function applyRemoteNotebookMeta(meta: NotebookMeta): Promise<void> {
+  await db.notebooks.put(meta);
+}
+
+export async function applyRemotePdfBlob(
+  notebookId: string,
+  blob: Blob,
+  updatedAt: number,
+): Promise<void> {
+  await db.pdfBlobs.put({ notebookId, blob, updatedAt });
+}
+
+export async function applyRemotePageData(page: PageData): Promise<void> {
+  await db.pages.put(page);
+}
+
+export async function applyRemoteCustomSticker(sticker: StickerItem): Promise<void> {
+  await db.stickers.put(sticker);
+}
+
+export async function applyRemoteDeleteNotebook(notebookId: string): Promise<void> {
+  await releasePdfDocument(notebookId);
+  await db.transaction('rw', db.notebooks, db.pages, db.pdfBlobs, db.syncQueue, async () => {
     await db.pages.where('notebookId').equals(notebookId).delete();
     await db.pdfBlobs.delete(notebookId);
     await db.notebooks.delete(notebookId);
+    const staleIds = (await db.syncQueue.filter((it) => it.notebookId === notebookId).toArray()).map(
+      (it) => it.id,
+    );
+    if (staleIds.length > 0) {
+      await db.syncQueue.bulkDelete(staleIds);
+    }
+  });
+}
+
+export async function applyRemoteDeletePage(pageId: string): Promise<void> {
+  await db.transaction('rw', db.pages, db.syncQueue, async () => {
+    await db.pages.delete(pageId);
+    const staleIds = (
+      await db.syncQueue.filter((it) => it.entityType === 'page' && it.entityId === pageId).toArray()
+    ).map((it) => it.id);
+    if (staleIds.length > 0) {
+      await db.syncQueue.bulkDelete(staleIds);
+    }
+  });
+}
+
+export async function applyRemoteDeleteSticker(stickerId: string): Promise<void> {
+  await db.transaction('rw', db.stickers, db.syncQueue, async () => {
+    await db.stickers.delete(stickerId);
+    await db.syncQueue.delete(`sticker:${stickerId}`);
   });
 }

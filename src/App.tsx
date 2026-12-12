@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { SettingsModal } from './components/common/SettingsModal.tsx';
 import { EditorView } from './components/editor/EditorView.tsx';
 import { LibraryView } from './components/library/LibraryView.tsx';
-import { useAppStore } from './store/useAppStore.ts';
+import { flushPendingPageSaves, useAppStore } from './store/useAppStore.ts';
 
 export default function App() {
   const {
@@ -18,6 +18,44 @@ export default function App() {
   useEffect(() => {
     void initApp();
   }, [initApp]);
+
+  useEffect(() => {
+    const onOnlineStatus = () => {
+      useAppStore.getState().handleOnlineStatusChange();
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState !== 'visible') return;
+      const st = useAppStore.getState();
+      if (
+        !st.googleConnected ||
+        st.googleSessionExpired ||
+        !st.settings.autoSyncEnabled ||
+        (typeof navigator !== 'undefined' && navigator.onLine === false)
+      ) {
+        return;
+      }
+      const elapsed = st.lastSyncedAt ? Date.now() - st.lastSyncedAt : Infinity;
+      if (elapsed >= 15_000) {
+        void st.syncNow({ silent: true });
+      }
+    };
+    const onPageHide = () => {
+      void flushPendingPageSaves();
+    };
+
+    window.addEventListener('online', onOnlineStatus);
+    window.addEventListener('offline', onOnlineStatus);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('beforeunload', onPageHide);
+    return () => {
+      window.removeEventListener('online', onOnlineStatus);
+      window.removeEventListener('offline', onOnlineStatus);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('beforeunload', onPageHide);
+    };
+  }, []);
 
   const activeNotebook = activeNotebookId
     ? notebooks.find((n) => n.id === activeNotebookId) ?? null

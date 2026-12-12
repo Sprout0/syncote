@@ -1,13 +1,17 @@
 import { useMemo, useRef, useState, type DragEvent } from 'react';
 import {
+  AlertCircle,
   BookOpen,
   Calendar,
+  Cloud,
+  CloudOff,
   FileUp,
   Folder as FolderIcon,
   FolderPlus,
   Menu,
   Moon,
   Plus,
+  RefreshCw,
   Search,
   Settings,
   Sparkles,
@@ -30,6 +34,10 @@ export function LibraryView() {
     searchQuery,
     loading,
     settings,
+    googleConnected,
+    googleSessionExpired,
+    syncStatus,
+    pendingSyncCount,
     setSelectedFolderId,
     setLibraryFilter,
     setSelectedTag,
@@ -49,6 +57,7 @@ export function LibraryView() {
     removeNotebook,
     setThemeMode,
     setSettingsOpen,
+    syncNow,
   } = useAppStore();
 
   const [newModalOpen, setNewModalOpen] = useState(false);
@@ -409,6 +418,57 @@ export function LibraryView() {
               onClick={() => setNewModalOpen(true)}
             >
               <Plus size={15} /> 새 노트북
+            </button>
+
+            <button
+              type="button"
+              id="btn-library-sync"
+              className={`btn sync-pill ${
+                syncStatus === 'syncing'
+                  ? 'is-syncing'
+                  : syncStatus === 'offline'
+                    ? 'is-offline'
+                    : googleSessionExpired || syncStatus === 'error'
+                      ? 'is-error'
+                      : googleConnected
+                        ? 'is-connected'
+                        : ''
+              }`}
+              disabled={syncStatus === 'syncing'}
+              onClick={() => {
+                if (googleConnected && !googleSessionExpired) {
+                  void syncNow();
+                } else {
+                  setSettingsOpen(true);
+                }
+              }}
+              title="Google Drive 동기화 상태 및 실행"
+            >
+              {syncStatus === 'syncing' ? (
+                <RefreshCw size={15} className="sync-spin" />
+              ) : syncStatus === 'offline' ? (
+                <CloudOff size={15} />
+              ) : googleSessionExpired || syncStatus === 'error' ? (
+                <AlertCircle size={15} />
+              ) : (
+                <Cloud size={15} />
+              )}
+              <span>
+                {!googleConnected
+                  ? 'Google 동기화'
+                  : syncStatus === 'syncing'
+                    ? '동기화 중...'
+                    : syncStatus === 'offline'
+                      ? '오프라인'
+                      : googleSessionExpired || syncStatus === 'error'
+                        ? '재연결 필요'
+                        : pendingSyncCount > 0
+                          ? '동기화'
+                          : '동기화됨'}
+              </span>
+              {googleConnected && pendingSyncCount > 0 && syncStatus !== 'syncing' && (
+                <span className="sync-pill-count">{pendingSyncCount}</span>
+              )}
             </button>
 
             <button

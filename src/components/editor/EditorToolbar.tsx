@@ -1,9 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  AlertCircle,
   ArrowLeft,
   BookOpenCheck,
   Brush,
+  CalendarDays,
   ClipboardPaste,
+  Cloud,
+  CloudOff,
   Contrast,
   Download,
   Eraser,
@@ -20,6 +24,7 @@ import {
   PenTool,
   Plus,
   Redo2,
+  RefreshCw,
   ScanSearch,
   Settings,
   ShieldCheck,
@@ -149,10 +154,15 @@ export function EditorToolbar({
     activeTool,
     readOnlyMode,
     pageDrawerOpen,
+    calendarDrawerOpen,
     stickerDrawerOpen,
     zoomWindowOpen,
     clipboard,
     settings,
+    googleConnected,
+    googleSessionExpired,
+    syncStatus,
+    pendingSyncCount,
     canUndo,
     canRedo,
     closeEditor,
@@ -180,9 +190,11 @@ export function EditorToolbar({
     setThemeMode,
     setToolbarDock,
     setPageDrawerOpen,
+    setCalendarDrawerOpen,
     setStickerDrawerOpen,
     setZoomWindowOpen,
     setSettingsOpen,
+    syncNow,
   } = useAppStore();
 
   const [openPopover, setOpenPopover] = useState<'tool' | 'dock' | 'tape' | null>(null);
@@ -633,6 +645,59 @@ export function EditorToolbar({
             aria-label="페이지 서랍"
           >
             <SidebarOpen size={17} />
+          </button>
+
+          <button
+            type="button"
+            id="btn-calendar-drawer"
+            className={`icon-btn ${calendarDrawerOpen ? 'is-active' : ''}`}
+            onClick={() => setCalendarDrawerOpen(!calendarDrawerOpen)}
+            title="Google 캘린더 일정 패널"
+            aria-label="Google 캘린더 패널"
+          >
+            <CalendarDays size={17} />
+          </button>
+
+          <button
+            type="button"
+            id="btn-editor-sync"
+            className="icon-btn sync-icon-btn"
+            disabled={syncStatus === 'syncing'}
+            onClick={() => {
+              if (googleConnected && !googleSessionExpired) {
+                void syncNow();
+              } else {
+                setSettingsOpen(true);
+              }
+            }}
+            title={
+              !googleConnected
+                ? 'Google Drive 동기화 설정'
+                : googleSessionExpired
+                  ? 'Google 인증 만료 — 클릭하여 재연결'
+                  : syncStatus === 'syncing'
+                    ? 'Google Drive 동기화 중...'
+                    : pendingSyncCount > 0
+                      ? `Google Drive 동기화 (대기 ${pendingSyncCount}건)`
+                      : 'Google Drive 지금 동기화'
+            }
+            aria-label="Google Drive 동기화"
+          >
+            {syncStatus === 'syncing' ? (
+              <RefreshCw size={17} className="sync-spin" />
+            ) : syncStatus === 'offline' ? (
+              <CloudOff size={17} />
+            ) : syncStatus === 'error' || googleSessionExpired ? (
+              <AlertCircle size={17} color="#dc2626" />
+            ) : (
+              <Cloud size={17} color={googleConnected ? 'var(--accent)' : undefined} />
+            )}
+            {(pendingSyncCount > 0 || googleSessionExpired || syncStatus === 'error') &&
+              syncStatus !== 'syncing' && (
+                <span
+                  className={`sync-badge-dot ${googleSessionExpired || syncStatus === 'error' ? 'is-error' : ''}`}
+                />
+              )}
           </button>
 
           <button

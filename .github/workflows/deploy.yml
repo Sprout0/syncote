@@ -37,6 +37,7 @@ jobs:
       - name: Build production PWA
         env:
           VITE_BASE_PATH: /syncote/
+          VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID }}
         run: npm run build
 
       - name: Setup Pages

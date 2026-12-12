@@ -1,10 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
-import { Cloud, PenTool, X } from 'lucide-react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  Cloud,
+  CloudOff,
+  LogOut,
+  PenTool,
+  RefreshCw,
+  X,
+} from 'lucide-react';
 import {
   isSPenHoverButtonSignal,
   isSPenSideButtonEraser,
 } from '../../engine/gestures.ts';
 import { useAppStore } from '../../store/useAppStore.ts';
+import { getBuildGoogleClientId, getConfiguredClientId } from '../../sync/googleAuth.ts';
 import type { SPenButtonAction, ThemeMode, ToolbarDock } from '../../types/schema.ts';
 
 interface PenProbeSnapshot {
@@ -43,6 +53,14 @@ function classifyProbe(native: PointerEvent): { statusLabel: string; detected: b
 export function SettingsModal() {
   const {
     settings,
+    googleUser,
+    googleConnected,
+    googleSessionExpired,
+    syncStatus,
+    pendingSyncCount,
+    lastSyncedAt,
+    lastSyncSummary,
+    syncError,
     setSettingsOpen,
     setThemeMode,
     setToolbarDock,
@@ -50,7 +68,14 @@ export function SettingsModal() {
     setPdfNightMode,
     setShapeSnapEnabled,
     setSPenButtonAction,
+    setGoogleClientId,
+    setAutoSyncEnabled,
+    connectGoogleAccount,
+    disconnectGoogleAccount,
+    syncNow,
   } = useAppStore();
+
+  const [connectingGoogle, setConnectingGoogle] = useState(false);
 
   const testerRef = useRef<HTMLDivElement>(null);
   const [liveProbe, setLiveProbe] = useState<PenProbeSnapshot | null>(null);
@@ -422,35 +447,199 @@ export function SettingsModal() {
           )}
         </div>
 
-        <div
-          style={{
-            padding: '12px 14px',
-            borderRadius: 'var(--radius-md)',
-            background: 'var(--bg-surface-elevated)',
-            border: '1px solid var(--border-subtle)',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '6px',
-          }}
-        >
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '7px',
-              fontSize: '13px',
-              fontWeight: 650,
-            }}
-          >
-            <Cloud size={15} color="var(--accent)" />
-            Google Drive 동기화 (Milestone 3 예정)
-          </div>
-          <div style={{ fontSize: '12px', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-            현재 모든 노트·필기·텍스트·이미지·스티커·테이프는 브라우저 IndexedDB에
-            `Syncote/` 호환 구조로 저장되며, 다음 단계에서 구글 드라이브 증분 동기화 및
-            캘린더 패널이 연결됩니다.
-          </div>
-        </div>
+        {(() => {
+          const buildClientId = getBuildGoogleClientId();
+          const effectiveClientId = getConfiguredClientId(settings.googleClientId);
+          const chipLabel = !googleConnected
+            ? '미연결'
+            : googleSessionExpired
+              ? '세션 만료'
+              : syncStatus === 'syncing'
+                ? '동기화 중...'
+                : syncStatus === 'offline'
+                  ? '오프라인'
+                  : syncStatus === 'error'
+                    ? '동기화 오류'
+                    : '연결됨';
+          const chipClass = `sync-status-chip ${
+            googleConnected &&
+            !googleSessionExpired &&
+            syncStatus !== 'error' &&
+            syncStatus !== 'offline'
+              ? 'is-connected'
+              : googleSessionExpired || syncStatus === 'error'
+                ? 'is-error'
+                : syncStatus === 'offline'
+                  ? 'is-offline'
+                  : ''
+          }`;
+
+          return (
+            <div className="sync-card">
+              <div className="sync-card-head">
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '7px',
+                    fontSize: '13.5px',
+                    fontWeight: 650,
+                  }}
+                >
+                  <Cloud size={15} color="var(--accent)" />
+                  Google Drive & Calendar 동기화
+                </div>
+                <span className={chipClass}>
+                  {syncStatus === 'syncing' ? (
+                    <RefreshCw size={12} className="sync-spin" />
+                  ) : syncStatus === 'offline' ? (
+                    <CloudOff size={12} />
+                  ) : googleSessionExpired || syncStatus === 'error' ? (
+                    <AlertCircle size={12} />
+                  ) : googleConnected ? (
+                    <CheckCircle2 size={12} />
+                  ) : null}
+                  {chipLabel}
+                </span>
+              </div>
+
+              {googleConnected && googleUser && (
+                <div className="sync-meta-row">
+                  <span>
+                    연결 계정: <strong>{googleUser.email}</strong>
+                  </span>
+                  <span>
+                    폴더: <code>Syncote/</code>
+                  </span>
+                </div>
+              )}
+
+              <div className="field-group" style={{ gap: 5 }}>
+                <label className="field-label" htmlFor="input-google-client-id">
+                  Google OAuth 클라이언트 ID (웹 애플리케이션)
+                </label>
+                <input
+                  id="input-google-client-id"
+                  type="text"
+                  className="text-input"
+                  style={{ height: 34, fontSize: 12.5 }}
+                  value={settings.googleClientId}
+                  placeholder={
+                    buildClientId
+                      ? `빌드 기본 ID 적용 중 (${buildClientId.slice(0, 14)}...)`
+                      : '예: 1234567890-xxxx.apps.googleusercontent.com'
+                  }
+                  onChange={(e) => setGoogleClientId(e.target.value)}
+                  onBlur={(e) => setGoogleClientId(e.target.value)}
+                />
+              </div>
+
+              <details className="sync-setup-details">
+                <summary>Google Cloud OAuth 클라이언트 ID 발급 및 설정 안내</summary>
+                <ol>
+                  <li>
+                    Google Cloud Console에서 <strong>Google Drive API</strong>와{' '}
+                    <strong>Google Calendar API</strong>를 활성화합니다.
+                  </li>
+                  <li>
+                    OAuth 동의 화면 구성 후 <strong>웹 애플리케이션</strong> OAuth 클라이언트 ID를
+                    생성합니다.
+                  </li>
+                  <li>
+                    승인된 자바스크립트 원본에{' '}
+                    <code>https://sprout0.github.io</code> (로컬 테스트 시{' '}
+                    <code>http://localhost:5173</code>)를 추가합니다.
+                  </li>
+                  <li>
+                    발급된 클라이언트 ID를 위 입력란에 붙여넣거나 GitHub Actions 변수{' '}
+                    <code>VITE_GOOGLE_CLIENT_ID</code>로 저장하면 모든 기기에서 동일 계정으로
+                    동기화됩니다.
+                  </li>
+                </ol>
+              </details>
+
+              <label
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  fontSize: 12.5,
+                  cursor: 'pointer',
+                }}
+              >
+                <input
+                  id="chk-auto-sync"
+                  type="checkbox"
+                  checked={settings.autoSyncEnabled}
+                  onChange={(e) => setAutoSyncEnabled(e.target.checked)}
+                />
+                <span>필기·페이지 변경 시 자동 증분 동기화</span>
+              </label>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                {!googleConnected || googleSessionExpired ? (
+                  <button
+                    type="button"
+                    id="btn-google-connect"
+                    className="btn btn-primary"
+                    disabled={connectingGoogle || !effectiveClientId}
+                    onClick={() => {
+                      setConnectingGoogle(true);
+                      void connectGoogleAccount().finally(() => setConnectingGoogle(false));
+                    }}
+                  >
+                    {connectingGoogle
+                      ? '연결 중...'
+                      : googleSessionExpired
+                        ? 'Google 계정 다시 연결'
+                        : 'Google 계정 연결'}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    id="btn-sync-now"
+                    className="btn btn-primary"
+                    disabled={syncStatus === 'syncing' || syncStatus === 'offline'}
+                    onClick={() => void syncNow()}
+                  >
+                    <RefreshCw
+                      size={14}
+                      className={syncStatus === 'syncing' ? 'sync-spin' : ''}
+                    />
+                    {syncStatus === 'syncing' ? '동기화 중...' : '지금 동기화'}
+                  </button>
+                )}
+
+                {googleConnected && (
+                  <button
+                    type="button"
+                    id="btn-google-disconnect"
+                    className="btn"
+                    onClick={() => void disconnectGoogleAccount({ revoke: true })}
+                  >
+                    <LogOut size={14} /> 연결 해제
+                  </button>
+                )}
+              </div>
+
+              <div className="sync-meta-row">
+                <span>
+                  마지막 동기화:{' '}
+                  {lastSyncedAt ? new Date(lastSyncedAt).toLocaleString('ko-KR') : '기록 없음'}
+                </span>
+                <span>대기 변경 {pendingSyncCount}건</span>
+              </div>
+
+              {lastSyncSummary && (
+                <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+                  최근 결과: {lastSyncSummary}
+                </div>
+              )}
+
+              {syncError && <div className="sync-error-box">{syncError}</div>}
+            </div>
+          );
+        })()}
 
         <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
           <button

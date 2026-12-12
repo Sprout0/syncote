@@ -22,6 +22,7 @@ import type {
   PdfOutlineItem,
 } from '../../types/schema.ts';
 import { createId, getEffectivePageDimensionsPt } from '../../utils/pageOps.ts';
+import { CalendarDrawer } from './CalendarDrawer.tsx';
 import { EditorToolbar } from './EditorToolbar.tsx';
 import { ImageCropModal } from './ImageCropModal.tsx';
 import { PageCanvas } from './PageCanvas.tsx';
@@ -48,6 +49,7 @@ export function EditorView({ notebook }: EditorViewProps) {
     zoom,
     readOnlyMode,
     pageDrawerOpen,
+    calendarDrawerOpen,
     stickerDrawerOpen,
     zoomWindowOpen,
     zoomBox,
@@ -853,6 +855,14 @@ export function EditorView({ notebook }: EditorViewProps) {
 
         {stickerDrawerOpen && currentPage && (
           <StickerDrawer currentPageId={currentPage.pageId} />
+        )}
+
+        {calendarDrawerOpen && currentPage && (
+          <CalendarDrawer
+            notebook={notebook}
+            currentPageId={currentPage.pageId}
+            onJumpToPageId={handleJumpToPageId}
+          />
         )}
       </div>
 

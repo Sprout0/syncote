@@ -584,3 +584,43 @@
   border-color: var(--accent);
   background: var(--bg-active);
 }
+
+/* Google Sync Pill in Library Topbar */
+.sync-pill {
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.sync-pill.is-connected {
+  border-color: rgba(22, 163, 74, 0.35);
+}
+
+.sync-pill.is-syncing {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.sync-pill.is-error {
+  border-color: rgba(220, 38, 38, 0.45);
+  color: #dc2626;
+}
+
+.sync-pill.is-offline {
+  color: var(--text-secondary);
+}
+
+.sync-pill-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--radius-full);
+  background: var(--accent);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+}
+

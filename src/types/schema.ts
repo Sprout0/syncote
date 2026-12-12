@@ -79,6 +79,7 @@ export interface Stroke {
   points: StrokePoint[];
   /** Normalized [minX, minY, maxX, maxY] bounding box */
   bbox: [number, number, number, number];
+  updatedAt?: number;
 }
 
 export interface TextChecklistItem {
@@ -106,6 +107,7 @@ export interface TextElement {
   bold: boolean;
   italic: boolean;
   align: TextAlign;
+  updatedAt?: number;
 }
 
 export interface ImageElement {
@@ -117,6 +119,7 @@ export interface ImageElement {
   h: number;
   rotation: number;
   dataUrl: string;
+  updatedAt?: number;
 }
 
 export interface StickerElement {
@@ -130,6 +133,7 @@ export interface StickerElement {
   stickerKind: 'image' | 'strokes';
   dataUrl?: string;
   strokes?: Stroke[];
+  updatedAt?: number;
 }
 
 export interface MaskingTapeElement {
@@ -143,6 +147,7 @@ export interface MaskingTapeElement {
   color: string;
   pattern: TapePattern;
   revealed: boolean;
+  updatedAt?: number;
 }
 
 export type PageElement =
@@ -212,6 +217,8 @@ export interface AppSettings {
   textDefaults: TextDefaultsConfig;
   penConfigs: Record<PenKind, PenPresetConfig>;
   penFavorites: PenFavorite[];
+  googleClientId: string;
+  autoSyncEnabled: boolean;
 }
 
 export interface LassoSelection {
@@ -249,4 +256,64 @@ export interface PdfInspectResult {
   pages: { pdfPageNumber: number; widthPt: number; heightPt: number }[];
   outline: PdfOutlineItem[];
   firstPageThumbnailDataUrl?: string;
+}
+
+export type SyncStatus = 'disconnected' | 'idle' | 'syncing' | 'offline' | 'error' | 'expired';
+
+export interface GoogleUserProfile {
+  email: string;
+  name?: string;
+  picture?: string;
+}
+
+export type SyncQueueEntityType =
+  | 'index'
+  | 'notebook-meta'
+  | 'notebook-pdf'
+  | 'notebook-delete'
+  | 'page'
+  | 'page-delete'
+  | 'sticker'
+  | 'sticker-delete';
+
+export interface SyncQueueItem {
+  id: string;
+  entityType: SyncQueueEntityType;
+  entityId: string;
+  notebookId?: string;
+  updatedAt: number;
+}
+
+export interface SyncTombstones {
+  folders: Record<string, number>;
+  notebooks: Record<string, number>;
+  pages: Record<string, { notebookId: string; deletedAt: number }>;
+  stickers: Record<string, number>;
+}
+
+export interface SyncoteRemoteNotebookManifest {
+  id: string;
+  updatedAt: number;
+  hasSourcePdf: boolean;
+  pages: Record<string, { revision: number; updatedAt: number }>;
+}
+
+export interface SyncoteRemoteIndex {
+  schemaVersion: number;
+  updatedAt: number;
+  folders: Folder[];
+  notebooks: Record<string, SyncoteRemoteNotebookManifest>;
+  stickers: Record<string, { id: string; createdAt: number }>;
+  tombstones: SyncTombstones;
+}
+
+export interface CalendarEventItem {
+  id: string;
+  summary: string;
+  description?: string;
+  location?: string;
+  start: string;
+  end: string;
+  allDay: boolean;
+  htmlLink?: string;
 }

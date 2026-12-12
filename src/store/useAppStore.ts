@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import {
   addSticker,
+  countSyncQueue,
   createFolder,
   createSampleDiaryNotebook,
   createTemplateNotebook,
@@ -8,6 +9,7 @@ import {
   deleteNotebook,
   deletePageData,
   deleteSticker,
+  getSyncMeta,
   importPdfNotebook,
   listFolders,
   listNotebooks,
@@ -21,12 +23,29 @@ import {
   updateNotebookMeta,
 } from '../db/storage.ts';
 import { DEFAULT_SETTINGS, DEFAULT_STICKERS } from '../db/defaults.ts';
+import { DriveApiError } from '../sync/driveClient.ts';
+import {
+  clearGoogleSession,
+  fetchGoogleUserProfile,
+  getConfiguredClientId,
+  isSessionValid,
+  loadStoredGoogleSession,
+  requestGoogleAccessToken,
+  revokeGoogleToken,
+  saveGoogleSession,
+} from '../sync/googleAuth.ts';
+import {
+  DRIVE_ROOT_META_KEY,
+  type DriveRootMeta,
+  runIncrementalSync,
+} from '../sync/syncEngine.ts';
 import type {
   ActiveTool,
   AppSettings,
   ClipboardPayload,
   EraserMode,
   Folder,
+  GoogleUserProfile,
   LassoSelection,
   NotebookMeta,
   PageData,
@@ -39,6 +58,7 @@ import type {
   StickerElement,
   StickerItem,
   Stroke,
+  SyncStatus,
   TapePattern,
   TextDefaultsConfig,
   ThemeMode,
@@ -252,10 +272,96 @@ export interface AppState {
   setToolbarDock: (dock: ToolbarDock) => void;
   setPalmRejection: (val: boolean) => void;
   setPdfNightMode: (val: boolean) => void;
+
+  calendarDrawerOpen: boolean;
+  googleUser: GoogleUserProfile | null;
+  googleConnected: boolean;
+  googleSessionExpired: boolean;
+  syncStatus: SyncStatus;
+  pendingSyncCount: number;
+  lastSyncedAt: number | null;
+  lastSyncSummary: string | null;
+  syncError: string | null;
+
+  setCalendarDrawerOpen: (open: boolean) => void;
+  setGoogleClientId: (clientId: string) => void;
+  setAutoSyncEnabled: (enabled: boolean) => void;
+  connectGoogleAccount: () => Promise<boolean>;
+  disconnectGoogleAccount: (opts?: { revoke?: boolean }) => Promise<void>;
+  syncNow: (opts?: { silent?: boolean }) => Promise<boolean>;
+  refreshPendingSyncCount: () => Promise<number>;
+  handleOnlineStatusChange: () => void;
+  getValidGoogleToken: (opts?: { interactive?: boolean }) => Promise<string | null>;
+}
+
+interface PendingSaveEntry {
+  notebookId: string;
+  pageId: string;
+  strokes: Stroke[];
+  elements: PageElement[];
 }
 
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 const saveTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const pendingSavePayloads = new Map<string, PendingSaveEntry>();
+let autoSyncTimer: ReturnType<typeof setTimeout> | null = null;
+
+function isNavigatorOnline(): boolean {
+  return typeof navigator === 'undefined' || navigator.onLine !== false;
+}
+
+function clearAutoSyncTimer(): void {
+  if (autoSyncTimer) {
+    clearTimeout(autoSyncTimer);
+    autoSyncTimer = null;
+  }
+}
+
+function scheduleAutoSync(delayMs = 2500): void {
+  const st = useAppStore.getState();
+  void st.refreshPendingSyncCount();
+  if (!st.googleConnected || st.googleSessionExpired || !st.settings.autoSyncEnabled) {
+    clearAutoSyncTimer();
+    return;
+  }
+  if (!isNavigatorOnline()) {
+    clearAutoSyncTimer();
+    if (st.syncStatus !== 'syncing' && st.syncStatus !== 'offline') {
+      useAppStore.setState({ syncStatus: 'offline' });
+    }
+    return;
+  }
+  clearAutoSyncTimer();
+  autoSyncTimer = setTimeout(() => {
+    autoSyncTimer = null;
+    const latest = useAppStore.getState();
+    if (
+      latest.googleConnected &&
+      !latest.googleSessionExpired &&
+      latest.settings.autoSyncEnabled &&
+      isNavigatorOnline()
+    ) {
+      void latest.syncNow({ silent: true });
+    }
+  }, delayMs);
+}
+
+export async function flushPendingPageSaves(): Promise<void> {
+  const entries = Array.from(pendingSavePayloads.values());
+  for (const timer of saveTimers.values()) {
+    clearTimeout(timer);
+  }
+  saveTimers.clear();
+  pendingSavePayloads.clear();
+  if (entries.length === 0) return;
+
+  await Promise.all(
+    entries.map((entry) =>
+      savePageData(entry.notebookId, entry.pageId, entry.strokes, entry.elements).catch(() => null),
+    ),
+  );
+  scheduleAutoSync();
+}
 
 function schedulePageSave(
   notebookId: string,
@@ -265,9 +371,15 @@ function schedulePageSave(
 ): void {
   const existing = saveTimers.get(pageId);
   if (existing) clearTimeout(existing);
+  pendingSavePayloads.set(pageId, { notebookId, pageId, strokes, elements });
   const timer = setTimeout(() => {
     saveTimers.delete(pageId);
-    void savePageData(notebookId, pageId, strokes, elements);
+    pendingSavePayloads.delete(pageId);
+    void savePageData(notebookId, pageId, strokes, elements)
+      .then(() => {
+        scheduleAutoSync();
+      })
+      .catch(() => null);
   }, 260);
   saveTimers.set(pageId, timer);
 }
@@ -280,6 +392,188 @@ function updateSettingsAndPersist(
   const next = updater(get().settings);
   set({ settings: next });
   void saveAppSettings(next);
+}
+
+function isAuthStatusError(err: unknown): boolean {
+  if (err instanceof DriveApiError) {
+    return err.status === 401 || err.status === 403;
+  }
+  const status = (err as { status?: number } | null | undefined)?.status;
+  return status === 401 || status === 403;
+}
+
+function formatSyncSummary(res: {
+  uploadedCount: number;
+  downloadedCount: number;
+  mergedConflicts: number;
+  deletedCount: number;
+}): string {
+  const parts: string[] = [];
+  if (res.uploadedCount > 0) parts.push(`업로드 ${res.uploadedCount}`);
+  if (res.downloadedCount > 0) parts.push(`다운로드 ${res.downloadedCount}`);
+  if (res.mergedConflicts > 0) parts.push(`병합 ${res.mergedConflicts}`);
+  if (res.deletedCount > 0) parts.push(`삭제 ${res.deletedCount}`);
+  return parts.length > 0 ? parts.join(' · ') : '최신 상태';
+}
+
+async function ensureValidAccessToken(
+  get: () => AppState,
+  set: (partial: Partial<AppState>) => void,
+  opts?: { interactive?: boolean },
+): Promise<string | null> {
+  const stored = loadStoredGoogleSession();
+  const clientId = getConfiguredClientId(get().settings.googleClientId) || stored?.clientId || '';
+
+  if (stored && isSessionValid(stored)) {
+    return stored.accessToken;
+  }
+
+  if (!isNavigatorOnline()) {
+    if (stored) {
+      set({
+        googleUser: stored.user,
+        googleConnected: true,
+        googleSessionExpired: true,
+        syncStatus: 'offline',
+      });
+    }
+    return null;
+  }
+
+  if (!clientId) {
+    if (stored) {
+      set({
+        googleUser: stored.user,
+        googleConnected: true,
+        googleSessionExpired: true,
+      });
+    }
+    if (opts?.interactive) {
+      throw new Error('Google OAuth 클라이언트 ID를 먼저 설정해 주세요.');
+    }
+    return null;
+  }
+
+  if (!stored && !opts?.interactive) {
+    return null;
+  }
+
+  try {
+    const tokenRes = await requestGoogleAccessToken(clientId, {
+      prompt: opts?.interactive ? 'select_account' : '',
+      loginHint: stored?.user.email,
+    });
+    let user = stored?.user;
+    if (!user || opts?.interactive) {
+      user = await fetchGoogleUserProfile(tokenRes.accessToken).catch(
+        () => stored?.user ?? { email: 'google-user' },
+      );
+    }
+    saveGoogleSession({
+      accessToken: tokenRes.accessToken,
+      expiresAt: tokenRes.expiresAt,
+      user,
+      clientId,
+      scope: tokenRes.scope,
+    });
+    set({
+      googleUser: user,
+      googleConnected: true,
+      googleSessionExpired: false,
+      syncError: null,
+    });
+    return tokenRes.accessToken;
+  } catch (err) {
+    if (stored) {
+      set({
+        googleUser: stored.user,
+        googleConnected: true,
+        googleSessionExpired: true,
+        syncError: 'Google 인증 세션이 만료되었습니다. 다시 연결해 주세요.',
+      });
+    }
+    if (opts?.interactive) {
+      throw err;
+    }
+    return null;
+  }
+}
+
+async function reloadLocalDataAfterSync(
+  get: () => AppState,
+  set: (partial: Partial<AppState>) => void,
+): Promise<number> {
+  const [folders, notebooks, stickers, pendingSyncCount] = await Promise.all([
+    listFolders().catch(() => get().folders),
+    listNotebooks().catch(() => get().notebooks),
+    listStickers().catch(() => get().stickers),
+    countSyncQueue().catch(() => 0),
+  ]);
+
+  const activeId = get().activeNotebookId;
+  if (activeId) {
+    const activeNb = notebooks.find((n) => n.id === activeId);
+    if (!activeNb) {
+      set({
+        folders,
+        notebooks,
+        stickers: stickers.length > 0 ? stickers : DEFAULT_STICKERS,
+        pendingSyncCount,
+        activeNotebookId: null,
+        currentPageId: null,
+        pagesData: {},
+        historyByPage: {},
+        calendarDrawerOpen: false,
+        pageDrawerOpen: false,
+        stickerDrawerOpen: false,
+        zoomWindowOpen: false,
+        lassoSelection: null,
+        editingTextId: null,
+        selectedElementId: null,
+      });
+      get().showToast('원격에서 삭제된 노트북이 닫혔습니다.');
+      return pendingSyncCount;
+    }
+
+    const loadedPages = await loadNotebookPages(activeId).catch(() => null);
+    const nextPagesData: Record<string, PageData> = loadedPages
+      ? Object.fromEntries(loadedPages.entries())
+      : { ...get().pagesData };
+
+    for (const pid of pendingSavePayloads.keys()) {
+      const localInMem = get().pagesData[pid];
+      if (localInMem) {
+        nextPagesData[pid] = localInMem;
+      }
+    }
+
+    const prevPageId = get().currentPageId;
+    const nextPageId =
+      prevPageId && activeNb.pages.some((p) => p.pageId === prevPageId)
+        ? prevPageId
+        : activeNb.lastOpenedPageId &&
+            activeNb.pages.some((p) => p.pageId === activeNb.lastOpenedPageId)
+          ? activeNb.lastOpenedPageId
+          : activeNb.pages[0]?.pageId ?? null;
+
+    set({
+      folders,
+      notebooks,
+      stickers: stickers.length > 0 ? stickers : DEFAULT_STICKERS,
+      pendingSyncCount,
+      pagesData: nextPagesData,
+      currentPageId: nextPageId,
+    });
+    return pendingSyncCount;
+  }
+
+  set({
+    folders,
+    notebooks,
+    stickers: stickers.length > 0 ? stickers : DEFAULT_STICKERS,
+    pendingSyncCount,
+  });
+  return pendingSyncCount;
 }
 
 const PEN_TOOL_LABELS: Record<PenKind, string> = {
@@ -315,6 +609,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   zoom: 1,
   readOnlyMode: false,
   pageDrawerOpen: false,
+  calendarDrawerOpen: false,
   settingsOpen: false,
   stickerDrawerOpen: false,
   zoomWindowOpen: false,
@@ -333,25 +628,57 @@ export const useAppStore = create<AppState>((set, get) => ({
   sPenOneShotArmed: false,
   settings: DEFAULT_SETTINGS,
 
+  googleUser: null,
+  googleConnected: false,
+  googleSessionExpired: false,
+  syncStatus: isNavigatorOnline() ? 'idle' : 'offline',
+  pendingSyncCount: 0,
+  lastSyncedAt: null,
+  lastSyncSummary: null,
+  syncError: null,
+
   initApp: async () => {
     if (get().initialized || get().loading) return;
     set({ loading: true });
     try {
-      const [settings, folders, notebooks, stickers] = await Promise.all([
-        loadAppSettings().catch(() => DEFAULT_SETTINGS),
-        listFolders().catch(() => []),
-        listNotebooks().catch(() => []),
-        listStickers().catch(() => DEFAULT_STICKERS),
-      ]);
+      const [settings, folders, notebooks, stickers, pendingSyncCount, driveRoot] =
+        await Promise.all([
+          loadAppSettings().catch(() => DEFAULT_SETTINGS),
+          listFolders().catch(() => []),
+          listNotebooks().catch(() => []),
+          listStickers().catch(() => DEFAULT_STICKERS),
+          countSyncQueue().catch(() => 0),
+          getSyncMeta<DriveRootMeta>(DRIVE_ROOT_META_KEY).catch(() => undefined),
+        ]);
       applyThemeToDocument(settings.themeMode);
+      const storedSession = loadStoredGoogleSession();
+      const hasSession = Boolean(storedSession);
+      const sessionValid = storedSession ? isSessionValid(storedSession) : false;
+      const online = isNavigatorOnline();
+
       set({
         settings,
         folders,
         notebooks,
         stickers: stickers.length > 0 ? stickers : DEFAULT_STICKERS,
+        pendingSyncCount,
+        lastSyncedAt: driveRoot?.lastSyncedAt ?? null,
+        googleUser: storedSession?.user ?? null,
+        googleConnected: hasSession,
+        googleSessionExpired: hasSession ? !sessionValid : false,
+        syncStatus: online ? 'idle' : 'offline',
         initialized: true,
         loading: false,
       });
+
+      if (hasSession && sessionValid && online && settings.autoSyncEnabled) {
+        setTimeout(() => {
+          const s = get();
+          if (s.googleConnected && !s.googleSessionExpired && s.settings.autoSyncEnabled) {
+            void s.syncNow({ silent: true });
+          }
+        }, 400);
+      }
     } catch {
       set({ initialized: true, loading: false });
     }
@@ -380,6 +707,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const created = await createFolder(name);
     set((s) => ({ folders: [...s.folders, created] }));
     get().showToast(`폴더 "${created.name}" 생성됨`);
+    scheduleAutoSync();
   },
 
   editFolderName: async (folderId, name) => {
@@ -387,6 +715,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((s) => ({
       folders: s.folders.map((f) => (f.id === folderId ? { ...f, name: name.trim() } : f)),
     }));
+    scheduleAutoSync();
   },
 
   removeFolder: async (folderId) => {
@@ -399,12 +728,14 @@ export const useAppStore = create<AppState>((set, get) => ({
       selectedFolderId: s.selectedFolderId === folderId ? null : s.selectedFolderId,
     }));
     get().showToast('폴더를 삭제했습니다 (노트는 전체 목록으로 이동)');
+    scheduleAutoSync();
   },
 
   createNewNotebook: async (params) => {
     const nb = await createTemplateNotebook(params);
     set((s) => ({ notebooks: [nb, ...s.notebooks] }));
     await get().openNotebook(nb.id, nb.pages[0]?.pageId);
+    scheduleAutoSync();
     return nb;
   },
 
@@ -420,6 +751,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       });
       set((s) => ({ notebooks: [nb, ...s.notebooks], loading: false }));
       await get().openNotebook(nb.id, nb.pages[0]?.pageId);
+      scheduleAutoSync();
       return nb;
     } catch (err) {
       set({ loading: false });
@@ -437,6 +769,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const targetPageId = nb.dateMap[todayKey] ?? nb.pages[0]?.pageId;
       await get().openNotebook(nb.id, targetPageId);
       get().showToast('오늘 날짜 페이지로 샘플 다이어리를 열었습니다.');
+      scheduleAutoSync();
     } catch (err) {
       set({ loading: false });
       get().showToast('샘플 다이어리 생성 중 오류가 발생했습니다.');
@@ -469,6 +802,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       zoom: 1,
       linkReturnStack: [],
       pageDrawerOpen: false,
+      calendarDrawerOpen: false,
       stickerDrawerOpen: false,
       zoomWindowOpen: false,
       lassoSelection: null,
@@ -503,6 +837,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       historyByPage: {},
       linkReturnStack: [],
       pageDrawerOpen: false,
+      calendarDrawerOpen: false,
       stickerDrawerOpen: false,
       zoomWindowOpen: false,
       lassoSelection: null,
@@ -522,6 +857,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       set((s) => ({
         notebooks: s.notebooks.map((n) => (n.id === notebookId ? updated : n)),
       }));
+      scheduleAutoSync();
     }
   },
 
@@ -531,6 +867,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       set((s) => ({
         notebooks: s.notebooks.map((n) => (n.id === notebookId ? updated : n)),
       }));
+      scheduleAutoSync();
     }
   },
 
@@ -542,6 +879,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       set((s) => ({
         notebooks: s.notebooks.map((n) => (n.id === notebookId ? updated : n)),
       }));
+      scheduleAutoSync();
     }
   },
 
@@ -554,6 +892,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       })),
     }));
     get().showToast('대표 다이어리로 고정했습니다.');
+    scheduleAutoSync();
   },
 
   removeNotebook: async (notebookId) => {
@@ -563,6 +902,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       activeNotebookId: s.activeNotebookId === notebookId ? null : s.activeNotebookId,
     }));
     get().showToast('노트북을 삭제했습니다.');
+    scheduleAutoSync();
   },
 
   updateNotebookTags: async (notebookId, tags) => {
@@ -571,6 +911,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       set((s) => ({
         notebooks: s.notebooks.map((n) => (n.id === notebookId ? updated : n)),
       }));
+      scheduleAutoSync();
     }
   },
 
@@ -586,7 +927,9 @@ export const useAppStore = create<AppState>((set, get) => ({
         : s.linkReturnStack,
     }));
     if (activeId) {
-      void updateNotebookMeta(activeId, { lastOpenedPageId: pageId });
+      void updateNotebookMeta(activeId, { lastOpenedPageId: pageId }).then(() => {
+        scheduleAutoSync(5000);
+      });
       set((s) => ({
         notebooks: s.notebooks.map((n) =>
           n.id === activeId ? { ...n, lastOpenedPageId: pageId } : n,
@@ -613,6 +956,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       set((s) => ({
         notebooks: s.notebooks.map((n) => (n.id === activeId ? updated : n)),
       }));
+      scheduleAutoSync();
     }
   },
 
@@ -634,6 +978,14 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((s) => ({
       pageDrawerOpen,
       stickerDrawerOpen: pageDrawerOpen ? false : s.stickerDrawerOpen,
+      calendarDrawerOpen: pageDrawerOpen ? false : s.calendarDrawerOpen,
+    })),
+
+  setCalendarDrawerOpen: (calendarDrawerOpen) =>
+    set((s) => ({
+      calendarDrawerOpen,
+      pageDrawerOpen: calendarDrawerOpen ? false : s.pageDrawerOpen,
+      stickerDrawerOpen: calendarDrawerOpen ? false : s.stickerDrawerOpen,
     })),
 
   setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
@@ -642,6 +994,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((s) => ({
       stickerDrawerOpen,
       pageDrawerOpen: stickerDrawerOpen ? false : s.pageDrawerOpen,
+      calendarDrawerOpen: stickerDrawerOpen ? false : s.calendarDrawerOpen,
     })),
 
   setZoomWindowOpen: (zoomWindowOpen) => set({ zoomWindowOpen }),
@@ -684,6 +1037,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       set((s) => ({
         notebooks: s.notebooks.map((n) => (n.id === notebookId ? updated : n)),
       }));
+      scheduleAutoSync();
     }
   },
 
@@ -704,6 +1058,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         currentPageId: inserted.pageId,
       }));
       get().showToast('새 속지 페이지를 추가했습니다.');
+      scheduleAutoSync();
     }
   },
 
@@ -727,6 +1082,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         currentPageId: duplicated.pageId,
       }));
       get().showToast('페이지를 복제했습니다.');
+      scheduleAutoSync();
     }
   },
 
@@ -741,6 +1097,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       set((s) => ({
         notebooks: s.notebooks.map((n) => (n.id === nb.id ? updated : n)),
       }));
+      scheduleAutoSync();
     }
   },
 
@@ -753,6 +1110,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       set((s) => ({
         notebooks: s.notebooks.map((n) => (n.id === nb.id ? updated : n)),
       }));
+      scheduleAutoSync();
     }
   },
 
@@ -767,7 +1125,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const nextPages = nb.pages.filter((p) => p.pageId !== pageId);
     const fallbackPage = nextPages[Math.min(idx, nextPages.length - 1)];
 
-    await deletePageData(pageId);
+    await deletePageData(pageId, nb.id);
     const updated = await updateNotebookMeta(nb.id, {
       pages: nextPages,
       lastOpenedPageId: fallbackPage.pageId,
@@ -784,6 +1142,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         };
       });
       get().showToast('페이지를 삭제했습니다.');
+      scheduleAutoSync();
     }
   },
 
@@ -1037,11 +1396,13 @@ export const useAppStore = create<AppState>((set, get) => ({
     await addSticker(item);
     set((s) => ({ stickers: [item, ...s.stickers] }));
     get().showToast(`스티커 "${item.name}"을(를) 스티커북에 저장했습니다.`);
+    scheduleAutoSync();
   },
 
   removeCustomSticker: async (id) => {
     await deleteSticker(id);
     set((s) => ({ stickers: s.stickers.filter((st) => st.id !== id) }));
+    scheduleAutoSync();
   },
 
   placeStickerOnPage: (pageId, sticker, pos) => {
@@ -1263,5 +1624,199 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   setPdfNightMode: (pdfNightMode) => {
     updateSettingsAndPersist(get, set, (prev) => ({ ...prev, pdfNightMode }));
+  },
+
+  setGoogleClientId: (clientId) => {
+    updateSettingsAndPersist(get, set, (prev) => ({
+      ...prev,
+      googleClientId: clientId.trim(),
+    }));
+  },
+
+  setAutoSyncEnabled: (autoSyncEnabled) => {
+    updateSettingsAndPersist(get, set, (prev) => ({ ...prev, autoSyncEnabled }));
+    if (autoSyncEnabled) {
+      if (get().pendingSyncCount > 0) {
+        scheduleAutoSync(400);
+      }
+    } else {
+      clearAutoSyncTimer();
+    }
+  },
+
+  refreshPendingSyncCount: async () => {
+    const count = await countSyncQueue().catch(() => 0);
+    set({ pendingSyncCount: count });
+    return count;
+  },
+
+  handleOnlineStatusChange: () => {
+    const online = isNavigatorOnline();
+    const st = get();
+    if (!online) {
+      clearAutoSyncTimer();
+      if (st.syncStatus !== 'syncing') {
+        set({ syncStatus: 'offline' });
+      }
+      return;
+    }
+    if (st.syncStatus === 'offline') {
+      set({ syncStatus: 'idle' });
+    }
+    if (st.googleConnected && !st.googleSessionExpired && st.settings.autoSyncEnabled) {
+      scheduleAutoSync(600);
+    }
+  },
+
+  getValidGoogleToken: (opts) => ensureValidAccessToken(get, set, opts),
+
+  connectGoogleAccount: async () => {
+    const clientId = getConfiguredClientId(get().settings.googleClientId);
+    if (!clientId) {
+      const msg = 'Google OAuth 클라이언트 ID를 먼저 입력해 주세요.';
+      set({ syncError: msg });
+      get().showToast(msg);
+      return false;
+    }
+    if (!isNavigatorOnline()) {
+      const msg = '오프라인 상태입니다. 인터넷 연결 후 로그인해 주세요.';
+      set({ syncError: msg, syncStatus: 'offline' });
+      get().showToast(msg);
+      return false;
+    }
+    try {
+      const stored = loadStoredGoogleSession();
+      const tokenRes = await requestGoogleAccessToken(clientId, {
+        prompt: 'select_account',
+        loginHint: stored?.user.email,
+      });
+      const user = await fetchGoogleUserProfile(tokenRes.accessToken).catch(
+        () => stored?.user ?? { email: 'google-user' },
+      );
+      saveGoogleSession({
+        accessToken: tokenRes.accessToken,
+        expiresAt: tokenRes.expiresAt,
+        user,
+        clientId,
+        scope: tokenRes.scope,
+      });
+      set({
+        googleUser: user,
+        googleConnected: true,
+        googleSessionExpired: false,
+        syncError: null,
+      });
+      get().showToast('Google 계정이 연결되었습니다. 동기화를 시작합니다.');
+      await get().syncNow();
+      return true;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Google 로그인에 실패했습니다.';
+      set({ syncError: msg });
+      get().showToast(msg);
+      return false;
+    }
+  },
+
+  disconnectGoogleAccount: async (opts) => {
+    clearAutoSyncTimer();
+    const stored = loadStoredGoogleSession();
+    clearGoogleSession();
+    if (opts?.revoke && stored?.accessToken && isNavigatorOnline()) {
+      await revokeGoogleToken(stored.accessToken).catch(() => undefined);
+    }
+    set({
+      googleUser: null,
+      googleConnected: false,
+      googleSessionExpired: false,
+      syncStatus: isNavigatorOnline() ? 'idle' : 'offline',
+      syncError: null,
+      lastSyncSummary: null,
+    });
+    await get().refreshPendingSyncCount();
+    get().showToast('Google 계정 연결을 해제했습니다.');
+  },
+
+  syncNow: async (opts) => {
+    clearAutoSyncTimer();
+    if (!isNavigatorOnline()) {
+      set({ syncStatus: 'offline' });
+      if (!opts?.silent) {
+        get().showToast('오프라인 상태입니다. 온라인 연결 시 자동 동기화됩니다.');
+      }
+      return false;
+    }
+    if (!get().googleConnected) {
+      if (!opts?.silent) {
+        get().showToast('먼저 Google 계정을 연결해 주세요.');
+      }
+      return false;
+    }
+
+    set({ syncStatus: 'syncing', syncError: null });
+    try {
+      await flushPendingPageSaves();
+      const accessToken = await ensureValidAccessToken(get, set, { interactive: false });
+      if (!accessToken) {
+        const msg = 'Google 로그인 세션이 만료되었습니다. 설정에서 다시 연결해 주세요.';
+        set({
+          syncStatus: 'error',
+          googleSessionExpired: true,
+          syncError: msg,
+        });
+        if (!opts?.silent) {
+          get().showToast(msg);
+        }
+        return false;
+      }
+
+      const result = await runIncrementalSync(accessToken);
+      const pendingSyncCount = await reloadLocalDataAfterSync(get, set);
+      const lastSyncSummary = formatSyncSummary(result);
+
+      set({
+        syncStatus: 'idle',
+        lastSyncedAt: result.lastSyncedAt,
+        lastSyncSummary,
+        pendingSyncCount,
+        googleSessionExpired: false,
+        syncError: null,
+      });
+      if (!opts?.silent) {
+        get().showToast(`동기화 완료 (${lastSyncSummary})`);
+      }
+      return true;
+    } catch (err) {
+      const pendingSyncCount = await countSyncQueue().catch(() => get().pendingSyncCount);
+      if (isAuthStatusError(err)) {
+        const stored = loadStoredGoogleSession();
+        if (stored) {
+          saveGoogleSession({ ...stored, expiresAt: 0 });
+        }
+        const msg = 'Google 인증이 만료되었습니다. 다시 연결해 주세요.';
+        set({
+          syncStatus: 'error',
+          googleSessionExpired: true,
+          pendingSyncCount,
+          syncError: msg,
+        });
+        if (!opts?.silent) {
+          get().showToast(msg);
+        }
+        return false;
+      }
+      if (!isNavigatorOnline()) {
+        set({ syncStatus: 'offline', pendingSyncCount, syncError: null });
+        if (!opts?.silent) {
+          get().showToast('오프라인으로 전환되어 동기화가 대기 중입니다.');
+        }
+        return false;
+      }
+      const msg = err instanceof Error ? err.message : '동기화 중 오류가 발생했습니다.';
+      set({ syncStatus: 'error', pendingSyncCount, syncError: msg });
+      if (!opts?.silent) {
+        get().showToast(msg);
+      }
+      return false;
+    }
   },
 }));
