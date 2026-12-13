@@ -224,7 +224,7 @@ export function LibraryView() {
                   void createAndOpenSampleDiary();
                 }}
               >
-                <Sparkles size={14} /> 샘플 다이어리로 시작
+                <Sparkles size={14} /> 2027 기본 다이어리로 시작
               </button>
             </>
           )}
@@ -448,7 +448,7 @@ export function LibraryView() {
               disabled={loading}
               onClick={() => void createAndOpenSampleDiary()}
             >
-              <Sparkles size={15} /> 샘플 다이어리
+              <Sparkles size={15} /> 2027 기본 다이어리
             </button>
 
             <button
@@ -580,7 +580,7 @@ export function LibraryView() {
                 <h3>아직 열린 노트가 없습니다</h3>
                 <p>
                   외부 하이퍼링크 PDF 다이어리를 불러오거나, 기본 속지 노트북 또는
-                  하이퍼링크가 포함된 <strong>샘플 다이어리</strong>로 바로 필기를 시작해 보세요.
+                  하이퍼링크가 포함된 <strong>2027 기본 다이어리</strong>로 바로 필기를 시작해 보세요.
                 </p>
                 <div className="empty-library-cta">
                   <button
@@ -588,7 +588,7 @@ export function LibraryView() {
                     className="btn btn-primary"
                     onClick={() => void createAndOpenSampleDiary()}
                   >
-                    <Sparkles size={15} /> 샘플 다이어리 만들기
+                    <Sparkles size={15} /> 2027 기본 다이어리 만들기
                   </button>
                   <button
                     type="button"

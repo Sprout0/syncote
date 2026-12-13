@@ -792,13 +792,18 @@ export const useAppStore = create<AppState>((set, get) => ({
       const nb = await createSampleDiaryNotebook(get().selectedFolderId);
       set((s) => ({ notebooks: [nb, ...s.notebooks], loading: false }));
       const todayKey = getTodayDateKey();
+      const hasTodayPage = Boolean(nb.dateMap[todayKey]);
       const targetPageId = nb.dateMap[todayKey] ?? nb.pages[0]?.pageId;
       await get().openNotebook(nb.id, targetPageId);
-      get().showToast('오늘 날짜 페이지로 샘플 다이어리를 열었습니다.');
+      get().showToast(
+        hasTodayPage
+          ? '오늘 날짜 페이지로 2027 기본 다이어리를 열었습니다.'
+          : '2027 기본 다이어리를 생성했습니다.',
+      );
       scheduleAutoSync();
     } catch (err) {
       set({ loading: false });
-      get().showToast('샘플 다이어리 생성 중 오류가 발생했습니다.');
+      get().showToast('2027 기본 다이어리 생성 중 오류가 발생했습니다.');
       throw err;
     }
   },

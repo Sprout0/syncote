@@ -20,7 +20,6 @@ import { generateSampleDiaryPdf } from '../engine/sampleDiary.ts';
 import {
   createId,
   createTemplatePageRef,
-  getTodayDateKey,
 } from '../utils/pageOps.ts';
 import { COVER_PALETTE, DEFAULT_SETTINGS, DEFAULT_STICKERS } from './defaults.ts';
 
@@ -526,22 +525,19 @@ export async function createSampleDiaryNotebook(
   folderId: string | null = null,
 ): Promise<NotebookMeta> {
   const today = new Date();
-  const { pdfBytes, dailyPageNumber } = await generateSampleDiaryPdf(today);
+  const { pdfBytes, dateMapByPdfPage } = await generateSampleDiaryPdf(today);
   const copy = new Uint8Array(pdfBytes.byteLength);
   copy.set(pdfBytes);
   const blob = new Blob([copy], { type: 'application/pdf' });
-  const todayKey = getTodayDateKey(today);
 
   return importPdfNotebook({
-    fileName: `${today.getFullYear()} 샘플 디지털 다이어리.pdf`,
+    fileName: '2027 기본 다이어리.pdf',
     blob,
     folderId,
-    tags: ['다이어리', '샘플'],
-    coverColor: '#2c3e50',
+    tags: ['다이어리', '2027'],
+    coverColor: '#334155',
     viewMode: 'single',
-    dateMapByPdfPage: {
-      [todayKey]: dailyPageNumber,
-    },
+    dateMapByPdfPage,
     markPrimaryIfNone: true,
   });
 }
