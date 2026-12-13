@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Bookmark,
   ChevronLeft,
@@ -10,6 +10,13 @@ import {
 import type { PDFDocumentProxy } from 'pdfjs-dist/types/src/display/api';
 import { getNotebookPdfBlob } from '../../db/storage.ts';
 import { getTouchDistance } from '../../engine/gestures.ts';
+import {
+  anchorFromRect,
+  clampZoom,
+  computeAnchorScrollDelta,
+  wheelDeltaToZoomFactor,
+  type ZoomAnchor,
+} from '../../engine/zoomAnchor.ts';
 import {
   computeFittedNormalizedBox,
   computeSavingsPercent,
@@ -125,7 +132,130 @@ export function EditorView({ notebook }: EditorViewProps) {
   const lastPenHoverTsRef = useRef<number>(0);
   const maxTouchCountRef = useRef<number>(0);
   const pinchStartDistRef = useRef<number | null>(null);
-  const pinchStartZoomRef = useRef<number>(1);
+  const pinchEngagedRef = useRef(false);
+  const stageRef = useRef<HTMLDivElement>(null);
+  // Live zoom gesture: the stage is only CSS-scaled; the real zoom is committed once at the end
+  const zoomPreviewRef = useRef<{
+    startZoom: number;
+    scale: number;
+    startMidX: number;
+    startMidY: number;
+    midX: number;
+    midY: number;
+    anchor: ZoomAnchor | null;
+  } | null>(null);
+  const pendingZoomAnchorRef = useRef<ZoomAnchor | null>(null);
+  const wheelCommitTimerRef = useRef<number | null>(null);
+
+  /** Content point (as a fraction of the nearest page frame) under a client position */
+  const captureZoomAnchor = useCallback((clientX: number, clientY: number) => {
+    let best: ZoomAnchor | null = null;
+    let bestDist = Infinity;
+    for (const [pageId, el] of frameRefsMap.current) {
+      const r = el.getBoundingClientRect();
+      const dx = clientX < r.left ? r.left - clientX : clientX > r.right ? clientX - r.right : 0;
+      const dy = clientY < r.top ? r.top - clientY : clientY > r.bottom ? clientY - r.bottom : 0;
+      const d = dx * dx + dy * dy;
+      if (d < bestDist) {
+        bestDist = d;
+        best = anchorFromRect(pageId, r, clientX, clientY);
+        if (d === 0) break;
+      }
+    }
+    return best;
+  }, []);
+
+  const applyZoomAnchor = useCallback((anchor: ZoomAnchor) => {
+    const viewport = viewportRef.current;
+    const frame = frameRefsMap.current.get(anchor.pageId);
+    if (!viewport || !frame) return;
+    const { dx, dy } = computeAnchorScrollDelta(anchor, frame.getBoundingClientRect());
+    viewport.scrollLeft += dx;
+    viewport.scrollTop += dy;
+  }, []);
+
+  const clearStagePreview = useCallback(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    stage.style.transform = '';
+    stage.style.transformOrigin = '';
+    stage.style.willChange = '';
+  }, []);
+
+  const beginZoomPreview = useCallback(
+    (clientX: number, clientY: number) => {
+      const stage = stageRef.current;
+      if (!stage || zoomPreviewRef.current) return;
+      const rect = stage.getBoundingClientRect();
+      zoomPreviewRef.current = {
+        startZoom: useAppStore.getState().zoom,
+        scale: 1,
+        startMidX: clientX,
+        startMidY: clientY,
+        midX: clientX,
+        midY: clientY,
+        anchor: captureZoomAnchor(clientX, clientY),
+      };
+      stage.style.transformOrigin = `${clientX - rect.left}px ${clientY - rect.top}px`;
+      stage.style.willChange = 'transform';
+    },
+    [captureZoomAnchor],
+  );
+
+  const updateZoomPreview = useCallback((scale: number, midX: number, midY: number) => {
+    const p = zoomPreviewRef.current;
+    const stage = stageRef.current;
+    if (!p || !stage) return;
+    p.scale = clampZoom(p.startZoom * scale) / p.startZoom;
+    p.midX = midX;
+    p.midY = midY;
+    stage.style.transform = `translate(${midX - p.startMidX}px, ${midY - p.startMidY}px) scale(${p.scale})`;
+  }, []);
+
+  const commitZoomPreview = useCallback(() => {
+    if (wheelCommitTimerRef.current !== null) {
+      window.clearTimeout(wheelCommitTimerRef.current);
+      wheelCommitTimerRef.current = null;
+    }
+    const p = zoomPreviewRef.current;
+    zoomPreviewRef.current = null;
+    if (!p) return;
+    const target = clampZoom(p.startZoom * p.scale);
+    const anchor = p.anchor ? { ...p.anchor, targetX: p.midX, targetY: p.midY } : null;
+    if (target === useAppStore.getState().zoom) {
+      clearStagePreview();
+      if (anchor) applyZoomAnchor(anchor);
+      return;
+    }
+    // Cleared and re-anchored in the layout effect, in the same frame as the new page sizes
+    pendingZoomAnchorRef.current = anchor;
+    setZoom(target);
+  }, [applyZoomAnchor, clearStagePreview, setZoom]);
+
+  /** Button / keyboard zoom: keep the content at the centre of the viewport in place */
+  const zoomAroundViewportCenter = useCallback(
+    (nextZoom: number) => {
+      const target = clampZoom(nextZoom);
+      if (target === useAppStore.getState().zoom) return;
+      const viewport = viewportRef.current;
+      if (viewport) {
+        const r = viewport.getBoundingClientRect();
+        pendingZoomAnchorRef.current = captureZoomAnchor(
+          r.left + r.width / 2,
+          r.top + r.height / 2,
+        );
+      }
+      setZoom(target);
+    },
+    [captureZoomAnchor, setZoom],
+  );
+
+  useLayoutEffect(() => {
+    clearStagePreview();
+    const anchor = pendingZoomAnchorRef.current;
+    pendingZoomAnchorRef.current = null;
+    if (anchor) applyZoomAnchor(anchor);
+  }, [zoom, applyZoomAnchor, clearStagePreview]);
   const panPrevRef = useRef<{ x: number; y: number } | null>(null);
   const panStartRef = useRef<{ x: number; y: number } | null>(null);
   const panActiveRef = useRef(false);
@@ -139,6 +269,10 @@ export function EditorView({ notebook }: EditorViewProps) {
       }
       if (e.pointerType === 'touch') {
         touchesRef.current.delete(e.pointerId);
+        if (touchesRef.current.size < 2 && zoomPreviewRef.current) {
+          pinchStartDistRef.current = null;
+          commitZoomPreview();
+        }
         if (touchesRef.current.size === 0) {
           pinchStartDistRef.current = null;
           panPrevRef.current = null;
@@ -153,7 +287,7 @@ export function EditorView({ notebook }: EditorViewProps) {
       window.removeEventListener('pointerup', handleWindowPointerEnd);
       window.removeEventListener('pointercancel', handleWindowPointerEnd);
     };
-  }, []);
+  }, [commitZoomPreview]);
 
   useEffect(() => {
     let active = true;
@@ -420,15 +554,30 @@ export function EditorView({ notebook }: EditorViewProps) {
     const el = viewportRef.current;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
-      if (e.ctrlKey || e.metaKey) {
-        e.preventDefault();
-        const delta = e.deltaY > 0 ? -0.1 : 0.1;
-        setZoom(useAppStore.getState().zoom + delta);
+      if (!(e.ctrlKey || e.metaKey)) return;
+      e.preventDefault();
+      if (!zoomPreviewRef.current) beginZoomPreview(e.clientX, e.clientY);
+      const p = zoomPreviewRef.current;
+      if (!p) return;
+      updateZoomPreview(
+        p.scale * wheelDeltaToZoomFactor(e.deltaY, e.deltaMode),
+        p.startMidX,
+        p.startMidY,
+      );
+      if (wheelCommitTimerRef.current !== null) {
+        window.clearTimeout(wheelCommitTimerRef.current);
       }
+      wheelCommitTimerRef.current = window.setTimeout(commitZoomPreview, 160);
     };
     el.addEventListener('wheel', onWheel, { passive: false });
-    return () => el.removeEventListener('wheel', onWheel);
-  }, [setZoom]);
+    return () => {
+      el.removeEventListener('wheel', onWheel);
+      if (wheelCommitTimerRef.current !== null) {
+        window.clearTimeout(wheelCommitTimerRef.current);
+        wheelCommitTimerRef.current = null;
+      }
+    };
+  }, [beginZoomPreview, updateZoomPreview, commitZoomPreview]);
 
   const handleViewportPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     const now = performance.now();
@@ -489,7 +638,11 @@ export function EditorView({ notebook }: EditorViewProps) {
           { clientX: pts[0].currX, clientY: pts[0].currY },
           { clientX: pts[1].currX, clientY: pts[1].currY },
         );
-        pinchStartZoomRef.current = zoom;
+        pinchEngagedRef.current = false;
+        beginZoomPreview(
+          (pts[0].currX + pts[1].currX) / 2,
+          (pts[0].currY + pts[1].currY) / 2,
+        );
       }
     }
   };
@@ -518,10 +671,14 @@ export function EditorView({ notebook }: EditorViewProps) {
           { clientX: pts[0].currX, clientY: pts[0].currY },
           { clientX: pts[1].currX, clientY: pts[1].currY },
         );
-        if (Math.abs(dist - pinchStartDistRef.current) > 8) {
-          const ratio = dist / pinchStartDistRef.current;
-          setZoom(pinchStartZoomRef.current * ratio);
+        if (!pinchEngagedRef.current && Math.abs(dist - pinchStartDistRef.current) > 8) {
+          pinchEngagedRef.current = true;
         }
+        updateZoomPreview(
+          pinchEngagedRef.current ? dist / pinchStartDistRef.current : 1,
+          (pts[0].currX + pts[1].currX) / 2,
+          (pts[0].currY + pts[1].currY) / 2,
+        );
       }
       return;
     }
@@ -578,6 +735,11 @@ export function EditorView({ notebook }: EditorViewProps) {
     });
 
     touchesRef.current.delete(e.pointerId);
+
+    if (touchesRef.current.size < 2 && zoomPreviewRef.current) {
+      pinchStartDistRef.current = null;
+      commitZoomPreview();
+    }
 
     if (touchesRef.current.size === 0) {
       const duration = now - oldestDown;
@@ -806,7 +968,7 @@ export function EditorView({ notebook }: EditorViewProps) {
           onPointerUp={(e) => handleViewportPointerEnd(e, false)}
           onPointerCancel={(e) => handleViewportPointerEnd(e, true)}
         >
-          <div className={stageClass}>
+          <div ref={stageRef} className={stageClass}>
             {visiblePages.map((pg) => {
               const { cssWidth, cssHeight } = computePageCssDimensions(pg);
               const pgData = pagesData[pg.pageId];
@@ -936,7 +1098,7 @@ export function EditorView({ notebook }: EditorViewProps) {
             id="btn-zoom-out"
             className="icon-btn"
             style={{ width: 28, height: 28 }}
-            onClick={() => setZoom(zoom - 0.15)}
+            onClick={() => zoomAroundViewportCenter(zoom - 0.15)}
             title="축소"
             aria-label="축소"
           >
@@ -946,7 +1108,7 @@ export function EditorView({ notebook }: EditorViewProps) {
           <button
             type="button"
             className="hud-page-label"
-            onClick={() => setZoom(1)}
+            onClick={() => zoomAroundViewportCenter(1)}
             title="100%로 초기화"
           >
             {Math.round(zoom * 100)}%
@@ -957,7 +1119,7 @@ export function EditorView({ notebook }: EditorViewProps) {
             id="btn-zoom-in"
             className="icon-btn"
             style={{ width: 28, height: 28 }}
-            onClick={() => setZoom(zoom + 0.15)}
+            onClick={() => zoomAroundViewportCenter(zoom + 0.15)}
             title="확대"
             aria-label="확대"
           >
