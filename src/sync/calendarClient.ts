@@ -1,8 +1,9 @@
 import type { CalendarEventItem, TextChecklistItem } from '../types/schema.ts';
 import { createId } from '../utils/pageOps.ts';
+import { channelStorageKey } from '../utils/appChannel.ts';
 
 const CALENDAR_API_BASE = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';
-const CALENDAR_CACHE_KEY = 'syncote_cal_cache_v1';
+const CALENDAR_CACHE_KEY = channelStorageKey('syncote_cal_cache_v1');
 const MAX_CACHED_DATES = 30;
 
 interface GoogleCalendarApiEvent {

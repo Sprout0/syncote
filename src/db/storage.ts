@@ -43,6 +43,7 @@ import {
   type AssetRecord,
   type AssetStore,
 } from './pageAssets.ts';
+import { LOCAL_DB_NAME } from '../utils/appChannel.ts';
 
 export interface PdfBlobRecord {
   notebookId: string;
@@ -81,7 +82,7 @@ class SyncoteDatabase extends Dexie {
   assets!: Table<AssetRecord, string>;
 
   constructor() {
-    super('syncote_db_v1');
+    super(LOCAL_DB_NAME);
     this.version(1).stores({
       folders: 'id, parentId, updatedAt',
       notebooks: 'id, folderId, isPrimaryDiary, favorite, updatedAt',

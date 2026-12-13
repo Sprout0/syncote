@@ -3,6 +3,8 @@ import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
 const base = process.env.VITE_BASE_PATH || '/';
+// 'beta' builds are deployed under <base>beta/ next to the stable app (see deploy workflow)
+const isBeta = process.env.VITE_APP_CHANNEL === 'beta';
 
 export default defineConfig({
   base,
@@ -12,8 +14,9 @@ export default defineConfig({
       registerType: 'autoUpdate',
       includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png'],
       manifest: {
-        name: 'Syncote — PDF 필기 & 디지털 다이어리',
-        short_name: 'Syncote',
+        id: base,
+        name: isBeta ? 'Syncote Beta — 테스트 버전' : 'Syncote — PDF 필기 & 디지털 다이어리',
+        short_name: isBeta ? 'Syncote β' : 'Syncote',
         description: '로컬 우선 크로스 플랫폼 PDF 필기 & 디지털 다이어리',
         theme_color: '#1e293b',
         background_color: '#f4f2ee',
@@ -46,6 +49,9 @@ export default defineConfig({
         clientsClaim: true,
         maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
         globPatterns: ['**/*.{js,css,html,svg,png,mjs,wasm,woff2}'],
+        // The stable app's service worker must never answer navigations of the beta app
+        // that lives in the beta/ sub-folder of the same origin.
+        navigateFallbackDenylist: isBeta ? [] : [/\/beta\//],
       },
     }),
   ],

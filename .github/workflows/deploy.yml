@@ -1,10 +1,24 @@
 name: Deploy Syncote PWA to GitHub Pages
 
+# Publishes two apps on the same Pages site:
+#   /syncote/        ← main (stable)
+#   /syncote/beta/   ← a work branch for testing before merge (isolated data & Drive folder)
+#
+# The job always runs on main (push to main, or workflow_dispatch on main), so it satisfies the
+# default "github-pages" environment protection. A work-branch push triggers it through
+# beta-trigger.yml with `beta_ref`. Without an explicit beta_ref, the most recently updated
+# claude/* or beta/* branch is used.
+
 on:
   push:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      beta_ref:
+        description: 'Branch to publish at /syncote/beta/ (empty = latest claude/* or beta/* branch)'
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -19,8 +33,10 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
+      - name: Checkout main
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -39,6 +55,54 @@ jobs:
           VITE_BASE_PATH: /syncote/
           VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID }}
         run: npm run build
+
+      - name: Resolve beta branch
+        id: beta
+        env:
+          INPUT_REF: ${{ github.event.inputs.beta_ref }}
+        run: |
+          ref="${INPUT_REF}"
+          if [ -z "$ref" ]; then
+            git fetch --quiet origin '+refs/heads/claude/*:refs/remotes/origin/claude/*' '+refs/heads/beta/*:refs/remotes/origin/beta/*' || true
+            ref=$(git for-each-ref --sort=-committerdate --count=1 --format='%(refname:lstrip=3)' refs/remotes/origin/claude refs/remotes/origin/beta)
+          fi
+          if [ -n "$ref" ] && git ls-remote --exit-code --heads origin "$ref" >/dev/null; then
+            echo "ref=$ref" >> "$GITHUB_OUTPUT"
+            echo "Beta branch: $ref"
+          else
+            echo "No beta branch found"
+          fi
+
+      - name: Checkout beta branch
+        if: steps.beta.outputs.ref != ''
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.beta.outputs.ref }}
+          path: beta-src
+
+      - name: Build beta (isolated channel)
+        id: beta_build
+        if: steps.beta.outputs.ref != ''
+        continue-on-error: true
+        working-directory: beta-src
+        env:
+          VITE_BASE_PATH: /syncote/beta/
+          VITE_APP_CHANNEL: beta
+          VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID }}
+          BETA_REF: ${{ steps.beta.outputs.ref }}
+        run: |
+          npm ci
+          npm test
+          npm run build
+          mkdir -p ../dist/beta
+          cp -R dist/. ../dist/beta/
+          echo "Published ${BETA_REF} ($(git rev-parse --short HEAD)) at /syncote/beta/" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Report beta failure
+        if: steps.beta_build.outcome == 'failure'
+        env:
+          BETA_REF: ${{ steps.beta.outputs.ref }}
+        run: echo "::warning::Beta branch ${BETA_REF} failed tests/build; only the stable app was deployed."
 
       - name: Setup Pages
         uses: actions/configure-pages@v5

@@ -46,6 +46,20 @@
 
 ---
 
+## 베타(테스트) 배포
+
+`main`에 머지하기 전에 작업 브랜치를 실제 기기에서 시험할 수 있도록 같은 사이트의 하위 경로에 함께 배포합니다.
+
+| 주소 | 내용 |
+|---|---|
+| `https://sprout0.github.io/syncote/` | 정식 버전 (`main`) |
+| `https://sprout0.github.io/syncote/beta/` | 베타 버전 (가장 최근에 push된 `claude/*` 또는 `beta/*` 브랜치) |
+
+- 작업 브랜치에 push하면 `beta-trigger.yml`이 `main`의 배포 워크플로를 실행해 `/syncote/beta/`를 갱신합니다. (이 기능은 `deploy.yml` 최신본이 `main`에 한 번 머지된 뒤부터 동작합니다.)
+- Actions → *Deploy Syncote PWA to GitHub Pages* → **Run workflow**에서 `beta_ref`에 브랜치 이름을 넣어 직접 배포할 수도 있습니다.
+- 베타는 화면 왼쪽 아래 **BETA** 표시가 있으며, 기기 저장소(IndexedDB `syncote_beta_db_v1`)·로그인 정보·Google Drive 폴더(`Syncote-beta/`)가 정식 버전과 완전히 분리되어 실제 노트에 영향을 주지 않습니다. (Google Calendar는 실제 캘린더를 사용합니다.)
+- 베타 브랜치의 테스트나 빌드가 실패하면 정식 버전만 배포됩니다.
+
 ## 로컬 개발 및 테스트
 
 ```bash

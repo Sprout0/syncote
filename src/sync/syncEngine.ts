@@ -49,6 +49,7 @@ import {
   uploadDriveJsonFile,
   verifyDriveItemExists,
 } from './driveClient.ts';
+import { DRIVE_ROOT_FOLDER_NAME } from '../utils/appChannel.ts';
 
 export const DRIVE_ROOT_META_KEY = 'drive_root';
 const ASSET_SYNC_PREFIX = 'asset_up:';
@@ -103,7 +104,7 @@ async function ensureRootFolders(
     }
   }
 
-  const rootFolderId = await ensureDriveFolder(accessToken, 'Syncote');
+  const rootFolderId = await ensureDriveFolder(accessToken, DRIVE_ROOT_FOLDER_NAME);
   const [notebooksFolderId, stickersFolderId] = await Promise.all([
     ensureDriveFolder(accessToken, 'notebooks', rootFolderId),
     ensureDriveFolder(accessToken, 'stickers', rootFolderId),

@@ -1,0 +1,27 @@
+name: Publish work branch to /syncote/beta/
+
+# A push to a work branch asks the main deploy workflow (which runs on main, so it passes the
+# github-pages environment protection) to also publish this branch at /syncote/beta/.
+# Note: this only works once deploy.yml with the `beta_ref` input exists on main.
+
+on:
+  push:
+    branches:
+      - 'claude/**'
+      - 'beta/**'
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  trigger:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Dispatch deploy on main with this branch as beta
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh workflow run deploy.yml --ref main -f beta_ref="${GITHUB_REF_NAME}" \
+            || echo "::warning::deploy.yml on main does not accept beta_ref yet (merge this branch once to enable beta deploys)."

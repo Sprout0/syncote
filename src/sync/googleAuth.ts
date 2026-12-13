@@ -1,4 +1,5 @@
 import type { GoogleUserProfile } from '../types/schema.ts';
+import { channelStorageKey } from '../utils/appChannel.ts';
 
 export const GOOGLE_OAUTH_SCOPES = [
   'https://www.googleapis.com/auth/drive.file',
@@ -7,7 +8,7 @@ export const GOOGLE_OAUTH_SCOPES = [
   'profile',
 ].join(' ');
 
-const SESSION_STORAGE_KEY = 'syncote_google_session_v1';
+const SESSION_STORAGE_KEY = channelStorageKey('syncote_google_session_v1');
 const GSI_SCRIPT_SRC = 'https://accounts.google.com/gsi/client';
 
 export interface GoogleSession {

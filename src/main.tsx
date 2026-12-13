@@ -5,6 +5,11 @@ import './styles/layout.css';
 import './styles/library.css';
 import './styles/editor.css';
 import App from './App.tsx';
+import { IS_BETA } from './utils/appChannel.ts';
+
+if (IS_BETA) {
+  document.title = `[베타] ${document.title}`;
+}
 
 if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
   const hadController = Boolean(navigator.serviceWorker.controller);

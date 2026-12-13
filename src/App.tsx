@@ -2,6 +2,7 @@ import { Suspense, lazy, useEffect } from 'react';
 import { LibraryView } from './components/library/LibraryView.tsx';
 import { flushPendingPageSaves, useAppStore } from './store/useAppStore.ts';
 import { ensurePersistentStorage } from './utils/storagePersistence.ts';
+import { IS_BETA } from './utils/appChannel.ts';
 
 // Code splitting: the editor (pdf.js, ink engine, toolbars) and settings load on first use
 const EditorView = lazy(() =>
@@ -121,6 +122,12 @@ export default function App() {
         <Suspense fallback={null}>
           <SettingsModal />
         </Suspense>
+      )}
+
+      {IS_BETA && (
+        <div className="beta-channel-badge" title="테스트용 베타 버전: 노트와 Drive 폴더(Syncote-beta)가 정식 버전과 분리되어 있습니다">
+          BETA
+        </div>
       )}
 
       {toastMessage && (
