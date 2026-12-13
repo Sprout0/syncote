@@ -189,6 +189,12 @@ export interface PageData {
   updatedAt: number;
   strokes: Stroke[];
   elements?: PageElement[];
+  /**
+   * Deletion records for strokes/elements removed on this page: id → deletedAt (ms).
+   * Used by the sync merge so items erased on one device do not come back from another
+   * device's offline copy. An item survives only if its updatedAt is newer than its record.
+   */
+  deletedIds?: Record<string, number>;
 }
 
 export interface PenPresetConfig {

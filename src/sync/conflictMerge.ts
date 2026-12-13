@@ -7,6 +7,7 @@ import type {
   Stroke,
   SyncTombstones,
 } from '../types/schema.ts';
+import { filterDeleted, mergeDeletedIds } from '../engine/pageChanges.ts';
 
 function mergeTimestampMaps(
   a: Record<string, number>,
@@ -180,49 +181,65 @@ export function mergePageData(
 ): PageMergeResult {
   const localElements = Array.isArray(local.elements) ? local.elements : [];
   const remoteElements = Array.isArray(remote.elements) ? remote.elements : [];
+  // Deletion records always travel with the winner so later merges still honour them
+  const deletedIds = mergeDeletedIds(local.deletedIds, remote.deletedIds);
+  const withDeleted = (page: PageData): PageData =>
+    Object.keys(deletedIds).length > 0 ? { ...page, deletedIds } : page;
 
   const localChanged = local.updatedAt > lastSyncedUpdatedAt;
   const remoteChanged = remote.updatedAt > lastSyncedUpdatedAt;
 
   if (!localChanged && !remoteChanged) {
     if (remote.updatedAt > local.updatedAt && !pagesEqual(local, remote)) {
-      return { merged: { ...remote, elements: remoteElements }, outcome: 'remote', hadConflict: false };
+      return {
+        merged: withDeleted({ ...remote, elements: remoteElements }),
+        outcome: 'remote',
+        hadConflict: false,
+      };
     }
     return { merged: { ...local, elements: localElements }, outcome: 'unchanged', hadConflict: false };
   }
 
   if (localChanged && !remoteChanged) {
-    return { merged: { ...local, elements: localElements }, outcome: 'local', hadConflict: false };
+    return {
+      merged: withDeleted({ ...local, elements: localElements }),
+      outcome: 'local',
+      hadConflict: false,
+    };
   }
 
   if (!localChanged && remoteChanged) {
-    return { merged: { ...remote, elements: remoteElements }, outcome: 'remote', hadConflict: false };
+    return {
+      merged: withDeleted({ ...remote, elements: remoteElements }),
+      outcome: 'remote',
+      hadConflict: false,
+    };
   }
 
   if (pagesEqual(local, remote)) {
     const newer = remote.updatedAt > local.updatedAt ? remote : local;
     return {
-      merged: {
+      merged: withDeleted({
         ...newer,
         elements: Array.isArray(newer.elements) ? newer.elements : [],
-      },
+      }),
       outcome: remote.updatedAt > local.updatedAt ? 'remote' : 'local',
       hadConflict: false,
     };
   }
 
-  // Concurrent offline edits on both devices: preserve unique strokes & elements from both sides
-  const mergedStrokes = mergeById<Stroke>(
-    local.strokes,
-    remote.strokes,
-    local.updatedAt,
-    remote.updatedAt,
+  // Concurrent offline edits on both devices: keep every item either side still has, newest
+  // version per id, then drop items that were deleted after their last edit on either device.
+  // Items without updatedAt (written before per-item stamping) lose against a deletion record.
+  const mergedStrokes = filterDeleted(
+    mergeById<Stroke>(local.strokes, remote.strokes, local.updatedAt, remote.updatedAt),
+    deletedIds,
+    0,
   );
-  const mergedElements = mergeById<PageElement>(
-    localElements,
-    remoteElements,
-    local.updatedAt,
-    remote.updatedAt,
+  const mergedElements = filterDeleted(
+    mergeById<PageElement>(localElements, remoteElements, local.updatedAt, remote.updatedAt),
+    deletedIds,
+    0,
   );
 
   return {
@@ -234,6 +251,7 @@ export function mergePageData(
       updatedAt: Math.max(local.updatedAt, remote.updatedAt, Date.now()),
       strokes: mergedStrokes,
       elements: mergedElements,
+      ...(Object.keys(deletedIds).length > 0 ? { deletedIds } : {}),
     },
     outcome: 'merged',
     hadConflict: true,

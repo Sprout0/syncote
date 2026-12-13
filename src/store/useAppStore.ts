@@ -24,6 +24,7 @@ import {
 } from '../db/storage.ts';
 import { DEFAULT_SETTINGS, DEFAULT_STICKERS } from '../db/defaults.ts';
 import { computeFittedNormalizedBox } from '../engine/imageOptimize.ts';
+import { stampPageChanges } from '../engine/pageChanges.ts';
 import {
   moveElementInStack,
   setElementBelowInk,
@@ -320,6 +321,7 @@ interface PendingSaveEntry {
   pageId: string;
   strokes: Stroke[];
   elements: PageElement[];
+  deletedIds?: Record<string, number>;
 }
 
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
@@ -378,7 +380,13 @@ export async function flushPendingPageSaves(): Promise<void> {
 
   await Promise.all(
     entries.map((entry) =>
-      savePageData(entry.notebookId, entry.pageId, entry.strokes, entry.elements).catch(() => null),
+      savePageData(
+        entry.notebookId,
+        entry.pageId,
+        entry.strokes,
+        entry.elements,
+        entry.deletedIds,
+      ).catch(() => null),
     ),
   );
   scheduleAutoSync();
@@ -389,14 +397,15 @@ function schedulePageSave(
   pageId: string,
   strokes: Stroke[],
   elements: PageElement[],
+  deletedIds?: Record<string, number>,
 ): void {
   const existing = saveTimers.get(pageId);
   if (existing) clearTimeout(existing);
-  pendingSavePayloads.set(pageId, { notebookId, pageId, strokes, elements });
+  pendingSavePayloads.set(pageId, { notebookId, pageId, strokes, elements, deletedIds });
   const timer = setTimeout(() => {
     saveTimers.delete(pageId);
     pendingSavePayloads.delete(pageId);
-    void savePageData(notebookId, pageId, strokes, elements)
+    void savePageData(notebookId, pageId, strokes, elements, deletedIds)
       .then(() => {
         scheduleAutoSync();
       })
@@ -1329,14 +1338,18 @@ export const useAppStore = create<AppState>((set, get) => ({
         }
       : prevHistory;
 
+    const now = Date.now();
+    // Per-item updatedAt + deletion records → safe merges of concurrent offline edits
+    const stamped = stampPageChanges(prevPageData, nextStrokes, nextElements, now);
     const nextPageData: PageData = {
       schemaVersion: 1,
       pageId,
       notebookId: activeId,
       revision: (prevPageData?.revision ?? 0) + 1,
-      updatedAt: Date.now(),
-      strokes: nextStrokes,
-      elements: nextElements,
+      updatedAt: now,
+      strokes: stamped.strokes,
+      elements: stamped.elements,
+      deletedIds: stamped.deletedIds,
     };
 
     set((s) => ({
@@ -1345,7 +1358,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       historyByPage: { ...s.historyByPage, [pageId]: nextHistory },
     }));
 
-    schedulePageSave(activeId, pageId, nextStrokes, nextElements);
+    schedulePageSave(activeId, pageId, stamped.strokes, stamped.elements, stamped.deletedIds);
   },
 
   addPageElement: (pageId, element) => {
@@ -1438,14 +1451,22 @@ export const useAppStore = create<AppState>((set, get) => ({
       future: [currentSnapshot, ...hist.future].slice(0, MAX_HISTORY_PER_PAGE),
     };
 
+    const now = Date.now();
+    const stamped = stampPageChanges(
+      prevPageData,
+      previousSnapshot.strokes,
+      previousSnapshot.elements,
+      now,
+    );
     const nextPageData: PageData = {
       schemaVersion: 1,
       pageId,
       notebookId: activeId,
       revision: (prevPageData?.revision ?? 0) + 1,
-      updatedAt: Date.now(),
-      strokes: previousSnapshot.strokes,
-      elements: previousSnapshot.elements,
+      updatedAt: now,
+      strokes: stamped.strokes,
+      elements: stamped.elements,
+      deletedIds: stamped.deletedIds,
     };
 
     set((s) => ({
@@ -1454,7 +1475,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       lassoSelection: null,
     }));
 
-    schedulePageSave(activeId, pageId, previousSnapshot.strokes, previousSnapshot.elements);
+    schedulePageSave(activeId, pageId, stamped.strokes, stamped.elements, stamped.deletedIds);
   },
 
   redo: (targetPageId) => {
@@ -1476,14 +1497,17 @@ export const useAppStore = create<AppState>((set, get) => ({
       future: hist.future.slice(1),
     };
 
+    const now = Date.now();
+    const stamped = stampPageChanges(prevPageData, nextSnapshot.strokes, nextSnapshot.elements, now);
     const nextPageData: PageData = {
       schemaVersion: 1,
       pageId,
       notebookId: activeId,
       revision: (prevPageData?.revision ?? 0) + 1,
-      updatedAt: Date.now(),
-      strokes: nextSnapshot.strokes,
-      elements: nextSnapshot.elements,
+      updatedAt: now,
+      strokes: stamped.strokes,
+      elements: stamped.elements,
+      deletedIds: stamped.deletedIds,
     };
 
     set((s) => ({
@@ -1492,7 +1516,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       lassoSelection: null,
     }));
 
-    schedulePageSave(activeId, pageId, nextSnapshot.strokes, nextSnapshot.elements);
+    schedulePageSave(activeId, pageId, stamped.strokes, stamped.elements, stamped.deletedIds);
   },
 
   canUndo: (targetPageId) => {

@@ -572,9 +572,11 @@ export async function savePageData(
   pageId: string,
   strokes: Stroke[],
   elements: PageElement[] = [],
+  deletedIds?: Record<string, number>,
 ): Promise<PageData> {
   const existing = await db.pages.get(pageId);
   const now = Date.now();
+  const nextDeletedIds = deletedIds ?? existing?.deletedIds;
   const nextData: PageData = {
     schemaVersion: SYNCOTE_SCHEMA_VERSION,
     pageId,
@@ -583,6 +585,7 @@ export async function savePageData(
     updatedAt: now,
     strokes,
     elements,
+    ...(nextDeletedIds && Object.keys(nextDeletedIds).length > 0 ? { deletedIds: nextDeletedIds } : {}),
   };
   await db.transaction('rw', db.pages, db.notebooks, db.syncQueue, async () => {
     await db.pages.put(nextData);
