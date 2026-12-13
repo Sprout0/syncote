@@ -15,6 +15,7 @@ import {
 } from '../../engine/gestures.ts';
 import { IMAGE_QUALITY_PRESETS } from '../../engine/imageOptimize.ts';
 import { useAppStore } from '../../store/useAppStore.ts';
+import { StorageStatusCard } from './StorageStatusCard.tsx';
 import { getBuildGoogleClientId, getConfiguredClientId } from '../../sync/googleAuth.ts';
 import type { ImageQualityPreset, SPenButtonAction, ThemeMode, ToolbarDock } from '../../types/schema.ts';
 
@@ -448,6 +449,8 @@ export function SettingsModal() {
             </div>
           )}
         </div>
+
+        <StorageStatusCard />
 
         <div className="field-group">
           <span className="field-label">이미지 삽입 화질 (자동 경량화)</span>

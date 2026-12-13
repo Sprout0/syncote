@@ -3,6 +3,7 @@ import { SettingsModal } from './components/common/SettingsModal.tsx';
 import { EditorView } from './components/editor/EditorView.tsx';
 import { LibraryView } from './components/library/LibraryView.tsx';
 import { flushPendingPageSaves, useAppStore } from './store/useAppStore.ts';
+import { ensurePersistentStorage } from './utils/storagePersistence.ts';
 
 export default function App() {
   const {
@@ -18,6 +19,9 @@ export default function App() {
   useEffect(() => {
     void initApp();
   }, [initApp]);
+
+  // Local-first data protection: ask the browser not to evict IndexedDB (notes, PDFs, images)
+  useEffect(() => ensurePersistentStorage(), []);
 
   useEffect(() => {
     const onOnlineStatus = () => {
