@@ -27,6 +27,7 @@ import {
 } from '../../engine/lasso.ts';
 import { renderPaperTemplateToCanvas } from '../../engine/paperTemplates.ts';
 import { extractPdfLinks, renderPdfPageToCanvas } from '../../engine/pdfLoader.ts';
+import { getCanvasDpr } from '../../engine/zoomAnchor.ts';
 import { recognizeShape } from '../../engine/shapeRecognition.ts';
 import type { ZoomBox } from '../../store/useAppStore.ts';
 import type {
@@ -315,7 +316,7 @@ export function PageCanvas({
     if (!isVisible) return;
     const canvas = bgCanvasRef.current;
     if (!canvas) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    const dpr = getCanvasDpr(debouncedDims.w, debouncedDims.h);
 
     if (pageRef.sourceType === 'pdf') {
       if (!pdfDoc || !pageRef.pdfPageNumber) return;
@@ -357,7 +358,7 @@ export function PageCanvas({
   useEffect(() => {
     const canvas = inkCanvasRef.current;
     if (!canvas) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    const dpr = getCanvasDpr(cssWidth, cssHeight);
     const targetW = Math.max(1, Math.round(cssWidth * dpr));
     const targetH = Math.max(1, Math.round(cssHeight * dpr));
     if (canvas.width !== targetW || canvas.height !== targetH) {
@@ -377,7 +378,7 @@ export function PageCanvas({
   useEffect(() => {
     const live = liveCanvasRef.current;
     if (!live) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    const dpr = getCanvasDpr(cssWidth, cssHeight);
     const targetW = Math.max(1, Math.round(cssWidth * dpr));
     const targetH = Math.max(1, Math.round(cssHeight * dpr));
     if (live.width !== targetW || live.height !== targetH) {
@@ -492,7 +493,7 @@ export function PageCanvas({
   const drawLiveStroke = (stroke: Stroke | null) => {
     const live = liveCanvasRef.current;
     if (!live) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    const dpr = getCanvasDpr(cssWidth, cssHeight);
     const ctx = live.getContext('2d', { alpha: true });
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -505,7 +506,7 @@ export function PageCanvas({
   const drawEraserCursor = (xPx: number, yPx: number, activeErasing: boolean) => {
     const live = liveCanvasRef.current;
     if (!live) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    const dpr = getCanvasDpr(cssWidth, cssHeight);
     const ctx = live.getContext('2d', { alpha: true });
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -531,7 +532,7 @@ export function PageCanvas({
   const drawTapePreview = (a: Point2D, b: Point2D) => {
     const live = liveCanvasRef.current;
     if (!live) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    const dpr = getCanvasDpr(cssWidth, cssHeight);
     const ctx = live.getContext('2d', { alpha: true });
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -554,7 +555,7 @@ export function PageCanvas({
   const redrawWorkingStrokesPreview = (list: Stroke[]) => {
     const canvas = inkCanvasRef.current;
     if (!canvas) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    const dpr = getCanvasDpr(cssWidth, cssHeight);
     const targetW = Math.max(1, Math.round(cssWidth * dpr));
     const targetH = Math.max(1, Math.round(cssHeight * dpr));
     if (canvas.width !== targetW || canvas.height !== targetH) {
@@ -1578,7 +1579,7 @@ export function PageCanvas({
       const inkCanvas = inkCanvasRef.current;
       const inkCtx = inkCanvas?.getContext('2d', { alpha: true });
       if (inkCtx) {
-        const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+        const dpr = getCanvasDpr(cssWidth, cssHeight);
         inkCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
         renderStrokeToCanvas(inkCtx, finalized, cssWidth, cssHeight, isNightInverted);
       }

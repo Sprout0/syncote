@@ -302,6 +302,10 @@
   flex-direction: column;
   align-items: center;
   gap: 24px;
+  /* Auto margins centre the stack but collapse to 0 when it is wider than the viewport,
+     so a zoomed page overflows to the right only and stays fully scrollable */
+  margin-left: auto;
+  margin-right: auto;
 }
 
 .pages-stage-single {
