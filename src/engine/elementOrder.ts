@@ -152,3 +152,63 @@ function sameOrder(a: PageElement[], b: PageElement[]): boolean {
   }
   return true;
 }
+
+// ---------------------------------------------------------------------------
+// Group operations (lasso multi-selection). Selected elements keep their relative order.
+// ---------------------------------------------------------------------------
+
+function partitionSelected(elements: PageElement[], ids: ReadonlySet<string>) {
+  const ordered = normalizeElementOrder(elements);
+  const picked = ordered.filter((el) => ids.has(el.id));
+  const rest = ordered.filter((el) => !ids.has(el.id));
+  return { picked, ...splitElementsByLayer(rest) };
+}
+
+/** Put the selected elements right under (true) / right over (false) the handwriting. */
+export function setElementsBelowInk(
+  elements: PageElement[],
+  ids: ReadonlySet<string>,
+  belowInk: boolean,
+): PageElement[] {
+  const { picked, below, above } = partitionSelected(elements, ids);
+  if (picked.length === 0) return elements;
+  const moved = picked.map((el) => withLayerFlag(el, belowInk));
+  return [...below, ...moved, ...above];
+}
+
+/** Move the selected elements to the very front (above ink) or very back (below ink). */
+export function moveElementsToEdge(
+  elements: PageElement[],
+  ids: ReadonlySet<string>,
+  edge: 'front' | 'back',
+): PageElement[] {
+  const { picked, below, above } = partitionSelected(elements, ids);
+  if (picked.length === 0) return elements;
+  if (edge === 'front') {
+    return [...below, ...above, ...picked.map((el) => withLayerFlag(el, false))];
+  }
+  return [...picked.map((el) => withLayerFlag(el, true)), ...below, ...above];
+}
+
+export function setElementsOpacity(
+  elements: PageElement[],
+  ids: ReadonlySet<string>,
+  opacity: number,
+): PageElement[] {
+  const value = clampElementOpacity(opacity);
+  let changed = false;
+  const next = elements.map((el) => {
+    if (!ids.has(el.id)) return el;
+    if (value >= 1) {
+      if (el.opacity === undefined) return el;
+      changed = true;
+      const copy = { ...el } as PageElement;
+      delete copy.opacity;
+      return copy;
+    }
+    if (el.opacity === value) return el;
+    changed = true;
+    return { ...el, opacity: value } as PageElement;
+  });
+  return changed ? next : elements;
+}

@@ -10,8 +10,11 @@ import {
   clampElementOpacity,
   getElementOpacity,
   moveElementInStack,
+  moveElementsToEdge,
   normalizeElementOrder,
   setElementBelowInk,
+  setElementsBelowInk,
+  setElementsOpacity,
 } from '../engine/elementOrder.ts';
 import { computeStrokeBBox } from '../engine/inkRenderer.ts';
 import { findHitElementAtPoint } from '../engine/lasso.ts';
@@ -133,6 +136,48 @@ describe('elementOrder: unified z-stack with the handwriting layer', () => {
     const over = img('over');
     // deliberately non-normalized array (e.g. pasted below-ink element appended at the end)
     expect(findHitElementAtPoint([over, under], 0.2, 0.2)?.id).toBe('over');
+  });
+});
+
+describe('elementOrder: lasso group operations', () => {
+  const a = img('a', { belowInk: true });
+  const b = img('b');
+  const c = img('c');
+  const d = img('d');
+
+  it('setElementsBelowInk moves a group under / over the ink keeping relative order', () => {
+    expect(ids(setElementsBelowInk([a, b, c, d], new Set(['d', 'b']), true))).toEqual([
+      'a(below)',
+      'b(below)',
+      'd(below)',
+      'c',
+    ]);
+    expect(ids(setElementsBelowInk([a, b], new Set(['a']), false))).toEqual(['a', 'b']);
+  });
+
+  it('moveElementsToEdge jumps to the front (above ink) or back (below ink)', () => {
+    expect(ids(moveElementsToEdge([a, b, c, d], new Set(['a', 'c']), 'front'))).toEqual([
+      'b',
+      'd',
+      'a',
+      'c',
+    ]);
+    expect(ids(moveElementsToEdge([a, b, c, d], new Set(['c', 'd']), 'back'))).toEqual([
+      'c(below)',
+      'd(below)',
+      'a(below)',
+      'b',
+    ]);
+  });
+
+  it('setElementsOpacity clamps, drops the field at 100% and keeps identity when unchanged', () => {
+    const arr = [img('x', { opacity: 0.5 }), img('y')];
+    const half = setElementsOpacity(arr, new Set(['y']), 0.5);
+    expect(half[1].opacity).toBe(0.5);
+    expect(setElementsOpacity(half, new Set(['x', 'y']), 0.5)).toBe(half);
+    const full = setElementsOpacity(half, new Set(['x']), 1);
+    expect('opacity' in full[0]).toBe(false);
+    expect(setElementsOpacity(arr, new Set(['y']), 0.01)[1].opacity).toBe(0.1);
   });
 });
 
@@ -502,6 +547,77 @@ describe('PageCanvas / ElementsOverlay layering UI', () => {
     expect(fwdBtn.disabled).toBe(false);
     act(() => fwdBtn.click());
     expect(reorderSpy).toHaveBeenCalledWith(PAGE_REF.pageId, 'under', 'forward');
+  });
+
+  it('lasso selection with elements offers layer / edge / group opacity tools', () => {
+    const snapSpy = vi.fn();
+    const els = [img('p1'), img('p2'), img('p3', { belowInk: true })];
+    act(() => {
+      renderPageCanvas(root, {
+        elements: els,
+        lassoSelection: {
+          pageId: PAGE_REF.pageId,
+          strokeIds: [],
+          elementIds: ['p1', 'p2'],
+          bbox: [0.1, 0.1, 0.4, 0.4],
+        },
+        onApplyPageSnapshot: snapSpy,
+      });
+    });
+
+    const layerBtn = container.querySelector('#btn-lasso-layer') as HTMLButtonElement;
+    expect(layerBtn.textContent).toContain('필기 아래로');
+    act(() => layerBtn.click());
+    expect(ids(snapSpy.mock.calls[0][2])).toEqual(['p3(below)', 'p1(below)', 'p2(below)']);
+    expect(snapSpy.mock.calls[0][3]).toBe(true);
+
+    act(() => (container.querySelector('#btn-lasso-back') as HTMLButtonElement).click());
+    expect(ids(snapSpy.mock.calls[1][2])).toEqual(['p1(below)', 'p2(below)', 'p3(below)']);
+
+    // group opacity: two slider moves → first pushes history, second does not
+    act(() => (container.querySelector('#btn-lasso-opacity') as HTMLButtonElement).click());
+    const range = container.querySelector('#lasso-opacity-range') as HTMLInputElement;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    act(() => {
+      setter.call(range, '60');
+      range.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    act(() => {
+      setter.call(range, '50');
+      range.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const opacityCalls = snapSpy.mock.calls.slice(2);
+    expect(opacityCalls).toHaveLength(2);
+    expect(opacityCalls[0][3]).toBe(true);
+    expect(opacityCalls[1][3]).toBe(false);
+    expect(opacityCalls[1][2].filter((e: PageElement) => e.opacity === 0.5).map((e: PageElement) => e.id)).toEqual(['p1', 'p2']);
+
+    // gesture end → next change pushes history again
+    act(() => {
+      range.dispatchEvent(new Event('pointerup', { bubbles: true }));
+    });
+    act(() => {
+      setter.call(range, '30');
+      range.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(snapSpy.mock.calls.at(-1)?.[3]).toBe(true);
+  });
+
+  it('strokes-only lasso selection hides the element layer tools', () => {
+    act(() => {
+      renderPageCanvas(root, {
+        elements: [img('p1')],
+        lassoSelection: {
+          pageId: PAGE_REF.pageId,
+          strokeIds: ['s1'],
+          elementIds: [],
+          bbox: [0.1, 0.1, 0.4, 0.4],
+        },
+      });
+    });
+    expect(container.querySelector('#btn-lasso-layer')).toBeNull();
+    expect(container.querySelector('#btn-lasso-opacity')).toBeNull();
+    expect(container.querySelector('#btn-lasso-copy')).not.toBeNull();
   });
 
   it('opacity slider previews live and commits a single history update on release', () => {

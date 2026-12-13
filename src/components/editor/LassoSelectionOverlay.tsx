@@ -1,8 +1,19 @@
 import { useRef, useState } from 'react';
-import { BookmarkPlus, Copy, Palette, RotateCw, Trash2 } from 'lucide-react';
+import {
+  Blend,
+  BookmarkPlus,
+  BringToFront,
+  Copy,
+  Layers,
+  Palette,
+  RotateCw,
+  SendToBack,
+  Trash2,
+} from 'lucide-react';
 import { PEN_SWATCHES } from '../../db/defaults.ts';
+import { clampElementOpacity, getElementOpacity, isBelowInk } from '../../engine/elementOrder.ts';
 import type { Point2D } from '../../engine/lasso.ts';
-import type { LassoSelection } from '../../types/schema.ts';
+import type { LassoSelection, PageElement } from '../../types/schema.ts';
 
 interface LassoSelectionOverlayProps {
   activePath: Point2D[];
@@ -18,6 +29,12 @@ interface LassoSelectionOverlayProps {
   onCopy: () => void;
   onSaveAsSticker: () => void;
   onDelete: () => void;
+  /** Elements (images, stickers, tapes, text) inside the selection — enables layer/opacity tools */
+  selectedElements?: PageElement[];
+  onSetElementsBelowInk?: (belowInk: boolean) => void;
+  onMoveElementsToEdge?: (edge: 'front' | 'back') => void;
+  /** Live opacity preview while dragging; `final` = gesture finished */
+  onSetElementsOpacity?: (opacity: number, final: boolean) => void;
 }
 
 export function LassoSelectionOverlay({
@@ -34,8 +51,22 @@ export function LassoSelectionOverlay({
   onCopy,
   onSaveAsSticker,
   onDelete,
+  selectedElements = [],
+  onSetElementsBelowInk,
+  onMoveElementsToEdge,
+  onSetElementsOpacity,
 }: LassoSelectionOverlayProps) {
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [opacityOpen, setOpacityOpen] = useState(false);
+  const hasElements = selectedElements.length > 0;
+  const allBelowInk = hasElements && selectedElements.every(isBelowInk);
+  const groupOpacityPct = hasElements
+    ? Math.round(
+        (selectedElements.reduce((sum, el) => sum + getElementOpacity(el), 0) /
+          selectedElements.length) *
+          100,
+      )
+    : 100;
   const dragRef = useRef<{
     mode: 'move' | 'scale' | 'rotate';
     startX: number;
@@ -169,7 +200,10 @@ export function LassoSelectionOverlay({
               type="button"
               id="btn-lasso-recolor"
               className={`el-bar-btn ${paletteOpen ? 'is-active' : ''}`}
-              onClick={() => setPaletteOpen((v) => !v)}
+              onClick={() => {
+                setPaletteOpen((v) => !v);
+                setOpacityOpen(false);
+              }}
               title="색상 변경"
             >
               <Palette size={13} /> 색상
@@ -183,6 +217,59 @@ export function LassoSelectionOverlay({
             >
               <Copy size={13} /> 복사
             </button>
+            {hasElements && onSetElementsBelowInk && (
+              <button
+                type="button"
+                id="btn-lasso-layer"
+                className={`el-bar-btn ${allBelowInk ? 'is-active' : ''}`}
+                onClick={() => onSetElementsBelowInk(!allBelowInk)}
+                title={
+                  allBelowInk
+                    ? '선택한 객체를 필기 위로 올리기'
+                    : '선택한 객체를 필기 아래로 보내기 (위에 펜으로 쓰기)'
+                }
+              >
+                <Layers size={13} /> {allBelowInk ? '필기 위로' : '필기 아래로'}
+              </button>
+            )}
+            {hasElements && onMoveElementsToEdge && (
+              <>
+                <button
+                  type="button"
+                  id="btn-lasso-front"
+                  className="el-bar-btn"
+                  onClick={() => onMoveElementsToEdge('front')}
+                  title="맨 앞으로 가져오기"
+                  aria-label="맨 앞으로 가져오기"
+                >
+                  <BringToFront size={13} />
+                </button>
+                <button
+                  type="button"
+                  id="btn-lasso-back"
+                  className="el-bar-btn"
+                  onClick={() => onMoveElementsToEdge('back')}
+                  title="맨 뒤로 보내기 (필기 아래)"
+                  aria-label="맨 뒤로 보내기"
+                >
+                  <SendToBack size={13} />
+                </button>
+              </>
+            )}
+            {hasElements && onSetElementsOpacity && (
+              <button
+                type="button"
+                id="btn-lasso-opacity"
+                className={`el-bar-btn ${opacityOpen ? 'is-active' : ''}`}
+                onClick={() => {
+                  setOpacityOpen((v) => !v);
+                  setPaletteOpen(false);
+                }}
+                title="선택한 객체 투명도"
+              >
+                <Blend size={13} /> {groupOpacityPct}%
+              </button>
+            )}
             {selection.strokeIds.length > 0 && (
               <button
                 type="button"
@@ -204,6 +291,34 @@ export function LassoSelectionOverlay({
               <Trash2 size={13} />
             </button>
           </div>
+
+          {opacityOpen && hasElements && onSetElementsOpacity && (
+            <div
+              className="lasso-color-popover lasso-opacity-popover"
+              onPointerDown={(e) => e.stopPropagation()}
+            >
+              <label className="el-opacity-control">
+                <span className="el-opacity-label">투명도</span>
+                <input
+                  type="range"
+                  id="lasso-opacity-range"
+                  className="el-opacity-range"
+                  min={10}
+                  max={100}
+                  step={5}
+                  value={groupOpacityPct}
+                  aria-label="선택한 객체 투명도"
+                  onChange={(e) =>
+                    onSetElementsOpacity(clampElementOpacity(Number(e.target.value) / 100), false)
+                  }
+                  onPointerUp={() => onSetElementsOpacity(groupOpacityPct / 100, true)}
+                  onKeyUp={() => onSetElementsOpacity(groupOpacityPct / 100, true)}
+                  onBlur={() => onSetElementsOpacity(groupOpacityPct / 100, true)}
+                />
+                <span className="el-opacity-value">{groupOpacityPct}%</span>
+              </label>
+            </div>
+          )}
 
           {paletteOpen && (
             <div

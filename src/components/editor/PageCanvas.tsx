@@ -49,7 +49,13 @@ import type {
 } from '../../types/schema.ts';
 import { createId, normalizePointToPage } from '../../utils/pageOps.ts';
 import { ElementsOverlay, type ElementLiveDrag } from './ElementsOverlay.tsx';
-import { isBelowInk, type ElementOrderAction } from '../../engine/elementOrder.ts';
+import {
+  isBelowInk,
+  moveElementsToEdge,
+  setElementsBelowInk,
+  setElementsOpacity,
+  type ElementOrderAction,
+} from '../../engine/elementOrder.ts';
 import { LassoSelectionOverlay } from './LassoSelectionOverlay.tsx';
 
 interface PageCanvasProps {
@@ -188,6 +194,8 @@ export function PageCanvas({
   const [links, setLinks] = useState<PdfLinkAnnotation[]>([]);
   // Shared live move/resize/opacity preview for the below-ink and above-ink element layers
   const [elementLiveDrag, setElementLiveDrag] = useState<ElementLiveDrag | null>(null);
+  // Lasso group opacity slider: first change of a gesture pushes one undo entry
+  const lassoOpacityGestureRef = useRef(false);
   const [debouncedDims, setDebouncedDims] = useState({ w: cssWidth, h: cssHeight });
   const [activeLassoPath, setActiveLassoPath] = useState<Point2D[]>([]);
 
@@ -1757,6 +1765,32 @@ export function PageCanvas({
           if (sticker) {
             onSaveVectorSticker(sticker);
           }
+        }}
+        selectedElements={
+          pageSelection
+            ? elements.filter((el) => pageSelection.elementIds.includes(el.id))
+            : []
+        }
+        onSetElementsBelowInk={(below) => {
+          if (!pageSelection) return;
+          const next = setElementsBelowInk(elements, new Set(pageSelection.elementIds), below);
+          if (next !== elements) onApplyPageSnapshot(pageRef.pageId, strokes, next, true);
+        }}
+        onMoveElementsToEdge={(edge) => {
+          if (!pageSelection) return;
+          const next = moveElementsToEdge(elements, new Set(pageSelection.elementIds), edge);
+          if (next !== elements) onApplyPageSnapshot(pageRef.pageId, strokes, next, true);
+        }}
+        onSetElementsOpacity={(opacity, final) => {
+          if (!pageSelection) return;
+          if (final) {
+            lassoOpacityGestureRef.current = false;
+            return;
+          }
+          const next = setElementsOpacity(elements, new Set(pageSelection.elementIds), opacity);
+          if (next === elements) return;
+          onApplyPageSnapshot(pageRef.pageId, strokes, next, !lassoOpacityGestureRef.current);
+          lassoOpacityGestureRef.current = true;
         }}
         onDelete={() => {
           if (!pageSelection) return;
