@@ -63,6 +63,7 @@ import type {
   NotebookMeta,
   PageData,
   PageElement,
+  PageFitMode,
   PageRef,
   PaperTemplate,
   PenFavorite,
@@ -298,6 +299,7 @@ export interface AppState {
   setToolbarDock: (dock: ToolbarDock) => void;
   setPalmRejection: (val: boolean) => void;
   setPdfNightMode: (val: boolean) => void;
+  setPageFitMode: (mode: PageFitMode) => void;
 
   calendarDrawerOpen: boolean;
   googleUser: GoogleUserProfile | null;
@@ -1874,6 +1876,10 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   setPdfNightMode: (pdfNightMode) => {
     updateSettingsAndPersist(get, set, (prev) => ({ ...prev, pdfNightMode }));
+  },
+
+  setPageFitMode: (pageFitMode) => {
+    updateSettingsAndPersist(get, set, (prev) => ({ ...prev, pageFitMode }));
   },
 
   setGoogleClientId: (clientId) => {

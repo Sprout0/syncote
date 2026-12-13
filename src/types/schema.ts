@@ -225,6 +225,9 @@ export interface TextDefaultsConfig {
   backgroundColor: string;
 }
 
+/** How a page is sized at 100%: whole page visible, or fill the width */
+export type PageFitMode = 'page' | 'width';
+
 export interface AppSettings {
   themeMode: ThemeMode;
   toolbarDock: ToolbarDock;
@@ -245,6 +248,7 @@ export interface AppSettings {
   imageQualityPreset: ImageQualityPreset;
   googleClientId: string;
   autoSyncEnabled: boolean;
+  pageFitMode: PageFitMode;
 }
 
 export interface LassoSelection {

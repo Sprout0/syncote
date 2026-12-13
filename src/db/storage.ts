@@ -392,6 +392,7 @@ export async function loadAppSettings(): Promise<AppSettings> {
       Array.isArray(saved.penFavorites) && saved.penFavorites.length > 0
         ? saved.penFavorites
         : DEFAULT_SETTINGS.penFavorites,
+    pageFitMode: saved.pageFitMode === 'width' ? 'width' : 'page',
   };
 }
 

@@ -69,6 +69,7 @@ const mockStore = vi.hoisted(() => {
     imageQualityPreset: 'standard',
     googleClientId: '',
     autoSyncEnabled: true,
+    pageFitMode: 'page',
   });
 
   const db: MockDbState = {
