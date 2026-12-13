@@ -17,6 +17,7 @@ import {
   groupEventsByDate,
   shiftMonthKey,
 } from '../utils/calendarGrid.ts';
+import { channelStorageKey } from '../utils/appChannel.ts';
 import { getTodayDateKey } from '../utils/pageOps.ts';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -191,7 +192,7 @@ describe('month calendar UI', () => {
     expect(fetchUrls.some((u) => u.includes('maxResults=250'))).toBe(true);
     expect(loadCachedMonthEvents(today.slice(0, 7))).toHaveLength(1);
     // The view choice is remembered
-    expect(localStorage.getItem('syncote_cal_view_v1')).toBe('month');
+    expect(localStorage.getItem(channelStorageKey('syncote_cal_view_v1'))).toBe('month');
 
     // Next month, then select a date there: the day section follows
     act(() => (container.querySelector('[aria-label="다음 달"]') as HTMLButtonElement).click());
