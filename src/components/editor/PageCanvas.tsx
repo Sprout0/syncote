@@ -49,7 +49,7 @@ import type {
 } from '../../types/schema.ts';
 import { createId, normalizePointToPage } from '../../utils/pageOps.ts';
 import { ElementsOverlay, type ElementLiveDrag } from './ElementsOverlay.tsx';
-import type { ElementOrderAction } from '../../engine/elementOrder.ts';
+import { isBelowInk, type ElementOrderAction } from '../../engine/elementOrder.ts';
 import { LassoSelectionOverlay } from './LassoSelectionOverlay.tsx';
 
 interface PageCanvasProps {
@@ -983,8 +983,12 @@ export function PageCanvas({
       now,
     );
 
+    // Elements sent below the handwriting are a writing surface for the pen: a still pen must not
+    // long-press-select them (finger / mouse long-press still does).
+    const penSelectableElements =
+      native.pointerType === 'pen' ? elements.filter((el) => !isBelowInk(el)) : elements;
     const hitEl = !sPenErase
-      ? findHitElementAtPoint(elements, firstPt.x, firstPt.y, pageAspect)
+      ? findHitElementAtPoint(penSelectableElements, firstPt.x, firstPt.y, pageAspect)
       : null;
     const hitLink = !sPenErase && !hitEl ? findHitLink(firstPt.x, firstPt.y) : undefined;
     downHitElRef.current = hitEl ? { id: hitEl.id, kind: hitEl.kind } : null;

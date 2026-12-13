@@ -391,6 +391,88 @@ describe('PageCanvas / ElementsOverlay layering UI', () => {
     expect(commitSpy).toHaveBeenCalledTimes(1);
   });
 
+  it('below-ink elements: a still pen keeps writing, finger and mouse long-press still select', () => {
+    vi.useFakeTimers();
+    try {
+      const selectSpy = vi.fn();
+      const commitSpy = vi.fn();
+      const els = [img('under', { belowInk: true, x: 0, y: 0, w: 1, h: 1 })];
+      act(() => {
+        renderPageCanvas(root, {
+          elements: els,
+          onSelectElement: selectSpy,
+          onCommitStroke: commitSpy,
+          palmRejection: true,
+        });
+      });
+      const live = container.querySelector('.page-layer-active')!;
+
+      // 1. Pen held still for 600ms over the below-ink image → no selection, dot stroke committed
+      act(() => {
+        dispatchPointer(live, 'pointerdown', { pointerId: 1, pointerType: 'pen', clientX: 100, clientY: 100 });
+      });
+      act(() => {
+        vi.advanceTimersByTime(600);
+      });
+      act(() => {
+        dispatchPointer(live, 'pointerup', { pointerId: 1, pointerType: 'pen', clientX: 100, clientY: 100, buttons: 0 });
+      });
+      expect(selectSpy).not.toHaveBeenCalledWith('under');
+      expect(commitSpy).toHaveBeenCalledTimes(1);
+
+      // 2. Palm-rejected finger long-press → selects
+      act(() => {
+        dispatchPointer(live, 'pointerdown', { pointerId: 2, pointerType: 'touch', clientX: 120, clientY: 120 });
+      });
+      act(() => {
+        vi.advanceTimersByTime(600);
+      });
+      act(() => {
+        dispatchPointer(live, 'pointerup', { pointerId: 2, pointerType: 'touch', clientX: 120, clientY: 120, buttons: 0 });
+      });
+      expect(selectSpy).toHaveBeenCalledWith('under');
+
+      // 3. Mouse long-press (PC has no finger) → selects
+      selectSpy.mockClear();
+      act(() => {
+        dispatchPointer(live, 'pointerdown', { pointerId: 3, pointerType: 'mouse', clientX: 140, clientY: 140 });
+      });
+      act(() => {
+        vi.advanceTimersByTime(600);
+      });
+      act(() => {
+        dispatchPointer(live, 'pointerup', { pointerId: 3, pointerType: 'mouse', clientX: 140, clientY: 140, buttons: 0 });
+      });
+      expect(selectSpy).toHaveBeenCalledWith('under');
+      expect(commitSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('above-ink elements are still long-press selectable with the pen', () => {
+    vi.useFakeTimers();
+    try {
+      const selectSpy = vi.fn();
+      act(() => {
+        renderPageCanvas(root, {
+          elements: [img('over', { x: 0, y: 0, w: 1, h: 1 })],
+          onSelectElement: selectSpy,
+        });
+      });
+      const live = container.querySelector('.page-layer-active')!;
+      act(() => {
+        dispatchPointer(live, 'pointerdown', { pointerId: 1, pointerType: 'pen', clientX: 100, clientY: 100 });
+      });
+      act(() => {
+        vi.advanceTimersByTime(600);
+      });
+      expect(selectSpy).toHaveBeenCalledWith('over');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('a selected below-ink element gets an invisible interactive frame with layer controls above the ink', () => {
     const belowSpy = vi.fn();
     const reorderSpy = vi.fn();
