@@ -57,6 +57,7 @@ export interface NotebookMeta {
   /** YYYY-MM-DD -> pageId mapping for one-tap diary entry */
   dateMap: Record<string, string>;
   lastOpenedPageId?: string;
+  trashedAt?: number | null;
   createdAt: number;
   updatedAt: number;
 }

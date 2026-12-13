@@ -409,7 +409,11 @@ import {
 } from '../sync/conflictMerge.ts';
 import { revokeGoogleToken, saveGoogleSession } from '../sync/googleAuth.ts';
 import { runIncrementalSync } from '../sync/syncEngine.ts';
-import { sanitizeExternalUrl } from '../utils/pageOps.ts';
+import {
+  TRASH_RETENTION_MS,
+  getTrashRemainingDays,
+  sanitizeExternalUrl,
+} from '../utils/pageOps.ts';
 
 interface FakeDriveNode {
   id: string;
@@ -1362,5 +1366,162 @@ describe('Milestone 3: conflictMerge, Drive incremental sync, Google Calendar & 
     expect(sanitizeExternalUrl('data:text/html,<script>alert(1)</script>')).toBeNull();
     expect(sanitizeExternalUrl('file:///etc/passwd')).toBeNull();
     expect(sanitizeExternalUrl('   ')).toBeNull();
+  });
+
+  it('supports notebook Trash, restore, permanent delete, emptyTrash, 30-day auto-purge, and LibraryView UI', async () => {
+    const now = Date.now();
+    expect(getTrashRemainingDays(now, now)).toBe(30);
+    expect(getTrashRemainingDays(now - 10 * 24 * 60 * 60 * 1000, now)).toBe(20);
+    expect(getTrashRemainingDays(now - TRASH_RETENTION_MS, now)).toBe(0);
+
+    // 1. Auto-purge expired trashed notebook during initApp
+    const expiredNb: NotebookMeta = {
+      schemaVersion: SYNCOTE_SCHEMA_VERSION,
+      id: 'nb_expired',
+      title: '만료된 노트',
+      folderId: null,
+      tags: [],
+      favorite: false,
+      isPrimaryDiary: false,
+      coverColor: '#1e293b',
+      hasSourcePdf: false,
+      viewMode: 'single',
+      pages: [],
+      dateMap: {},
+      trashedAt: now - TRASH_RETENTION_MS - 5000,
+      createdAt: now - 40 * 24 * 60 * 60 * 1000,
+      updatedAt: now - TRASH_RETENTION_MS - 5000,
+    };
+    const keepNb: NotebookMeta = {
+      ...expiredNb,
+      id: 'nb_keep',
+      title: '보관중인 노트',
+      folderId: 'fld_deleted',
+      isPrimaryDiary: true,
+      favorite: true,
+      tags: ['diary'],
+      trashedAt: now - 2 * 24 * 60 * 60 * 1000,
+      createdAt: now - 5 * 24 * 60 * 60 * 1000,
+      updatedAt: now - 2 * 24 * 60 * 60 * 1000,
+    };
+    const activeNb: NotebookMeta = {
+      ...expiredNb,
+      id: 'nb_active',
+      title: '활성 다이어리',
+      isPrimaryDiary: true,
+      trashedAt: null,
+      pages: [
+        {
+          pageId: 'pg_act_1',
+          sourceType: 'template',
+          template: 'lined',
+          widthPt: 595,
+          heightPt: 842,
+          rotation: 0,
+        },
+      ],
+      createdAt: now - 1000,
+      updatedAt: now - 1000,
+    };
+    mockStore.db.notebooks.push(expiredNb, keepNb, activeNb);
+    mockStore.db.pagesData.set('pg_act_1', {
+      schemaVersion: SYNCOTE_SCHEMA_VERSION,
+      pageId: 'pg_act_1',
+      notebookId: 'nb_active',
+      revision: 1,
+      updatedAt: now - 1000,
+      strokes: [],
+      elements: [],
+    });
+
+    await act(async () => {
+      useAppStore.setState({ initialized: false, loading: false });
+      await useAppStore.getState().initApp();
+    });
+
+    expect(useAppStore.getState().notebooks.map((n) => n.id)).toEqual(['nb_active', 'nb_keep']);
+    expect(mockStore.db.tombstones.notebooks.nb_expired).toBeTypeOf('number');
+
+    // 2. trashNotebook blocks openNotebook and clears isPrimaryDiary; restoreNotebook drops stale folderId
+    await useAppStore.getState().openNotebook('nb_active', 'pg_act_1');
+    expect(useAppStore.getState().activeNotebookId).toBe('nb_active');
+
+    await useAppStore.getState().trashNotebook('nb_active');
+    expect(useAppStore.getState().activeNotebookId).toBeNull();
+    const trashedActive = useAppStore.getState().notebooks.find((n) => n.id === 'nb_active')!;
+    expect(trashedActive.trashedAt).toBeTypeOf('number');
+    expect(trashedActive.isPrimaryDiary).toBe(false);
+
+    await useAppStore.getState().openNotebook('nb_active');
+    expect(useAppStore.getState().activeNotebookId).toBeNull();
+
+    // Sync merge preserves trashedAt from newer side
+    const syncedTrash = mergeNotebookMeta(
+      { ...activeNb, trashedAt: null, updatedAt: now },
+      trashedActive,
+      {},
+    );
+    expect(syncedTrash.trashedAt).toBe(trashedActive.trashedAt);
+
+    await useAppStore.getState().restoreNotebook('nb_keep');
+    const restoredKeep = useAppStore.getState().notebooks.find((n) => n.id === 'nb_keep')!;
+    expect(restoredKeep.trashedAt).toBeNull();
+    expect(restoredKeep.folderId).toBeNull();
+
+    // 3. LibraryView UI: Trash nav item, remaining-days badge, restore, and emptyTrash
+    act(() => {
+      useAppStore.setState({
+        libraryFilter: 'all',
+        selectedFolderId: null,
+        selectedTag: null,
+        searchQuery: '',
+      });
+    });
+
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() => {
+      root?.render(createElement(LibraryView));
+    });
+
+    const trashNav = container.querySelector('#btn-nav-trash') as HTMLButtonElement;
+    expect(trashNav).toBeTruthy();
+    expect(trashNav.textContent).toContain('1');
+
+    act(() => {
+      trashNav.click();
+    });
+
+    expect(container.querySelector('.trash-banner')).toBeTruthy();
+    expect(container.textContent).toContain('활성 다이어리');
+    expect(container.textContent).toContain('30일 후 영구 삭제');
+
+    const restoreBtn = container.querySelector('.btn-trash-restore') as HTMLButtonElement;
+    expect(restoreBtn).toBeTruthy();
+    await act(async () => {
+      restoreBtn.click();
+      await Promise.resolve();
+    });
+    expect(useAppStore.getState().notebooks.find((n) => n.id === 'nb_active')?.trashedAt).toBeNull();
+    expect(container.textContent).toContain('휴지통이 비어 있습니다');
+
+    // Trash both notebooks and verify emptyTrash button removes all trashed items permanently
+    await act(async () => {
+      await useAppStore.getState().trashNotebook('nb_active');
+      await useAppStore.getState().trashNotebook('nb_keep');
+    });
+
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const emptyBtn = container.querySelector('#btn-empty-trash') as HTMLButtonElement;
+    expect(emptyBtn).toBeTruthy();
+    await act(async () => {
+      emptyBtn.click();
+      await Promise.resolve();
+    });
+
+    expect(useAppStore.getState().notebooks).toHaveLength(0);
+    expect(mockStore.db.tombstones.notebooks.nb_active).toBeTypeOf('number');
+    expect(mockStore.db.tombstones.notebooks.nb_keep).toBeTypeOf('number');
   });
 });

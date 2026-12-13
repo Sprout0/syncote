@@ -54,7 +54,10 @@ export function LibraryView() {
     toggleNotebookFavorite,
     pinPrimaryDiary,
     updateNotebookTags,
-    removeNotebook,
+    trashNotebook,
+    restoreNotebook,
+    permanentlyDeleteNotebook,
+    emptyTrash,
     setThemeMode,
     setSettingsOpen,
     syncNow,
@@ -66,20 +69,42 @@ export function LibraryView() {
   const [addingFolder, setAddingFolder] = useState(false);
   const pdfInputRef = useRef<HTMLInputElement>(null);
 
-  const primaryDiary = useMemo(
-    () => notebooks.find((n) => n.isPrimaryDiary) ?? null,
+  const activeNotebooks = useMemo(
+    () => notebooks.filter((n) => !n.trashedAt),
     [notebooks],
+  );
+
+  const trashedNotebooks = useMemo(
+    () =>
+      notebooks
+        .filter((n) => Boolean(n.trashedAt))
+        .sort((a, b) => (b.trashedAt ?? 0) - (a.trashedAt ?? 0)),
+    [notebooks],
+  );
+
+  const primaryDiary = useMemo(
+    () => activeNotebooks.find((n) => n.isPrimaryDiary) ?? null,
+    [activeNotebooks],
   );
 
   const allTags = useMemo(() => {
     const tagSet = new Set<string>();
-    notebooks.forEach((nb) => nb.tags.forEach((t) => tagSet.add(t)));
+    activeNotebooks.forEach((nb) => nb.tags.forEach((t) => tagSet.add(t)));
     return Array.from(tagSet).sort((a, b) => a.localeCompare(b, 'ko'));
-  }, [notebooks]);
+  }, [activeNotebooks]);
 
   const filteredNotebooks = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return notebooks.filter((nb) => {
+    if (libraryFilter === 'trash') {
+      return trashedNotebooks.filter((nb) => {
+        if (!q) return true;
+        return (
+          nb.title.toLowerCase().includes(q) ||
+          nb.tags.some((t) => t.toLowerCase().includes(q))
+        );
+      });
+    }
+    return activeNotebooks.filter((nb) => {
       if (libraryFilter === 'favorites' && !nb.favorite) return false;
       if (selectedFolderId !== null && nb.folderId !== selectedFolderId) return false;
       if (selectedTag && !nb.tags.includes(selectedTag)) return false;
@@ -90,9 +115,17 @@ export function LibraryView() {
       }
       return true;
     });
-  }, [notebooks, libraryFilter, selectedFolderId, selectedTag, searchQuery]);
+  }, [
+    activeNotebooks,
+    trashedNotebooks,
+    libraryFilter,
+    selectedFolderId,
+    selectedTag,
+    searchQuery,
+  ]);
 
   const activeFolderTitle = useMemo(() => {
+    if (libraryFilter === 'trash') return '휴지통';
     if (selectedTag) return `#${selectedTag}`;
     if (libraryFilter === 'favorites') return '즐겨찾기';
     if (selectedFolderId) {
@@ -217,7 +250,7 @@ export function LibraryView() {
               <BookOpen size={15} />
               <span className="sidebar-nav-label">전체 노트</span>
             </span>
-            <span className="sidebar-nav-count">{notebooks.length}</span>
+            <span className="sidebar-nav-count">{activeNotebooks.length}</span>
           </button>
 
           <button
@@ -235,8 +268,26 @@ export function LibraryView() {
               <span className="sidebar-nav-label">즐겨찾기</span>
             </span>
             <span className="sidebar-nav-count">
-              {notebooks.filter((n) => n.favorite).length}
+              {activeNotebooks.filter((n) => n.favorite).length}
             </span>
+          </button>
+
+          <button
+            type="button"
+            id="btn-nav-trash"
+            className={`sidebar-nav-item ${libraryFilter === 'trash' ? 'is-active' : ''}`}
+            onClick={() => {
+              setLibraryFilter('trash');
+              setSelectedFolderId(null);
+              setSelectedTag(null);
+              setSidebarOpen(false);
+            }}
+          >
+            <span className="sidebar-nav-left">
+              <Trash2 size={15} />
+              <span className="sidebar-nav-label">휴지통</span>
+            </span>
+            <span className="sidebar-nav-count">{trashedNotebooks.length}</span>
           </button>
         </nav>
 
@@ -281,8 +332,8 @@ export function LibraryView() {
           )}
 
           {folders.map((fld) => {
-            const count = notebooks.filter((n) => n.folderId === fld.id).length;
-            const isActive = selectedFolderId === fld.id;
+            const count = activeNotebooks.filter((n) => n.folderId === fld.id).length;
+            const isActive = libraryFilter !== 'trash' && selectedFolderId === fld.id;
             return (
               <div
                 key={fld.id}
@@ -490,37 +541,72 @@ export function LibraryView() {
             <span className="library-section-meta">{filteredNotebooks.length}개 항목</span>
           </div>
 
-          {filteredNotebooks.length === 0 ? (
-            <div className="empty-library-state">
-              <h3>아직 열린 노트가 없습니다</h3>
-              <p>
-                외부 하이퍼링크 PDF 다이어리를 불러오거나, 기본 속지 노트북 또는
-                하이퍼링크가 포함된 <strong>샘플 다이어리</strong>로 바로 필기를 시작해 보세요.
-              </p>
-              <div className="empty-library-cta">
+          {libraryFilter === 'trash' && (
+            <div className="trash-banner">
+              <span className="trash-banner-text">
+                <Trash2 size={15} />
+                휴지통에 보관된 노트는 30일 후 자동으로 영구 삭제됩니다.
+              </span>
+              {trashedNotebooks.length > 0 && (
                 <button
                   type="button"
-                  className="btn btn-primary"
-                  onClick={() => void createAndOpenSampleDiary()}
+                  id="btn-empty-trash"
+                  className="btn btn-trash-purge"
+                  style={{ flex: 'none', height: 30, padding: '0 12px' }}
+                  onClick={() => {
+                    if (
+                      window.confirm(
+                        `휴지통의 노트 ${trashedNotebooks.length}개를 모두 영구 삭제할까요?\n삭제 후에는 복구할 수 없습니다.`,
+                      )
+                    ) {
+                      void emptyTrash();
+                    }
+                  }}
                 >
-                  <Sparkles size={15} /> 샘플 다이어리 만들기
+                  휴지통 비우기
                 </button>
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => pdfInputRef.current?.click()}
-                >
-                  <FileUp size={15} /> PDF 불러오기
-                </button>
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => setNewModalOpen(true)}
-                >
-                  <Plus size={15} /> 빈 노트북 만들기
-                </button>
-              </div>
+              )}
             </div>
+          )}
+
+          {filteredNotebooks.length === 0 ? (
+            libraryFilter === 'trash' ? (
+              <div className="empty-library-state">
+                <h3>휴지통이 비어 있습니다</h3>
+                <p>삭제한 노트북은 30일간 보관되며 언제든 복원할 수 있습니다.</p>
+              </div>
+            ) : (
+              <div className="empty-library-state">
+                <h3>아직 열린 노트가 없습니다</h3>
+                <p>
+                  외부 하이퍼링크 PDF 다이어리를 불러오거나, 기본 속지 노트북 또는
+                  하이퍼링크가 포함된 <strong>샘플 다이어리</strong>로 바로 필기를 시작해 보세요.
+                </p>
+                <div className="empty-library-cta">
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => void createAndOpenSampleDiary()}
+                  >
+                    <Sparkles size={15} /> 샘플 다이어리 만들기
+                  </button>
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => pdfInputRef.current?.click()}
+                  >
+                    <FileUp size={15} /> PDF 불러오기
+                  </button>
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => setNewModalOpen(true)}
+                  >
+                    <Plus size={15} /> 빈 노트북 만들기
+                  </button>
+                </div>
+              </div>
+            )
           ) : (
             <div className="notebook-grid">
               {filteredNotebooks.map((nb) => (
@@ -534,7 +620,9 @@ export function LibraryView() {
                   onRename={(id, title) => void renameNotebook(id, title)}
                   onMoveFolder={(id, fId) => void moveNotebookToFolder(id, fId)}
                   onUpdateTags={(id, tags) => void updateNotebookTags(id, tags)}
-                  onDelete={(id) => void removeNotebook(id)}
+                  onTrash={(id) => void trashNotebook(id)}
+                  onRestore={(id) => void restoreNotebook(id)}
+                  onPermanentDelete={(id) => void permanentlyDeleteNotebook(id)}
                 />
               ))}
             </div>

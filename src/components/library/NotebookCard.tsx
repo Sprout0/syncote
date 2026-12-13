@@ -4,11 +4,13 @@ import {
   FolderInput,
   MoreVertical,
   Pencil,
+  RotateCcw,
   Star,
   Tag,
   Trash2,
 } from 'lucide-react';
 import type { Folder, NotebookMeta } from '../../types/schema.ts';
+import { getTrashRemainingDays } from '../../utils/pageOps.ts';
 
 interface NotebookCardProps {
   notebook: NotebookMeta;
@@ -19,7 +21,9 @@ interface NotebookCardProps {
   onRename: (notebookId: string, newTitle: string) => void;
   onMoveFolder: (notebookId: string, folderId: string | null) => void;
   onUpdateTags: (notebookId: string, tags: string[]) => void;
-  onDelete: (notebookId: string) => void;
+  onTrash: (notebookId: string) => void;
+  onRestore?: (notebookId: string) => void;
+  onPermanentDelete?: (notebookId: string) => void;
 }
 
 export function NotebookCard({
@@ -31,11 +35,19 @@ export function NotebookCard({
   onRename,
   onMoveFolder,
   onUpdateTags,
-  onDelete,
+  onTrash,
+  onRestore,
+  onPermanentDelete,
 }: NotebookCardProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [movingFolder, setMovingFolder] = useState(false);
   const cardRef = useRef<HTMLDivElement>(null);
+
+  const isTrashed = Boolean(notebook.trashedAt);
+  const remainingDays =
+    typeof notebook.trashedAt === 'number'
+      ? getTrashRemainingDays(notebook.trashedAt)
+      : null;
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -72,10 +84,20 @@ export function NotebookCard({
     }
   };
 
-  const handleDelete = () => {
+  const handleTrash = () => {
     setMenuOpen(false);
-    if (window.confirm(`"${notebook.title}" 노트를 삭제하시겠습니까?`)) {
-      onDelete(notebook.id);
+    if (window.confirm(`"${notebook.title}" 노트를 휴지통으로 이동할까요?`)) {
+      onTrash(notebook.id);
+    }
+  };
+
+  const handlePermanentDelete = () => {
+    if (
+      window.confirm(
+        `"${notebook.title}" 노트를 영구 삭제할까요?\n삭제 후에는 복구할 수 없습니다.`,
+      )
+    ) {
+      onPermanentDelete?.(notebook.id);
     }
   };
 
@@ -85,21 +107,31 @@ export function NotebookCard({
   });
 
   return (
-    <article className="notebook-card" ref={cardRef}>
+    <article
+      className={`notebook-card ${isTrashed ? 'is-trashed' : ''}`}
+      ref={cardRef}
+    >
       <button
         type="button"
         className="notebook-cover-btn"
         onClick={() => onOpen(notebook.id)}
-        aria-label={`${notebook.title} 열기`}
+        aria-label={isTrashed ? `${notebook.title} (휴지통)` : `${notebook.title} 열기`}
       >
-        {notebook.isPrimaryDiary && (
+        {isTrashed && remainingDays !== null ? (
+          <div className="notebook-card-badges">
+            <span className="notebook-badge-pill is-trash">
+              <Trash2 size={11} />
+              {remainingDays === 0 ? '오늘 영구 삭제 예정' : `${remainingDays}일 후 영구 삭제`}
+            </span>
+          </div>
+        ) : notebook.isPrimaryDiary ? (
           <div className="notebook-card-badges">
             <span className="notebook-badge-pill">
               <CalendarCheck size={12} />
               대표 다이어리
             </span>
           </div>
-        )}
+        ) : null}
 
         {notebook.thumbnailDataUrl ? (
           <img
@@ -131,36 +163,57 @@ export function NotebookCard({
           </div>
         </div>
 
-        <div className="notebook-card-actions">
-          <button
-            type="button"
-            className={`icon-btn ${notebook.favorite ? 'is-active' : ''}`}
-            onClick={() => onToggleFavorite(notebook.id)}
-            aria-label="즐겨찾기 토글"
-            title="즐겨찾기"
-          >
-            <Star
-              size={15}
-              fill={notebook.favorite ? 'currentColor' : 'none'}
-            />
-          </button>
+        {!isTrashed && (
+          <div className="notebook-card-actions">
+            <button
+              type="button"
+              className={`icon-btn ${notebook.favorite ? 'is-active' : ''}`}
+              onClick={() => onToggleFavorite(notebook.id)}
+              aria-label="즐겨찾기 토글"
+              title="즐겨찾기"
+            >
+              <Star
+                size={15}
+                fill={notebook.favorite ? 'currentColor' : 'none'}
+              />
+            </button>
 
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={() => {
-              setMenuOpen((v) => !v);
-              setMovingFolder(false);
-            }}
-            aria-label="노트북 메뉴"
-            title="더보기"
-          >
-            <MoreVertical size={15} />
-          </button>
-        </div>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => {
+                setMenuOpen((v) => !v);
+                setMovingFolder(false);
+              }}
+              aria-label="노트북 메뉴"
+              title="더보기"
+            >
+              <MoreVertical size={15} />
+            </button>
+          </div>
+        )}
       </div>
 
-      {menuOpen && (
+      {isTrashed && (
+        <div className="trash-card-actions">
+          <button
+            type="button"
+            className="btn btn-trash-restore"
+            onClick={() => onRestore?.(notebook.id)}
+          >
+            <RotateCcw size={13} /> 복원
+          </button>
+          <button
+            type="button"
+            className="btn btn-trash-purge"
+            onClick={handlePermanentDelete}
+          >
+            <Trash2 size={13} /> 영구 삭제
+          </button>
+        </div>
+      )}
+
+      {!isTrashed && menuOpen && (
         <div className="notebook-menu-popover" role="menu">
           {!movingFolder ? (
             <>
@@ -198,9 +251,9 @@ export function NotebookCard({
               <button
                 type="button"
                 className="menu-item-btn is-danger"
-                onClick={handleDelete}
+                onClick={handleTrash}
               >
-                <Trash2 size={14} /> 삭제
+                <Trash2 size={14} /> 휴지통으로 이동
               </button>
             </>
           ) : (

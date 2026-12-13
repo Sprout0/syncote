@@ -67,6 +67,7 @@ import type {
   ViewMode,
 } from '../types/schema.ts';
 import {
+  TRASH_RETENTION_MS,
   createId,
   duplicatePageRef,
   getTodayDateKey,
@@ -75,7 +76,7 @@ import {
   rotateClockwise,
 } from '../utils/pageOps.ts';
 
-export type LibraryFilter = 'all' | 'favorites';
+export type LibraryFilter = 'all' | 'favorites' | 'trash';
 
 interface PageSnapshot {
   strokes: Stroke[];
@@ -188,6 +189,10 @@ export interface AppState {
   toggleNotebookFavorite: (notebookId: string) => Promise<void>;
   pinPrimaryDiary: (notebookId: string) => Promise<void>;
   removeNotebook: (notebookId: string) => Promise<void>;
+  trashNotebook: (notebookId: string) => Promise<void>;
+  restoreNotebook: (notebookId: string) => Promise<void>;
+  permanentlyDeleteNotebook: (notebookId: string) => Promise<void>;
+  emptyTrash: () => Promise<void>;
   updateNotebookTags: (notebookId: string, tags: string[]) => Promise<void>;
 
   // Editor navigation & page actions
@@ -514,7 +519,7 @@ async function reloadLocalDataAfterSync(
   const activeId = get().activeNotebookId;
   if (activeId) {
     const activeNb = notebooks.find((n) => n.id === activeId);
-    if (!activeNb) {
+    if (!activeNb || activeNb.trashedAt) {
       set({
         folders,
         notebooks,
@@ -532,7 +537,11 @@ async function reloadLocalDataAfterSync(
         editingTextId: null,
         selectedElementId: null,
       });
-      get().showToast('원격에서 삭제된 노트북이 닫혔습니다.');
+      get().showToast(
+        !activeNb
+          ? '원격에서 삭제된 노트북이 닫혔습니다.'
+          : '다른 기기에서 휴지통으로 이동된 노트북이 닫혔습니다.',
+      );
       return pendingSyncCount;
     }
 
@@ -651,6 +660,22 @@ export const useAppStore = create<AppState>((set, get) => ({
           countSyncQueue().catch(() => 0),
           getSyncMeta<DriveRootMeta>(DRIVE_ROOT_META_KEY).catch(() => undefined),
         ]);
+      const now = Date.now();
+      const expiredTrashed = notebooks.filter(
+        (nb) =>
+          typeof nb.trashedAt === 'number' && now - nb.trashedAt >= TRASH_RETENTION_MS,
+      );
+      let activeOrValidNotebooks = notebooks;
+      let effectivePendingCount = pendingSyncCount;
+      if (expiredTrashed.length > 0) {
+        const expiredIds = new Set(expiredTrashed.map((nb) => nb.id));
+        for (const nb of expiredTrashed) {
+          await deleteNotebook(nb.id).catch(() => undefined);
+        }
+        activeOrValidNotebooks = notebooks.filter((nb) => !expiredIds.has(nb.id));
+        effectivePendingCount = await countSyncQueue().catch(() => pendingSyncCount);
+      }
+
       applyThemeToDocument(settings.themeMode);
       const storedSession = loadStoredGoogleSession();
       const hasSession = Boolean(storedSession);
@@ -660,9 +685,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({
         settings,
         folders,
-        notebooks,
+        notebooks: activeOrValidNotebooks,
         stickers: stickers.length > 0 ? stickers : DEFAULT_STICKERS,
-        pendingSyncCount,
+        pendingSyncCount: effectivePendingCount,
         lastSyncedAt: driveRoot?.lastSyncedAt ?? null,
         googleUser: storedSession?.user ?? null,
         googleConnected: hasSession,
@@ -781,6 +806,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   openNotebook: async (notebookId, targetPageId) => {
     const nb = get().notebooks.find((n) => n.id === notebookId);
     if (!nb) return;
+    if (nb.trashedAt) {
+      get().showToast('휴지통의 노트는 복원 후 열 수 있습니다.');
+      return;
+    }
 
     const loadedPages = await loadNotebookPages(notebookId);
     const pagesRecord: Record<string, PageData> = {};
@@ -822,7 +851,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   openTodayDiaryPage: async () => {
-    const primary = get().notebooks.find((n) => n.isPrimaryDiary);
+    const primary = get().notebooks.find((n) => n.isPrimaryDiary && !n.trashedAt);
     if (!primary) return;
     const todayKey = getTodayDateKey();
     const mappedPageId =
@@ -896,14 +925,116 @@ export const useAppStore = create<AppState>((set, get) => ({
     scheduleAutoSync();
   },
 
-  removeNotebook: async (notebookId) => {
+  trashNotebook: async (notebookId) => {
+    const nb = get().notebooks.find((n) => n.id === notebookId);
+    if (!nb || nb.trashedAt) return;
+    const now = Date.now();
+    const updated = await updateNotebookMeta(notebookId, {
+      trashedAt: now,
+      isPrimaryDiary: false,
+    });
+    if (updated) {
+      const closingActive = get().activeNotebookId === notebookId;
+      set((s) => ({
+        notebooks: s.notebooks.map((n) => (n.id === notebookId ? updated : n)),
+        ...(closingActive
+          ? {
+              activeNotebookId: null,
+              currentPageId: null,
+              pagesData: {},
+              historyByPage: {},
+              calendarDrawerOpen: false,
+              pageDrawerOpen: false,
+              stickerDrawerOpen: false,
+              zoomWindowOpen: false,
+              lassoSelection: null,
+              editingTextId: null,
+              selectedElementId: null,
+            }
+          : {}),
+      }));
+      get().showToast('노트북을 휴지통으로 이동했습니다.');
+      scheduleAutoSync();
+    }
+  },
+
+  restoreNotebook: async (notebookId) => {
+    const nb = get().notebooks.find((n) => n.id === notebookId);
+    if (!nb) return;
+    const folderExists =
+      nb.folderId !== null && get().folders.some((f) => f.id === nb.folderId);
+    const updated = await updateNotebookMeta(notebookId, {
+      trashedAt: null,
+      folderId: folderExists ? nb.folderId : null,
+    });
+    if (updated) {
+      set((s) => ({
+        notebooks: s.notebooks.map((n) => (n.id === notebookId ? updated : n)),
+      }));
+      get().showToast('노트북을 복원했습니다.');
+      scheduleAutoSync();
+    }
+  },
+
+  permanentlyDeleteNotebook: async (notebookId) => {
     await deleteNotebook(notebookId);
+    const closingActive = get().activeNotebookId === notebookId;
     set((s) => ({
       notebooks: s.notebooks.filter((n) => n.id !== notebookId),
-      activeNotebookId: s.activeNotebookId === notebookId ? null : s.activeNotebookId,
+      ...(closingActive
+        ? {
+            activeNotebookId: null,
+            currentPageId: null,
+            pagesData: {},
+            historyByPage: {},
+            calendarDrawerOpen: false,
+            pageDrawerOpen: false,
+            stickerDrawerOpen: false,
+            zoomWindowOpen: false,
+            lassoSelection: null,
+            editingTextId: null,
+            selectedElementId: null,
+          }
+        : {}),
     }));
-    get().showToast('노트북을 삭제했습니다.');
+    get().showToast('노트북을 영구 삭제했습니다.');
     scheduleAutoSync();
+  },
+
+  emptyTrash: async () => {
+    const trashed = get().notebooks.filter((n) => Boolean(n.trashedAt));
+    if (trashed.length === 0) return;
+    const trashedIds = new Set(trashed.map((n) => n.id));
+    for (const nb of trashed) {
+      await deleteNotebook(nb.id);
+    }
+    const closingActive =
+      get().activeNotebookId !== null &&
+      trashedIds.has(get().activeNotebookId as string);
+    set((s) => ({
+      notebooks: s.notebooks.filter((n) => !trashedIds.has(n.id)),
+      ...(closingActive
+        ? {
+            activeNotebookId: null,
+            currentPageId: null,
+            pagesData: {},
+            historyByPage: {},
+            calendarDrawerOpen: false,
+            pageDrawerOpen: false,
+            stickerDrawerOpen: false,
+            zoomWindowOpen: false,
+            lassoSelection: null,
+            editingTextId: null,
+            selectedElementId: null,
+          }
+        : {}),
+    }));
+    get().showToast(`휴지통을 비웠습니다 (${trashed.length}개 영구 삭제)`);
+    scheduleAutoSync();
+  },
+
+  removeNotebook: async (notebookId) => {
+    await get().permanentlyDeleteNotebook(notebookId);
   },
 
   updateNotebookTags: async (notebookId, tags) => {

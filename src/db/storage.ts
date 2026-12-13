@@ -481,7 +481,7 @@ export async function importPdfNotebook(params: {
   let isPrimaryDiary = false;
   if (params.markPrimaryIfNone) {
     const existingPrimary = await db.notebooks
-      .filter((nb) => nb.isPrimaryDiary)
+      .filter((nb) => nb.isPrimaryDiary && !nb.trashedAt)
       .first();
     isPrimaryDiary = !existingPrimary;
   }

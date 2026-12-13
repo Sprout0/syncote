@@ -138,3 +138,11 @@ export function sanitizeExternalUrl(rawUrl: string | undefined | null): string |
     return null;
   }
 }
+
+export const TRASH_RETENTION_DAYS = 30;
+export const TRASH_RETENTION_MS = TRASH_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+
+export function getTrashRemainingDays(trashedAt: number, now: number = Date.now()): number {
+  const elapsedDays = Math.floor(Math.max(0, now - trashedAt) / (24 * 60 * 60 * 1000));
+  return Math.max(0, TRASH_RETENTION_DAYS - elapsedDays);
+}
