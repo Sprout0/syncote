@@ -16,8 +16,18 @@ import {
   type SyncTombstones,
   type ViewMode,
 } from '../types/schema.ts';
-import { inspectPdfBlob, releasePdfDocument } from '../engine/pdfLoader.ts';
-import { generateSampleDiaryPdf } from '../engine/sampleDiary.ts';
+// pdf.js / pdf-lib are loaded on demand (code splitting): see loadPdfLoader / sampleDiary below
+
+let pdfLoaderModule: Promise<typeof import('../engine/pdfLoader.ts')> | null = null;
+function loadPdfLoader(): Promise<typeof import('../engine/pdfLoader.ts')> {
+  pdfLoaderModule ??= import('../engine/pdfLoader.ts');
+  return pdfLoaderModule;
+}
+
+async function releasePdfDocument(notebookId: string): Promise<void> {
+  const mod = await loadPdfLoader();
+  await mod.releasePdfDocument(notebookId);
+}
 import {
   createId,
   createTemplatePageRef,
@@ -555,6 +565,7 @@ export async function importPdfNotebook(params: {
   dateMapByPdfPage?: Record<string, number>;
   markPrimaryIfNone?: boolean;
 }): Promise<NotebookMeta> {
+  const { inspectPdfBlob } = await loadPdfLoader();
   const inspected = await inspectPdfBlob(params.blob);
   const now = Date.now();
   const notebookId = createId('nb');
@@ -628,6 +639,7 @@ export async function createSampleDiaryNotebook(
   folderId: string | null = null,
 ): Promise<NotebookMeta> {
   const today = new Date();
+  const { generateSampleDiaryPdf } = await import('../engine/sampleDiary.ts');
   const { pdfBytes, dateMapByPdfPage } = await generateSampleDiaryPdf(today);
   const copy = new Uint8Array(pdfBytes.byteLength);
   copy.set(pdfBytes);

@@ -146,3 +146,10 @@ export function getTrashRemainingDays(trashedAt: number, now: number = Date.now(
   const elapsedDays = Math.floor(Math.max(0, now - trashedAt) / (24 * 60 * 60 * 1000));
   return Math.max(0, TRASH_RETENTION_DAYS - elapsedDays);
 }
+
+export function getPageSummaryLabel(page: PageRef, index: number): string {
+  if (page.sourceType === 'pdf') {
+    return `${index + 1}쪽 (PDF p.${page.pdfPageNumber ?? index + 1})`;
+  }
+  return `${index + 1}쪽 (${page.template ?? 'blank'})`;
+}

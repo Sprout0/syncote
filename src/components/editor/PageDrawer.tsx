@@ -14,7 +14,7 @@ import {
 import type { PDFDocumentProxy } from 'pdfjs-dist/types/src/display/api';
 import { TEMPLATE_LABELS } from '../../db/defaults.ts';
 import { autoDetectPdfDates, buildSequentialDateMap } from '../../engine/dateDetect.ts';
-import { getPageSummaryLabel } from '../../engine/pdfExport.ts';
+import { getPageSummaryLabel } from '../../utils/pageOps.ts';
 import { useAppStore } from '../../store/useAppStore.ts';
 import type { NotebookMeta, PaperTemplate, PdfOutlineItem } from '../../types/schema.ts';
 import { getTodayDateKey } from '../../utils/pageOps.ts';

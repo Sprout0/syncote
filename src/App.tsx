@@ -1,9 +1,33 @@
-import { useEffect } from 'react';
-import { SettingsModal } from './components/common/SettingsModal.tsx';
-import { EditorView } from './components/editor/EditorView.tsx';
+import { Suspense, lazy, useEffect } from 'react';
 import { LibraryView } from './components/library/LibraryView.tsx';
 import { flushPendingPageSaves, useAppStore } from './store/useAppStore.ts';
 import { ensurePersistentStorage } from './utils/storagePersistence.ts';
+
+// Code splitting: the editor (pdf.js, ink engine, toolbars) and settings load on first use
+const EditorView = lazy(() =>
+  import('./components/editor/EditorView.tsx').then((m) => ({ default: m.EditorView })),
+);
+const SettingsModal = lazy(() =>
+  import('./components/common/SettingsModal.tsx').then((m) => ({ default: m.SettingsModal })),
+);
+
+function ChunkFallback() {
+  return (
+    <div
+      style={{
+        width: '100%',
+        height: '100%',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        color: 'var(--text-secondary)',
+        fontSize: 14,
+      }}
+    >
+      불러오는 중...
+    </div>
+  );
+}
 
 export default function App() {
   const {
@@ -86,12 +110,18 @@ export default function App() {
   return (
     <>
       {activeNotebook ? (
-        <EditorView key={activeNotebook.id} notebook={activeNotebook} />
+        <Suspense fallback={<ChunkFallback />}>
+          <EditorView key={activeNotebook.id} notebook={activeNotebook} />
+        </Suspense>
       ) : (
         <LibraryView />
       )}
 
-      {settingsOpen && <SettingsModal />}
+      {settingsOpen && (
+        <Suspense fallback={null}>
+          <SettingsModal />
+        </Suspense>
+      )}
 
       {toastMessage && (
         <div

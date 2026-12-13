@@ -4,7 +4,6 @@ import type {
   NotebookMeta,
   PageData,
   PageElement,
-  PageRef,
   StickerElement,
   Stroke,
   TextElement,
@@ -12,7 +11,7 @@ import type {
 import { getEffectivePageDimensionsPt } from '../utils/pageOps.ts';
 import { canvasHasTransparency } from './imageOptimize.ts';
 import { getStrokeSvgPath } from './inkRenderer.ts';
-import { drawPaperTemplateToPdfPage } from './paperTemplates.ts';
+import { drawPaperTemplateToPdfPage } from './paperTemplatesPdf.ts';
 import { getElementOpacity, splitElementsByLayer } from './elementOrder.ts';
 
 function hexToPdfRgb(hex: string) {
@@ -568,9 +567,4 @@ export async function downloadNotebookPdf(
   setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
 
-export function getPageSummaryLabel(page: PageRef, index: number): string {
-  if (page.sourceType === 'pdf') {
-    return `${index + 1}쪽 (PDF p.${page.pdfPageNumber ?? index + 1})`;
-  }
-  return `${index + 1}쪽 (${page.template ?? 'blank'})`;
-}
+export { getPageSummaryLabel } from '../utils/pageOps.ts';

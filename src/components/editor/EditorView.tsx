@@ -16,7 +16,6 @@ import {
   extractClipboardImageFile,
   formatBytes,
 } from '../../engine/imageOptimize.ts';
-import { downloadNotebookPdf } from '../../engine/pdfExport.ts';
 import { extractPdfOutline, loadPdfDocument } from '../../engine/pdfLoader.ts';
 import { useAppStore } from '../../store/useAppStore.ts';
 import type {
@@ -618,6 +617,8 @@ export function EditorView({ notebook }: EditorViewProps) {
       for (const [k, v] of Object.entries(pagesData)) {
         map.set(k, v);
       }
+      // pdf-lib is only needed for export: load it on demand
+      const { downloadNotebookPdf } = await import('../../engine/pdfExport.ts');
       await downloadNotebookPdf(notebook, blob, map);
       showToast('필기와 요소가 합쳐진 PDF를 내보냈습니다.');
     } catch {
