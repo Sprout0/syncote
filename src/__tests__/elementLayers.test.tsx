@@ -547,6 +547,59 @@ describe('PageCanvas / ElementsOverlay layering UI', () => {
     expect(updateSpy).toHaveBeenCalledWith('pg_x', 'pic', { opacity: 0.4 }, true);
   });
 
+  it('text opacity fades background + text but never the toolbar', () => {
+    const textEl: PageElement = {
+      id: 'txt',
+      kind: 'text',
+      x: 0.1,
+      y: 0.1,
+      w: 0.4,
+      h: 0.1,
+      rotation: 0,
+      mode: 'text',
+      text: '안녕',
+      checklist: [],
+      fontFamily: 'sans',
+      fontSize: 16,
+      color: '#111111',
+      backgroundColor: '#fff3a3',
+      bold: false,
+      italic: false,
+      align: 'left',
+      opacity: 0.3,
+    };
+    act(() => {
+      root.render(
+        <ElementsOverlay
+          pageId="pg_x"
+          cssWidth={400}
+          cssHeight={600}
+          elements={[textEl]}
+          activeTool="fountain"
+          readOnlyMode={false}
+          editingTextId={null}
+          selectedElementId="txt"
+          onSelectElement={() => undefined}
+          onStartEditText={() => undefined}
+          onStopEditText={() => undefined}
+          onUpdateElement={() => undefined}
+          onDeleteElement={() => undefined}
+          onToggleTapeReveal={() => undefined}
+          onRecropImage={() => undefined}
+          onDuplicateElement={() => undefined}
+        />,
+      );
+    });
+    const box = container.querySelector('[data-element-id="txt"]') as HTMLElement;
+    expect(box.style.backgroundColor).toBe('transparent');
+    expect(box.style.opacity).toBe('');
+    expect(box.style.getPropertyValue('--el-content-opacity')).toBe('0.3');
+    const bg = box.querySelector('.page-el-text-bg') as HTMLElement;
+    expect(bg.style.opacity).toBe('0.3');
+    // text toolbar now has the opacity slider too
+    expect((box.querySelector('.el-opacity-range') as HTMLInputElement).value).toBe('30');
+  });
+
   it('masking tape opacity multiplies with the revealed state on its fill', () => {
     act(() => {
       root.render(

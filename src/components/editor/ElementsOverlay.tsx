@@ -325,7 +325,7 @@ export function ElementsOverlay({
     }
   };
 
-  /** Opacity slider (media/tape) + "under/over handwriting" toggle + forward/backward. */
+  /** Opacity slider + "under/over handwriting" toggle + forward/backward. */
   const renderLayerControls = (el: PageElement) => {
     const below = isBelowInk(el);
     const draftOpacity =
@@ -336,29 +336,27 @@ export function ElementsOverlay({
     return (
       <>
         <span className="el-bar-sep" />
-        {el.kind !== 'text' && (
-          <label className="el-opacity-control" title="투명도">
-            <span className="el-opacity-label">투명도</span>
-            <input
-              type="range"
-              className="el-opacity-range"
-              min={10}
-              max={100}
-              step={5}
-              value={pct}
-              aria-label="투명도"
-              onPointerDown={(e) => e.stopPropagation()}
-              onChange={(e) => {
-                const v = clampElementOpacity(Number(e.target.value) / 100);
-                setLiveDrag({ elId: el.id, patch: { opacity: v } });
-              }}
-              onPointerUp={() => commitOpacityDraft(el)}
-              onKeyUp={() => commitOpacityDraft(el)}
-              onBlur={() => commitOpacityDraft(el)}
-            />
-            <span className="el-opacity-value">{pct}%</span>
-          </label>
-        )}
+        <label className="el-opacity-control" title="투명도">
+          <span className="el-opacity-label">투명도</span>
+          <input
+            type="range"
+            className="el-opacity-range"
+            min={10}
+            max={100}
+            step={5}
+            value={pct}
+            aria-label="투명도"
+            onPointerDown={(e) => e.stopPropagation()}
+            onChange={(e) => {
+              const v = clampElementOpacity(Number(e.target.value) / 100);
+              setLiveDrag({ elId: el.id, patch: { opacity: v } });
+            }}
+            onPointerUp={() => commitOpacityDraft(el)}
+            onKeyUp={() => commitOpacityDraft(el)}
+            onBlur={() => commitOpacityDraft(el)}
+          />
+          <span className="el-opacity-value">{pct}%</span>
+        </label>
         {onSetElementBelowInk && (
           <button
             type="button"
@@ -800,7 +798,9 @@ export function ElementsOverlay({
             className={`page-el-box page-el-text ${isSelected ? 'is-selected' : ''} ${ghostClass}`}
             style={{
               ...baseStyle,
-              backgroundColor: isGhost ? 'transparent' : el.backgroundColor,
+              // Background lives in .page-el-text-bg so opacity never fades the toolbar/handles
+              backgroundColor: 'transparent',
+              ['--el-content-opacity' as string]: effOpacity < 1 ? String(effOpacity) : undefined,
               color: el.color,
               fontFamily: getFontFamilyCss(el.fontFamily),
               fontSize: `${fontSizePx}px`,
@@ -815,6 +815,15 @@ export function ElementsOverlay({
               onStartEditText(el.id);
             }}
           >
+            {!isGhost && el.backgroundColor && el.backgroundColor !== 'transparent' && (
+              <span
+                className="page-el-text-bg"
+                style={{
+                  backgroundColor: el.backgroundColor,
+                  opacity: effOpacity < 1 ? effOpacity : undefined,
+                }}
+              />
+            )}
             {isSelected && (
               <>
                 {renderTextFormatBar(el)}

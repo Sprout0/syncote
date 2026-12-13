@@ -94,7 +94,7 @@ export interface TextChecklistItem {
  * Shared layering/appearance options for every page element.
  * - belowInk: true → rendered between the page background and the handwriting layer,
  *   so pen strokes are drawn on top of it. Missing/false → rendered above handwriting.
- * - opacity: 0.1..1 (missing → 1). Applied to images, stickers and masking tape.
+ * - opacity: 0.1..1 (missing → 1). Applied to every element kind (text: background + text).
  * Array order inside each layer is the z-order (later = closer to the front).
  */
 export interface ElementLayerOptions {

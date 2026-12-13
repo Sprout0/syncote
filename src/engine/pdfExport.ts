@@ -369,6 +369,7 @@ async function renderElementsToPdfPage(
           width: rect.w,
           height: rect.h,
           rotate: el.rotation ? degrees(-el.rotation) : undefined,
+          opacity: elOpacity,
         });
       } else if (el.backgroundColor !== 'transparent') {
         page.drawRectangle({
@@ -377,7 +378,7 @@ async function renderElementsToPdfPage(
           width: rect.w,
           height: rect.h,
           color: hexToPdfRgb(el.backgroundColor),
-          opacity: 0.9,
+          opacity: 0.9 * elOpacity,
         });
       }
     }
