@@ -20,6 +20,7 @@ export type TextFontFamily = 'sans' | 'serif' | 'mono';
 export type TextAlign = 'left' | 'center' | 'right';
 export type TapePattern = 'solid' | 'stripe' | 'dot' | 'study';
 export type SPenButtonAction = 'off' | 'toggle' | 'one-shot' | 'contact-erase';
+export type ImageQualityPreset = 'saving' | 'standard' | 'high';
 
 export interface Folder {
   id: string;
@@ -218,6 +219,7 @@ export interface AppSettings {
   textDefaults: TextDefaultsConfig;
   penConfigs: Record<PenKind, PenPresetConfig>;
   penFavorites: PenFavorite[];
+  imageQualityPreset: ImageQualityPreset;
   googleClientId: string;
   autoSyncEnabled: boolean;
 }

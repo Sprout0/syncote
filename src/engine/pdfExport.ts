@@ -10,6 +10,7 @@ import type {
   TextElement,
 } from '../types/schema.ts';
 import { getEffectivePageDimensionsPt } from '../utils/pageOps.ts';
+import { canvasHasTransparency } from './imageOptimize.ts';
 import { getStrokeSvgPath } from './inkRenderer.ts';
 import { drawPaperTemplateToPdfPage } from './paperTemplates.ts';
 
@@ -64,7 +65,9 @@ function dataUrlToBytes(dataUrl: string): { mime: string; bytes: Uint8Array } | 
   return { mime, bytes: new TextEncoder().encode(decoded) };
 }
 
-async function rasterizeDataUrlToPngBytes(dataUrl: string): Promise<Uint8Array | null> {
+async function rasterizeDataUrlForPdf(
+  dataUrl: string,
+): Promise<{ kind: 'png' | 'jpeg'; bytes: Uint8Array } | null> {
   if (typeof document === 'undefined' || typeof Image === 'undefined') return null;
   return new Promise((resolve) => {
     const img = new Image();
@@ -81,8 +84,18 @@ async function rasterizeDataUrlToPngBytes(dataUrl: string): Promise<Uint8Array |
           return;
         }
         ctx.drawImage(img, 0, 0, w, h);
+        const hasAlpha = canvasHasTransparency(canvas);
+        if (!hasAlpha) {
+          const jpgData = canvas.toDataURL('image/jpeg', 0.88);
+          const parsedJpg = dataUrlToBytes(jpgData);
+          if (parsedJpg && parsedJpg.mime.includes('jpeg')) {
+            resolve({ kind: 'jpeg', bytes: parsedJpg.bytes });
+            return;
+          }
+        }
         const pngData = canvas.toDataURL('image/png');
-        resolve(dataUrlToBytes(pngData)?.bytes ?? null);
+        const parsedPng = dataUrlToBytes(pngData);
+        resolve(parsedPng ? { kind: 'png', bytes: parsedPng.bytes } : null);
       } catch {
         resolve(null);
       }
@@ -102,9 +115,11 @@ async function embedDataUrlImage(doc: PDFDocument, dataUrl: string): Promise<PDF
     if (parsed.mime === 'image/jpeg' || parsed.mime === 'image/jpg') {
       return await doc.embedJpg(parsed.bytes);
     }
-    const pngBytes = await rasterizeDataUrlToPngBytes(dataUrl);
-    if (pngBytes) {
-      return await doc.embedPng(pngBytes);
+    const rasterized = await rasterizeDataUrlForPdf(dataUrl);
+    if (rasterized) {
+      return rasterized.kind === 'jpeg'
+        ? await doc.embedJpg(rasterized.bytes)
+        : await doc.embedPng(rasterized.bytes);
     }
   } catch {
     return null;

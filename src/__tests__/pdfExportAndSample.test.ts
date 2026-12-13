@@ -123,6 +123,11 @@ describe('sampleDiary & pdfExport', () => {
       { x: 0.75, y: 0.51, p: 0.5, t: 40 },
     ];
 
+    const tinyJpgUrl =
+      'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAUDBAQEAwUEBAQFBQUGBwwIBwcHBw8LCwkMEQ8SEhEPERETFhwXExQaFRERGCEYGh0dHx8fExciJCIeJBweHx7/2wBDAQUFBQcGBw4ICA4eFBEUHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh7/wAARCAAQABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCrRRRX7gfm5//Z';
+    const tinyPngUrl =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAHUlEQVR4nGMU2Nm4hYECwESJ5lEDRg0YNWAwGQAAV5MCHt+FsbIAAAAASUVORK5CYII=';
+
     pagesMap.set('pg_21', {
       schemaVersion: SYNCOTE_SCHEMA_VERSION,
       pageId: 'pg_21',
@@ -150,6 +155,18 @@ describe('sampleDiary & pdfExport', () => {
           bbox: computeStrokeBBox(hlPts, 22),
         },
       ],
+      elements: [
+        {
+          id: 'img_jpg_1',
+          kind: 'image',
+          x: 0.1,
+          y: 0.1,
+          w: 0.2,
+          h: 0.2,
+          rotation: 0,
+          dataUrl: tinyJpgUrl,
+        },
+      ],
     });
 
     pagesMap.set(inserted.pageId, {
@@ -169,6 +186,18 @@ describe('sampleDiary & pdfExport', () => {
           bbox: computeStrokeBBox(penPts, 3),
         },
       ],
+      elements: [
+        {
+          id: 'img_png_1',
+          kind: 'image',
+          x: 0.5,
+          y: 0.4,
+          w: 0.2,
+          h: 0.2,
+          rotation: 90,
+          dataUrl: tinyPngUrl,
+        },
+      ],
     });
 
     const exportedBytes = await exportNotebookToPdf(notebook, pdfBytes, pagesMap);
@@ -176,5 +205,14 @@ describe('sampleDiary & pdfExport', () => {
 
     const reloaded = await PDFDocument.load(exportedBytes);
     expect(reloaded.getPageCount()).toBe(6);
+
+    // Verify both compressed JPEG and RGBA PNG images were embedded in exported pages
+    const checkHasXObject = (pageIdx: number) => {
+      const resources = reloaded.getPage(pageIdx).node.lookupMaybe(PDFName.of('Resources'), PDFDict);
+      const xObj = resources?.lookupMaybe(PDFName.of('XObject'), PDFDict);
+      return Boolean(xObj && xObj.keys().length > 0);
+    };
+    expect(checkHasXObject(4)).toBe(true); // pg_21 moved to index 4 after cornell template inserted after idx 2
+    expect(checkHasXObject(3)).toBe(true); // cornell template page at index 3
   });
 });

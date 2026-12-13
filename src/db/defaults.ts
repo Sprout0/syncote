@@ -165,6 +165,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   },
   googleClientId: '',
   autoSyncEnabled: true,
+  imageQualityPreset: 'standard',
   penFavorites: [
     { id: 'fav_1', label: '만년필', tool: 'fountain', color: '#1e293b', size: 3.6, opacity: 1 },
     { id: 'fav_2', label: '볼펜', tool: 'ballpoint', color: '#1d4ed8', size: 2.8, opacity: 1 },

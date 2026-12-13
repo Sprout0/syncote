@@ -65,6 +65,7 @@ const mockStore = vi.hoisted(() => {
       backgroundColor: 'transparent',
     },
     penFavorites: [],
+    imageQualityPreset: 'standard',
     googleClientId: '',
     autoSyncEnabled: true,
   });

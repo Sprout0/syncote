@@ -3,6 +3,7 @@ import {
   SYNCOTE_SCHEMA_VERSION,
   type AppSettings,
   type Folder,
+  type ImageQualityPreset,
   type NotebookMeta,
   type PageData,
   type PageElement,
@@ -254,10 +255,14 @@ export async function loadAppSettings(): Promise<AppSettings> {
         : rawAction === 'contact-erase' || rawAction === 'hover-erase'
           ? 'contact-erase'
           : 'off';
+  const rawQuality = (saved as { imageQualityPreset?: string }).imageQualityPreset;
+  const imageQualityPreset: ImageQualityPreset =
+    rawQuality === 'saving' || rawQuality === 'high' ? rawQuality : 'standard';
   return {
     ...DEFAULT_SETTINGS,
     ...saved,
     sPenButtonAction,
+    imageQualityPreset,
     googleClientId:
       typeof saved.googleClientId === 'string'
         ? saved.googleClientId

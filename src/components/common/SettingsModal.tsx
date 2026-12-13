@@ -13,9 +13,10 @@ import {
   isSPenHoverButtonSignal,
   isSPenSideButtonEraser,
 } from '../../engine/gestures.ts';
+import { IMAGE_QUALITY_PRESETS } from '../../engine/imageOptimize.ts';
 import { useAppStore } from '../../store/useAppStore.ts';
 import { getBuildGoogleClientId, getConfiguredClientId } from '../../sync/googleAuth.ts';
-import type { SPenButtonAction, ThemeMode, ToolbarDock } from '../../types/schema.ts';
+import type { ImageQualityPreset, SPenButtonAction, ThemeMode, ToolbarDock } from '../../types/schema.ts';
 
 interface PenProbeSnapshot {
   eventName: string;
@@ -68,6 +69,7 @@ export function SettingsModal() {
     setPdfNightMode,
     setShapeSnapEnabled,
     setSPenButtonAction,
+    setImageQualityPreset,
     setGoogleClientId,
     setAutoSyncEnabled,
     connectGoogleAccount,
@@ -445,6 +447,32 @@ export function SettingsModal() {
               ))}
             </div>
           )}
+        </div>
+
+        <div className="field-group">
+          <span className="field-label">이미지 삽입 화질 (자동 경량화)</span>
+          <div className="segmented-control" id="image-quality-selector">
+            {(
+              ['saving', 'standard', 'high'] as ImageQualityPreset[]
+            ).map((presetKey) => {
+              const spec = IMAGE_QUALITY_PRESETS[presetKey];
+              return (
+                <button
+                  key={presetKey}
+                  type="button"
+                  id={`btn-img-quality-${presetKey}`}
+                  className={`segmented-btn ${settings.imageQualityPreset === presetKey ? 'is-active' : ''}`}
+                  style={{ flex: 1, whiteSpace: 'nowrap' }}
+                  onClick={() => setImageQualityPreset(presetKey)}
+                >
+                  {spec.shortLabel}
+                </button>
+              );
+            })}
+          </div>
+          <div style={{ fontSize: 11.5, color: 'var(--text-muted)', lineHeight: 1.45 }}>
+            {IMAGE_QUALITY_PRESETS[settings.imageQualityPreset].description}
+          </div>
         </div>
 
         {(() => {

@@ -1,17 +1,42 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Crop, Lasso, RotateCw, X } from 'lucide-react';
+import {
+  IMAGE_QUALITY_PRESETS,
+  computeSavingsPercent,
+  estimateDataUrlBytes,
+  formatBytes,
+  formatMimeBadge,
+  renderAndOptimizeCrop,
+  type OptimizedImageResult,
+} from '../../engine/imageOptimize.ts';
 import type { Point2D } from '../../engine/lasso.ts';
+import type { ImageQualityPreset } from '../../types/schema.ts';
+
+export interface ImageCropConfirmMeta {
+  originalBytes: number;
+  optimizedBytes: number;
+  preset: ImageQualityPreset;
+  mimeType: string;
+  width: number;
+  height: number;
+}
 
 interface ImageCropModalProps {
   file?: File | null;
   initialDataUrl?: string | null;
+  defaultPreset?: ImageQualityPreset;
+  onChangeDefaultPreset?: (preset: ImageQualityPreset) => void;
   onClose: () => void;
-  onConfirm: (croppedDataUrl: string, aspectRatio: number) => void;
+  onConfirm: (croppedDataUrl: string, aspectRatio: number, meta?: ImageCropConfirmMeta) => void;
 }
+
+const PRESET_ORDER: ImageQualityPreset[] = ['saving', 'standard', 'high'];
 
 export function ImageCropModal({
   file,
   initialDataUrl,
+  defaultPreset = 'standard',
+  onChangeDefaultPreset,
   onClose,
   onConfirm,
 }: ImageCropModalProps) {
@@ -19,6 +44,7 @@ export function ImageCropModal({
   const [imgEl, setImgEl] = useState<HTMLImageElement | null>(null);
   const [cropMode, setCropMode] = useState<'rect' | 'freehand'>('rect');
   const [rotation, setRotation] = useState<0 | 90 | 180 | 270>(0);
+  const [qualityPreset, setQualityPreset] = useState<ImageQualityPreset>(defaultPreset);
 
   // Normalized [0..1] crop rectangle & freehand polygon
   const [rectBox, setRectBox] = useState({ x: 0, y: 0, w: 1, h: 1 });
@@ -27,6 +53,18 @@ export function ImageCropModal({
     startX: number;
     startY: number;
   } | null>(null);
+
+  const [previewCache, setPreviewCache] = useState<{
+    key: string;
+    result: OptimizedImageResult;
+  } | null>(null);
+  const prevPresetRef = useRef<ImageQualityPreset>(defaultPreset);
+
+  const originalBytes = useMemo(() => {
+    if (file) return file.size;
+    if (initialDataUrl) return estimateDataUrlBytes(initialDataUrl);
+    return 0;
+  }, [file, initialDataUrl]);
 
   useEffect(() => {
     let urlToRevoke: string | null = null;
@@ -44,6 +82,43 @@ export function ImageCropModal({
     };
   }, [file, initialDataUrl]);
 
+  const cropSignature = useMemo(() => {
+    const rectSig = `${rectBox.x.toFixed(4)},${rectBox.y.toFixed(4)},${rectBox.w.toFixed(4)},${rectBox.h.toFixed(4)}`;
+    const polyFirst = freePoly[0];
+    const polyLast = freePoly[freePoly.length - 1];
+    const polySig =
+      freePoly.length === 0
+        ? '0'
+        : `${freePoly.length}:${polyFirst.x.toFixed(4)},${polyFirst.y.toFixed(4)}:${polyLast.x.toFixed(4)},${polyLast.y.toFixed(4)}`;
+    return `${imgEl ? `${imgEl.naturalWidth}x${imgEl.naturalHeight}` : 'none'}|${cropMode}|${rotation}|${qualityPreset}|${rectSig}|${polySig}`;
+  }, [imgEl, cropMode, rotation, qualityPreset, rectBox, freePoly]);
+
+  // Debounced live compression preview (immediate on preset switch or initial load)
+  useEffect(() => {
+    if (!imgEl) {
+      return;
+    }
+    const presetChanged = prevPresetRef.current !== qualityPreset;
+    prevPresetRef.current = qualityPreset;
+    const delayMs = !previewCache || presetChanged ? 0 : 120;
+
+    const timer = window.setTimeout(() => {
+      const result = renderAndOptimizeCrop(imgEl, {
+        cropMode,
+        rectBox,
+        freePoly,
+        rotation,
+        preset: qualityPreset,
+      });
+      if (result) {
+        setPreviewCache({ key: cropSignature, result });
+      }
+    }, delayMs);
+
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [imgEl, cropSignature]);
+
   const getRotatedDimensions = (img: HTMLImageElement, rot: number) => {
     if (rot === 90 || rot === 270) {
       return { w: img.naturalHeight, h: img.naturalWidth };
@@ -57,7 +132,7 @@ export function ImageCropModal({
     if (!canvas || !imgEl) return;
     const { w: srcW, h: srcH } = getRotatedDimensions(imgEl, rotation);
     const maxPreviewW = 420;
-    const maxPreviewH = 340;
+    const maxPreviewH = 320;
     const scale = Math.min(maxPreviewW / srcW, maxPreviewH / srcH, 1);
     const viewW = Math.max(120, Math.round(srcW * scale));
     const viewH = Math.max(120, Math.round(srcH * scale));
@@ -167,80 +242,46 @@ export function ImageCropModal({
     }
   };
 
+  const handleSelectPreset = (preset: ImageQualityPreset) => {
+    setQualityPreset(preset);
+    onChangeDefaultPreset?.(preset);
+  };
+
   const handleApply = () => {
     if (!imgEl) return;
-    const { w: rawW, h: rawH } = getRotatedDimensions(imgEl, rotation);
-    const maxEdge = 1200;
-    const baseScale = Math.min(1, maxEdge / Math.max(rawW, rawH));
-    const fullW = Math.max(1, Math.round(rawW * baseScale));
-    const fullH = Math.max(1, Math.round(rawH * baseScale));
+    const result =
+      previewCache && previewCache.key === cropSignature
+        ? previewCache.result
+        : renderAndOptimizeCrop(imgEl, {
+            cropMode,
+            rectBox,
+            freePoly,
+            rotation,
+            preset: qualityPreset,
+          });
+    if (!result) return;
 
-    // Draw full rotated source onto offscreen canvas
-    const srcCanvas = document.createElement('canvas');
-    srcCanvas.width = fullW;
-    srcCanvas.height = fullH;
-    const sctx = srcCanvas.getContext('2d');
-    if (!sctx) return;
-    sctx.save();
-    sctx.translate(fullW / 2, fullH / 2);
-    sctx.rotate((rotation * Math.PI) / 180);
-    const drawW = rotation === 90 || rotation === 270 ? fullH : fullW;
-    const drawH = rotation === 90 || rotation === 270 ? fullW : fullH;
-    sctx.drawImage(imgEl, -drawW / 2, -drawH / 2, drawW, drawH);
-    sctx.restore();
-
-    if (cropMode === 'freehand' && freePoly.length >= 3) {
-      let minX = 1;
-      let minY = 1;
-      let maxX = 0;
-      let maxY = 0;
-      for (const p of freePoly) {
-        if (p.x < minX) minX = p.x;
-        if (p.y < minY) minY = p.y;
-        if (p.x > maxX) maxX = p.x;
-        if (p.y > maxY) maxY = p.y;
-      }
-      const cropX = Math.floor(minX * fullW);
-      const cropY = Math.floor(minY * fullH);
-      const cropW = Math.max(16, Math.round((maxX - minX) * fullW));
-      const cropH = Math.max(16, Math.round((maxY - minY) * fullH));
-
-      const outCanvas = document.createElement('canvas');
-      outCanvas.width = cropW;
-      outCanvas.height = cropH;
-      const octx = outCanvas.getContext('2d');
-      if (!octx) return;
-      octx.beginPath();
-      octx.moveTo(freePoly[0].x * fullW - cropX, freePoly[0].y * fullH - cropY);
-      for (let i = 1; i < freePoly.length; i += 1) {
-        octx.lineTo(freePoly[i].x * fullW - cropX, freePoly[i].y * fullH - cropY);
-      }
-      octx.closePath();
-      octx.clip();
-      octx.drawImage(srcCanvas, cropX, cropY, cropW, cropH, 0, 0, cropW, cropH);
-
-      onConfirm(outCanvas.toDataURL('image/png'), cropW / cropH);
-      return;
-    }
-
-    const cropX = Math.floor(rectBox.x * fullW);
-    const cropY = Math.floor(rectBox.y * fullH);
-    const cropW = Math.max(16, Math.round(rectBox.w * fullW));
-    const cropH = Math.max(16, Math.round(rectBox.h * fullH));
-    const outCanvas = document.createElement('canvas');
-    outCanvas.width = cropW;
-    outCanvas.height = cropH;
-    const octx = outCanvas.getContext('2d');
-    if (!octx) return;
-    octx.drawImage(srcCanvas, cropX, cropY, cropW, cropH, 0, 0, cropW, cropH);
-    onConfirm(outCanvas.toDataURL('image/png'), cropW / cropH);
+    const aspect = result.width / Math.max(1, result.height);
+    onConfirm(result.dataUrl, aspect, {
+      originalBytes,
+      optimizedBytes: result.byteSize,
+      preset: qualityPreset,
+      mimeType: result.mimeType,
+      width: result.width,
+      height: result.height,
+    });
   };
+
+  const previewResult = imgEl ? (previewCache?.result ?? null) : null;
+  const savingsPct = previewResult
+    ? computeSavingsPercent(originalBytes, previewResult.byteSize)
+    : 0;
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div
         className="modal-card"
-        style={{ maxWidth: 500 }}
+        style={{ maxWidth: 520 }}
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
@@ -310,6 +351,59 @@ export function ImageCropModal({
             {cropMode === 'rect'
               ? '드래그하여 자를 영역을 지정하거나 "전체" 상태로 바로 삽입하세요.'
               : '올가미처럼 자유롭게 그려 이미지 일부만 오려낼 수 있습니다.'}
+          </div>
+        </div>
+
+        {/* Image Lightweighting Preset & Live Size Stats */}
+        <div className="crop-optimize-panel">
+          <div className="crop-optimize-header">
+            <span style={{ fontSize: 12, fontWeight: 650, color: 'var(--text-secondary)' }}>
+              삽입 화질 (자동 경량화)
+            </span>
+            <div className="segmented-control" aria-label="삽입 화질 프리셋">
+              {PRESET_ORDER.map((presetKey) => {
+                const spec = IMAGE_QUALITY_PRESETS[presetKey];
+                return (
+                  <button
+                    key={presetKey}
+                    type="button"
+                    id={`crop-preset-${presetKey}`}
+                    className={`segmented-btn ${qualityPreset === presetKey ? 'is-active' : ''}`}
+                    onClick={() => handleSelectPreset(presetKey)}
+                  >
+                    {spec.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div id="crop-optimize-stats" className="crop-optimize-bar">
+            {previewResult ? (
+              <>
+                <span className="crop-optimize-sizes">
+                  {originalBytes > 0 && previewResult.byteSize < originalBytes ? (
+                    <>
+                      원본 {formatBytes(originalBytes)} →{' '}
+                      <strong>적용 {formatBytes(previewResult.byteSize)}</strong>
+                      <span className="crop-optimize-saving">(-{savingsPct}%)</span>
+                    </>
+                  ) : (
+                    <>
+                      <strong>적용 {formatBytes(previewResult.byteSize)}</strong>
+                      {originalBytes > 0 ? ` (원본 ${formatBytes(originalBytes)})` : ''}
+                    </>
+                  )}
+                </span>
+                <span className="crop-optimize-meta">
+                  {previewResult.width}×{previewResult.height} ·{' '}
+                  {formatMimeBadge(previewResult.mimeType)}
+                  {previewResult.hasAlpha ? ' · 투명' : ''}
+                </span>
+              </>
+            ) : (
+              <span style={{ color: 'var(--text-muted)' }}>용량 계산 중...</span>
+            )}
           </div>
         </div>
 

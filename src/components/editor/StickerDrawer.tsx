@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import { ImagePlus, Trash2, X } from 'lucide-react';
+import { computeSavingsPercent, formatBytes, optimizeStickerFile } from '../../engine/imageOptimize.ts';
 import { getStrokeSvgPath } from '../../engine/inkRenderer.ts';
 import { useAppStore } from '../../store/useAppStore.ts';
 import type { StickerItem } from '../../types/schema.ts';
@@ -16,6 +17,7 @@ export function StickerDrawer({ currentPageId }: StickerDrawerProps) {
     placeStickerOnPage,
     addCustomSticker,
     removeCustomSticker,
+    showToast,
   } = useAppStore();
 
   const [category, setCategory] = useState<string>('전체');
@@ -32,31 +34,30 @@ export function StickerDrawer({ currentPageId }: StickerDrawerProps) {
     return stickers.filter((s) => s.category === category);
   }, [stickers, category]);
 
-  const handleUploadSticker = (file: File) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
-      if (!dataUrl) return;
-      const img = new Image();
-      img.onload = () => {
-        const aspect =
-          img.naturalWidth > 0 && img.naturalHeight > 0
-            ? img.naturalWidth / img.naturalHeight
-            : 1;
-        const item: StickerItem = {
-          id: createId('sticker'),
-          name: file.name.replace(/\.[^.]+$/, '') || '내 스티커',
-          category: '내 스티커',
-          kind: 'image',
-          dataUrl,
-          aspectRatio: aspect,
-          createdAt: Date.now(),
-        };
-        void addCustomSticker(item);
+  const handleUploadSticker = async (file: File) => {
+    try {
+      const optimized = await optimizeStickerFile(file);
+      const item: StickerItem = {
+        id: createId('sticker'),
+        name: file.name.replace(/\.[^.]+$/, '') || '내 스티커',
+        category: '내 스티커',
+        kind: 'image',
+        dataUrl: optimized.dataUrl,
+        aspectRatio: optimized.aspectRatio,
+        createdAt: Date.now(),
       };
-      img.src = dataUrl;
-    };
-    reader.readAsDataURL(file);
+      await addCustomSticker(item);
+      if (optimized.originalBytes > 0 && optimized.optimizedBytes < optimized.originalBytes) {
+        const pct = computeSavingsPercent(optimized.originalBytes, optimized.optimizedBytes);
+        showToast(
+          `스티커 추가됨 (${formatBytes(optimized.originalBytes)} → ${formatBytes(optimized.optimizedBytes)}, ${pct}% 절감)`,
+        );
+      } else {
+        showToast('스티커가 추가되었습니다.');
+      }
+    } catch {
+      showToast('스티커 이미지를 처리하지 못했습니다.');
+    }
   };
 
   return (
@@ -144,7 +145,7 @@ export function StickerDrawer({ currentPageId }: StickerDrawerProps) {
           onChange={(e) => {
             const f = e.target.files?.[0];
             if (f) {
-              handleUploadSticker(f);
+              void handleUploadSticker(f);
               e.target.value = '';
             }
           }}

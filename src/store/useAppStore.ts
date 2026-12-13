@@ -47,6 +47,7 @@ import type {
   EraserMode,
   Folder,
   GoogleUserProfile,
+  ImageQualityPreset,
   LassoSelection,
   NotebookMeta,
   PageData,
@@ -267,6 +268,7 @@ export interface AppState {
   setStraightLineHighlighter: (val: boolean) => void;
   setShapeSnapEnabled: (val: boolean) => void;
   setSPenButtonAction: (action: SPenButtonAction) => void;
+  setImageQualityPreset: (preset: ImageQualityPreset) => void;
   setZoomWindowScale: (scale: number) => void;
   setTapeColor: (color: string) => void;
   setTapePattern: (pattern: TapePattern) => void;
@@ -1653,6 +1655,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   setSPenButtonAction: (sPenButtonAction) => {
     set({ sPenOneShotArmed: false });
     updateSettingsAndPersist(get, set, (prev) => ({ ...prev, sPenButtonAction }));
+  },
+
+  setImageQualityPreset: (imageQualityPreset) => {
+    updateSettingsAndPersist(get, set, (prev) => ({ ...prev, imageQualityPreset }));
   },
 
   setZoomWindowScale: (zoomWindowScale) => {

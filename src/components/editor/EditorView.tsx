@@ -10,6 +10,7 @@ import {
 import type { PDFDocumentProxy } from 'pdfjs-dist/types/src/display/api';
 import { getNotebookPdfBlob } from '../../db/storage.ts';
 import { getTouchDistance } from '../../engine/gestures.ts';
+import { computeSavingsPercent, formatBytes } from '../../engine/imageOptimize.ts';
 import { downloadNotebookPdf } from '../../engine/pdfExport.ts';
 import { extractPdfOutline, loadPdfDocument } from '../../engine/pdfLoader.ts';
 import { useAppStore } from '../../store/useAppStore.ts';
@@ -28,7 +29,7 @@ import {
 } from '../../utils/pageOps.ts';
 import { CalendarDrawer } from './CalendarDrawer.tsx';
 import { EditorToolbar } from './EditorToolbar.tsx';
-import { ImageCropModal } from './ImageCropModal.tsx';
+import { ImageCropModal, type ImageCropConfirmMeta } from './ImageCropModal.tsx';
 import { PageCanvas } from './PageCanvas.tsx';
 import { PageDrawer } from './PageDrawer.tsx';
 import { StickerDrawer } from './StickerDrawer.tsx';
@@ -91,6 +92,7 @@ export function EditorView({ notebook }: EditorViewProps) {
     toggleEraserWithSPen,
     toggleSPenOneShot,
     setSPenOneShotArmed,
+    setImageQualityPreset,
     showToast,
   } = useAppStore();
 
@@ -562,7 +564,12 @@ export function EditorView({ notebook }: EditorViewProps) {
     }
   }, []);
 
-  const handleConfirmImageCrop = (dataUrl: string, aspectRatio: number) => {
+  const handleConfirmImageCrop = (
+    dataUrl: string,
+    aspectRatio: number,
+    meta?: ImageCropConfirmMeta,
+  ) => {
+    const isRecrop = Boolean(recropTarget);
     if (recropTarget) {
       const existing = pagesData[recropTarget.pageId]?.elements?.find(
         (el) => el.id === recropTarget.elementId,
@@ -577,26 +584,36 @@ export function EditorView({ notebook }: EditorViewProps) {
         );
       }
       setRecropTarget(null);
-      return;
+    } else {
+      if (currentPage) {
+        const w = 0.34;
+        const h = Math.max(0.06, Math.min(0.6, (w / Math.max(0.2, aspectRatio)) * 0.707));
+        const newImg: ImageElement = {
+          id: createId('el'),
+          kind: 'image',
+          x: 0.33,
+          y: 0.28,
+          w,
+          h,
+          rotation: 0,
+          dataUrl,
+        };
+        addPageElement(currentPage.pageId, newImg);
+        setSelectedElementId(newImg.id);
+      }
+      setPendingCropFile(null);
     }
 
-    if (currentPage) {
-      const w = 0.34;
-      const h = Math.max(0.06, Math.min(0.6, (w / Math.max(0.2, aspectRatio)) * 0.707));
-      const newImg: ImageElement = {
-        id: createId('el'),
-        kind: 'image',
-        x: 0.33,
-        y: 0.28,
-        w,
-        h,
-        rotation: 0,
-        dataUrl,
-      };
-      addPageElement(currentPage.pageId, newImg);
-      setSelectedElementId(newImg.id);
+    if (meta && meta.originalBytes > 0 && meta.optimizedBytes < meta.originalBytes) {
+      const pct = computeSavingsPercent(meta.originalBytes, meta.optimizedBytes);
+      showToast(
+        `${isRecrop ? '이미지 수정 완료' : '이미지 삽입 완료'} (${formatBytes(meta.originalBytes)} → ${formatBytes(meta.optimizedBytes)}, ${pct}% 절감)`,
+      );
+    } else if (meta) {
+      showToast(
+        `${isRecrop ? '이미지 수정 완료' : '이미지 삽입 완료'} (${formatBytes(meta.optimizedBytes)})`,
+      );
     }
-    setPendingCropFile(null);
   };
 
   const returnTargetId = linkReturnStack[linkReturnStack.length - 1];
@@ -879,6 +896,8 @@ export function EditorView({ notebook }: EditorViewProps) {
         <ImageCropModal
           file={pendingCropFile}
           initialDataUrl={recropTarget?.dataUrl}
+          defaultPreset={settings.imageQualityPreset}
+          onChangeDefaultPreset={setImageQualityPreset}
           onClose={() => {
             setPendingCropFile(null);
             setRecropTarget(null);
