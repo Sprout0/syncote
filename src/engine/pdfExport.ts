@@ -28,7 +28,7 @@ function hexToPdfRgb(hex: string) {
   );
 }
 
-function getSvgOriginAndRotation(
+export function getSvgOriginAndRotation(
   box: { x: number; y: number; width: number; height: number },
   totalRot: number,
 ) {
@@ -229,69 +229,139 @@ async function renderTextElementToPngBytes(
   return dataUrlToBytes(dataUrl)?.bytes ?? null;
 }
 
-function drawNormalizedBoxInPdfSpace(
-  page: PDFPage,
-  pageWidthPt: number,
-  pageHeightPt: number,
-  xNorm: number,
-  yNorm: number,
-  wNorm: number,
-  hNorm: number,
-) {
-  const x = xNorm * pageWidthPt;
-  const w = wNorm * pageWidthPt;
-  const h = hNorm * pageHeightPt;
-  const y = pageHeightPt - (yNorm + hNorm) * pageHeightPt;
-  return { x, y, w, h, page };
+/**
+ * Where a page's "displayed" coordinate system (what the editor shows: top-left origin, y down,
+ * size widthPt × heightPt after all rotations) lives inside the PDF page's unrotated user space.
+ */
+export interface PdfPageFrame {
+  /** Displayed (post-rotation) page size in points — the space normalized coords refer to */
+  widthPt: number;
+  heightPt: number;
+  /** Crop/media box of the PDF page in unrotated user space */
+  box: { x: number; y: number; width: number; height: number };
+  /** Total /Rotate of the page (intrinsic + user), clockwise degrees */
+  rotation: number;
 }
 
-function fitImageRectContain(
-  rect: { x: number; y: number; w: number; h: number },
+function normalizeRightAngle(deg: number): 0 | 90 | 180 | 270 {
+  const n = (((Math.round(deg / 90) * 90) % 360) + 360) % 360;
+  return n as 0 | 90 | 180 | 270;
+}
+
+/**
+ * Map a displayed point (u → right, v → down, in points) to unrotated PDF user space.
+ * Must stay identical to the stroke transform built by getSvgOriginAndRotation
+ * (translate → rotate → flip y), so elements line up with handwriting.
+ */
+export function mapDisplayedPointToPdf(
+  frame: PdfPageFrame,
+  u: number,
+  v: number,
+): { x: number; y: number } {
+  const { box } = frame;
+  switch (normalizeRightAngle(frame.rotation)) {
+    case 90:
+      return { x: box.x + v, y: box.y + u };
+    case 180:
+      return { x: box.x + box.width - u, y: box.y + v };
+    case 270:
+      return { x: box.x + box.width - v, y: box.y + box.height - u };
+    case 0:
+    default:
+      return { x: box.x + u, y: box.y + box.height - v };
+  }
+}
+
+/**
+ * pdf-lib draws images/rectangles from their bottom-left corner and rotates around that corner
+ * (counter-clockwise). The editor rotates elements clockwise around their center. Convert a
+ * displayed box (center + size + CSS rotation) into pdf-lib draw options.
+ */
+export function placeRotatedBoxInPdf(
+  frame: PdfPageFrame,
+  centerU: number,
+  centerV: number,
+  widthPt: number,
+  heightPt: number,
+  cssRotationDeg: number,
+): { x: number; y: number; width: number; height: number; rotateDeg: number } {
+  const c = mapDisplayedPointToPdf(frame, centerU, centerV);
+  const rotateDeg = normalizeRightAngle(frame.rotation) - (cssRotationDeg || 0);
+  const rad = (rotateDeg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const hx = -widthPt / 2;
+  const hy = -heightPt / 2;
+  return {
+    x: c.x + hx * cos - hy * sin,
+    y: c.y + hx * sin + hy * cos,
+    width: widthPt,
+    height: heightPt,
+    rotateDeg,
+  };
+}
+
+function fitContain(
+  boxW: number,
+  boxH: number,
   imgW: number,
   imgH: number,
-): { x: number; y: number; w: number; h: number } {
-  if (imgW <= 0 || imgH <= 0 || rect.w <= 0 || rect.h <= 0) {
-    return rect;
-  }
-  const scale = Math.min(rect.w / imgW, rect.h / imgH);
-  const drawnW = imgW * scale;
-  const drawnH = imgH * scale;
-  return {
-    x: rect.x + (rect.w - drawnW) / 2,
-    y: rect.y + (rect.h - drawnH) / 2,
-    w: drawnW,
-    h: drawnH,
-  };
+): { w: number; h: number } {
+  if (imgW <= 0 || imgH <= 0 || boxW <= 0 || boxH <= 0) return { w: boxW, h: boxH };
+  const scale = Math.min(boxW / imgW, boxH / imgH);
+  return { w: imgW * scale, h: imgH * scale };
+}
+
+function rotateAround(
+  x: number,
+  y: number,
+  cx: number,
+  cy: number,
+  deg: number,
+): { x: number; y: number } {
+  if (!deg) return { x, y };
+  const rad = (deg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const dx = x - cx;
+  const dy = y - cy;
+  return { x: cx + dx * cos - dy * sin, y: cy + dx * sin + dy * cos };
 }
 
 function drawVectorStickerStrokesToPdfPage(
   page: PDFPage,
   sticker: StickerElement,
-  pageWidthPt: number,
-  pageHeightPt: number,
+  frame: PdfPageFrame,
   elementOpacity = 1,
 ): void {
   if (!sticker.strokes) return;
-  const sx = sticker.x * pageWidthPt;
-  const syTop = sticker.y * pageHeightPt;
-  const sw = sticker.w * pageWidthPt;
-  const sh = sticker.h * pageHeightPt;
+  const W = frame.widthPt;
+  const H = frame.heightPt;
+  const sx = sticker.x * W;
+  const sy = sticker.y * H;
+  const sw = sticker.w * W;
+  const sh = sticker.h * H;
+  const cx = sx + sw / 2;
+  const cy = sy + sh / 2;
+  const origin = getSvgOriginAndRotation(frame.box, frame.rotation);
 
   for (const st of sticker.strokes) {
     const mappedStroke: Stroke = {
       ...st,
-      size: Math.max(1, st.size * sticker.w * (pageWidthPt / 1000) * (1000 / Math.max(1, sw))),
-      points: st.points.map((pt) => ({
-        ...pt,
-        x: (sx + pt.x * sw) / pageWidthPt,
-        y: (syTop + pt.y * sh) / pageHeightPt,
-      })),
+      // Sticker strokes are sized against a 1000-unit sticker box (see VectorStickerSvg);
+      // page strokes are sized against a 1000-unit page width.
+      size: Math.max(0.2, st.size * sticker.w),
+      points: st.points.map((pt) => {
+        const r = rotateAround(sx + pt.x * sw, sy + pt.y * sh, cx, cy, sticker.rotation ?? 0);
+        return { ...pt, x: r.x / W, y: r.y / H };
+      }),
     };
-    const svgPath = getStrokeSvgPath(mappedStroke, pageWidthPt, pageHeightPt);
+    const svgPath = getStrokeSvgPath(mappedStroke, W, H);
     if (!svgPath) continue;
     page.drawSvgPath(svgPath, {
-      x: 0,
-      y: pageHeightPt,
+      x: origin.x,
+      y: origin.y,
+      rotate: origin.rotate,
       color: hexToPdfRgb(st.color),
       opacity: st.opacity * elementOpacity,
     });
@@ -302,81 +372,63 @@ async function renderElementsToPdfPage(
   outDoc: PDFDocument,
   page: PDFPage,
   elements: PageElement[],
-  widthPt: number,
-  heightPt: number,
+  frame: PdfPageFrame,
 ): Promise<void> {
+  const W = frame.widthPt;
+  const H = frame.heightPt;
+
   for (const el of elements) {
-    const rect = drawNormalizedBoxInPdfSpace(page, widthPt, heightPt, el.x, el.y, el.w, el.h);
     const elOpacity = getElementOpacity(el);
+    const boxW = el.w * W;
+    const boxH = el.h * H;
+    const centerU = (el.x + el.w / 2) * W;
+    const centerV = (el.y + el.h / 2) * H;
+    const place = (w: number, h: number) => {
+      const p = placeRotatedBoxInPdf(frame, centerU, centerV, w, h, el.rotation ?? 0);
+      return {
+        x: p.x,
+        y: p.y,
+        width: p.width,
+        height: p.height,
+        rotate: p.rotateDeg ? degrees(p.rotateDeg) : undefined,
+      };
+    };
 
     if (el.kind === 'tape') {
       const tape = el as MaskingTapeElement;
       page.drawRectangle({
-        x: rect.x,
-        y: rect.y,
-        width: rect.w,
-        height: rect.h,
+        ...place(boxW, boxH),
         color: hexToPdfRgb(tape.color),
         opacity: (tape.revealed ? 0.22 : 1) * elOpacity,
-        rotate: tape.rotation ? degrees(-tape.rotation) : undefined,
       });
       continue;
     }
 
-    if (el.kind === 'image') {
-      const img = await embedDataUrlImage(outDoc, el.dataUrl);
+    if (el.kind === 'image' || (el.kind === 'sticker' && el.stickerKind === 'image')) {
+      const dataUrl = el.dataUrl;
+      const img = dataUrl ? await embedDataUrlImage(outDoc, dataUrl) : null;
       if (img) {
-        const fitted = fitImageRectContain(rect, img.width, img.height);
-        page.drawImage(img, {
-          x: fitted.x,
-          y: fitted.y,
-          width: fitted.w,
-          height: fitted.h,
-          rotate: el.rotation ? degrees(-el.rotation) : undefined,
-          opacity: elOpacity,
-        });
+        const fitted = fitContain(boxW, boxH, img.width, img.height);
+        page.drawImage(img, { ...place(fitted.w, fitted.h), opacity: elOpacity });
       }
       continue;
     }
 
     if (el.kind === 'sticker') {
-      if (el.stickerKind === 'image' && el.dataUrl) {
-        const img = await embedDataUrlImage(outDoc, el.dataUrl);
-        if (img) {
-          const fitted = fitImageRectContain(rect, img.width, img.height);
-          page.drawImage(img, {
-            x: fitted.x,
-            y: fitted.y,
-            width: fitted.w,
-            height: fitted.h,
-            rotate: el.rotation ? degrees(-el.rotation) : undefined,
-            opacity: elOpacity,
-          });
-        }
-      } else if (el.stickerKind === 'strokes') {
-        drawVectorStickerStrokesToPdfPage(page, el, widthPt, heightPt, elOpacity);
+      if (el.stickerKind === 'strokes') {
+        drawVectorStickerStrokesToPdfPage(page, el, frame, elOpacity);
       }
       continue;
     }
 
     if (el.kind === 'text') {
-      const pngBytes = await renderTextElementToPngBytes(el, widthPt, heightPt);
+      const pngBytes = await renderTextElementToPngBytes(el, W, H);
       if (pngBytes) {
         const img = await outDoc.embedPng(pngBytes);
-        page.drawImage(img, {
-          x: rect.x,
-          y: rect.y,
-          width: rect.w,
-          height: rect.h,
-          rotate: el.rotation ? degrees(-el.rotation) : undefined,
-          opacity: elOpacity,
-        });
+        page.drawImage(img, { ...place(boxW, boxH), opacity: elOpacity });
       } else if (el.backgroundColor !== 'transparent') {
         page.drawRectangle({
-          x: rect.x,
-          y: rect.y,
-          width: rect.w,
-          height: rect.h,
+          ...place(boxW, boxH),
           color: hexToPdfRgb(el.backgroundColor),
           opacity: 0.9 * elOpacity,
         });
@@ -421,11 +473,14 @@ export async function exportNotebookToPdf(
         const box = copied.getCropBox() ?? copied.getMediaBox();
         const { widthPt, heightPt } = getEffectivePageDimensionsPt(pageRef);
 
-        // For rotated PDF pages, embed elements safely in media box width/height
-        const elW = totalRot === 0 ? widthPt : box.width;
-        const elH = totalRot === 0 ? heightPt : box.height;
+        const frame: PdfPageFrame = {
+          widthPt,
+          heightPt,
+          box: { x: box.x, y: box.y, width: box.width, height: box.height },
+          rotation: totalRot,
+        };
         if (belowElements.length > 0) {
-          await renderElementsToPdfPage(outDoc, copied, belowElements, elW, elH);
+          await renderElementsToPdfPage(outDoc, copied, belowElements, frame);
         }
 
         if (strokes.length > 0) {
@@ -445,7 +500,7 @@ export async function exportNotebookToPdf(
           }
         }
         if (aboveElements.length > 0) {
-          await renderElementsToPdfPage(outDoc, copied, aboveElements, elW, elH);
+          await renderElementsToPdfPage(outDoc, copied, aboveElements, frame);
         }
         continue;
       }
@@ -462,8 +517,14 @@ export async function exportNotebookToPdf(
       pageRef.paperColor,
     );
 
+    const templateFrame: PdfPageFrame = {
+      widthPt,
+      heightPt,
+      box: { x: 0, y: 0, width: widthPt, height: heightPt },
+      rotation: 0,
+    };
     if (belowElements.length > 0) {
-      await renderElementsToPdfPage(outDoc, added, belowElements, widthPt, heightPt);
+      await renderElementsToPdfPage(outDoc, added, belowElements, templateFrame);
     }
 
     for (const stroke of strokes) {
@@ -479,7 +540,7 @@ export async function exportNotebookToPdf(
     }
 
     if (aboveElements.length > 0) {
-      await renderElementsToPdfPage(outDoc, added, aboveElements, widthPt, heightPt);
+      await renderElementsToPdfPage(outDoc, added, aboveElements, templateFrame);
     }
   }
 
