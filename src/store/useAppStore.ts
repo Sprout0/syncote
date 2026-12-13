@@ -44,6 +44,7 @@ import {
   revokeGoogleToken,
   saveGoogleSession,
 } from '../sync/googleAuth.ts';
+import { clampZoom } from '../engine/zoomAnchor.ts';
 import {
   DRIVE_ROOT_META_KEY,
   type DriveRootMeta,
@@ -1133,8 +1134,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   setZoom: (zoom) => {
-    const clamped = Math.max(0.5, Math.min(4, Math.round(zoom * 100) / 100));
-    set({ zoom: clamped });
+    set({ zoom: clampZoom(zoom) });
   },
 
   setReadOnlyMode: (readOnlyMode) =>
