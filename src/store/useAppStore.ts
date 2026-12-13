@@ -45,6 +45,9 @@ import {
   saveGoogleSession,
 } from '../sync/googleAuth.ts';
 import { clampZoom } from '../engine/zoomAnchor.ts';
+import { normalizeToolbarLayout } from '../engine/toolbarLayout.ts';
+
+export type SettingsTab = 'general' | 'toolbar';
 import { readStableGoogleEmail, readStableGoogleSetup } from '../sync/stableGoogleSetup.ts';
 import {
   DRIVE_ROOT_META_KEY,
@@ -63,6 +66,7 @@ import type {
   NotebookMeta,
   PageData,
   PageElement,
+  PageFitMode,
   PageRef,
   PaperTemplate,
   PenFavorite,
@@ -75,6 +79,7 @@ import type {
   TapePattern,
   TextDefaultsConfig,
   ThemeMode,
+  ToolbarLayoutEntry,
   ToolbarDock,
   ViewMode,
 } from '../types/schema.ts';
@@ -153,6 +158,8 @@ export interface AppState {
   readOnlyMode: boolean;
   pageDrawerOpen: boolean;
   settingsOpen: boolean;
+  /** Tab shown when the settings dialog opens */
+  settingsTab: SettingsTab;
   stickerDrawerOpen: boolean;
   zoomWindowOpen: boolean;
   zoomBox: ZoomBox;
@@ -218,6 +225,8 @@ export interface AppState {
   setReadOnlyMode: (readOnly: boolean) => void;
   setPageDrawerOpen: (open: boolean) => void;
   setSettingsOpen: (open: boolean) => void;
+  openSettingsTab: (tab: SettingsTab) => void;
+  setSettingsTab: (tab: SettingsTab) => void;
   setStickerDrawerOpen: (open: boolean) => void;
   setZoomWindowOpen: (open: boolean) => void;
   setZoomBox: (box: ZoomBox) => void;
@@ -298,6 +307,8 @@ export interface AppState {
   setToolbarDock: (dock: ToolbarDock) => void;
   setPalmRejection: (val: boolean) => void;
   setPdfNightMode: (val: boolean) => void;
+  setPageFitMode: (mode: PageFitMode) => void;
+  setToolbarLayout: (layout: ToolbarLayoutEntry[]) => void;
 
   calendarDrawerOpen: boolean;
   googleUser: GoogleUserProfile | null;
@@ -649,6 +660,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   pageDrawerOpen: false,
   calendarDrawerOpen: false,
   settingsOpen: false,
+  settingsTab: 'general',
   stickerDrawerOpen: false,
   zoomWindowOpen: false,
   zoomBox: DEFAULT_ZOOM_BOX,
@@ -1170,7 +1182,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       stickerDrawerOpen: calendarDrawerOpen ? false : s.stickerDrawerOpen,
     })),
 
-  setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
+  setSettingsOpen: (settingsOpen) =>
+    set(settingsOpen ? { settingsOpen } : { settingsOpen, settingsTab: 'general' }),
+  openSettingsTab: (settingsTab) => set({ settingsOpen: true, settingsTab }),
+  setSettingsTab: (settingsTab) => set({ settingsTab }),
 
   setStickerDrawerOpen: (stickerDrawerOpen) =>
     set((s) => ({
@@ -1874,6 +1889,17 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   setPdfNightMode: (pdfNightMode) => {
     updateSettingsAndPersist(get, set, (prev) => ({ ...prev, pdfNightMode }));
+  },
+
+  setPageFitMode: (pageFitMode) => {
+    updateSettingsAndPersist(get, set, (prev) => ({ ...prev, pageFitMode }));
+  },
+
+  setToolbarLayout: (layout) => {
+    updateSettingsAndPersist(get, set, (prev) => ({
+      ...prev,
+      toolbarLayout: normalizeToolbarLayout(layout),
+    }));
   },
 
   setGoogleClientId: (clientId) => {

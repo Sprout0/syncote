@@ -1,3 +1,4 @@
+import { DEFAULT_TOOLBAR_LAYOUT } from '../engine/toolbarLayout.ts';
 import type {
   AppSettings,
   PaperTemplate,
@@ -165,6 +166,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   },
   googleClientId: '',
   autoSyncEnabled: true,
+  pageFitMode: 'page',
+  toolbarLayout: DEFAULT_TOOLBAR_LAYOUT,
   imageQualityPreset: 'standard',
   penFavorites: [
     { id: 'fav_1', label: '만년필', tool: 'fountain', color: '#1e293b', size: 3.6, opacity: 1 },

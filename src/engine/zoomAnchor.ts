@@ -80,3 +80,39 @@ export function wheelDeltaToZoomFactor(deltaY: number, deltaMode = 0): number {
   const clamped = Math.max(-50, Math.min(50, px));
   return Math.exp(-clamped * 0.004);
 }
+
+export interface FitPageInput {
+  pageWidthPt: number;
+  pageHeightPt: number;
+  /** Usable viewport area (inside padding), CSS px */
+  availableWidth: number;
+  availableHeight: number;
+  /** 2 for a two-page spread */
+  pagesAcross: 1 | 2;
+  /** 'page': the whole page is visible; 'width': the page fills the width */
+  fitMode: 'page' | 'width';
+  gap?: number;
+}
+
+const MIN_PAGE_CSS_WIDTH = 160;
+const MAX_PAGE_CSS_WIDTH = 1400;
+
+/** CSS size of a page at 100% zoom */
+export function computeFitPageSize({
+  pageWidthPt,
+  pageHeightPt,
+  availableWidth,
+  availableHeight,
+  pagesAcross,
+  fitMode,
+  gap = 14,
+}: FitPageInput): { cssWidth: number; cssHeight: number } {
+  const aspect = Math.max(0.05, pageHeightPt / Math.max(1, pageWidthPt));
+  // A few px of slack so rounding never produces a scrollbar
+  const perPageWidth = (availableWidth - gap * (pagesAcross - 1)) / pagesAcross - 4;
+  const widthFit = Math.min(MAX_PAGE_CSS_WIDTH, perPageWidth);
+  const heightFit = (availableHeight - 4) / aspect;
+  const base = fitMode === 'width' ? widthFit : Math.min(widthFit, heightFit);
+  const cssWidth = Math.max(MIN_PAGE_CSS_WIDTH, Math.floor(base));
+  return { cssWidth, cssHeight: Math.round(cssWidth * aspect) };
+}

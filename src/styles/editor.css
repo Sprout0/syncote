@@ -431,6 +431,25 @@
   white-space: nowrap;
 }
 
+.hud-fit-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 8px;
+  margin-left: 2px;
+  border-radius: var(--radius-full);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: var(--bg-muted);
+  white-space: nowrap;
+}
+
+.hud-fit-btn:hover {
+  color: var(--text-primary);
+}
+
 .link-return-pill {
   position: absolute;
   top: 14px;

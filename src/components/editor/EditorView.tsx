@@ -4,6 +4,8 @@ import {
   ChevronLeft,
   ChevronRight,
   CornerUpLeft,
+  Maximize2,
+  MoveHorizontal,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -14,6 +16,7 @@ import {
   anchorFromRect,
   clampZoom,
   computeAnchorScrollDelta,
+  computeFitPageSize,
   wheelDeltaToZoomFactor,
   type ZoomAnchor,
 } from '../../engine/zoomAnchor.ts';
@@ -32,6 +35,7 @@ import type {
   PageRef,
   PdfLinkAnnotation,
   PdfOutlineItem,
+  ViewMode,
 } from '../../types/schema.ts';
 import {
   createId,
@@ -82,6 +86,7 @@ export function EditorView({ notebook }: EditorViewProps) {
     setReadOnlyMode,
     popLinkReturn,
     setZoom,
+    setPageFitMode,
     setZoomBox,
     togglePageBookmark,
     commitNewStroke,
@@ -119,7 +124,8 @@ export function EditorView({ notebook }: EditorViewProps) {
 
   const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null);
   const [outline, setOutline] = useState<PdfOutlineItem[]>([]);
-  const [viewportWidth, setViewportWidth] = useState<number>(920);
+  // Usable area of the page viewport (inside its padding), for fitting pages
+  const [viewportBox, setViewportBox] = useState({ w: 920, h: 1100 });
   const [exporting, setExporting] = useState(false);
   const [linkHoldPos, setLinkHoldPos] = useState<{
     x: number;
@@ -313,13 +319,26 @@ export function EditorView({ notebook }: EditorViewProps) {
   useEffect(() => {
     const el = viewportRef.current;
     if (!el) return;
-    const updateSize = () => setViewportWidth(el.clientWidth || 920);
+    const updateSize = () => {
+      const cs = window.getComputedStyle(el);
+      const padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+      const padY = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+      const w = (el.clientWidth || 920) - padX;
+      const h = (el.clientHeight || 1100) - padY;
+      setViewportBox((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+    };
     updateSize();
     if (typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(updateSize);
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+    // The zoom dock changes the bottom padding
+  }, [zoomWindowOpen]);
+
+  // Two pages side by side do not fit a portrait screen: show one page at a time there
+  const isPortraitViewport = viewportBox.h > viewportBox.w * 1.05;
+  const layoutMode: ViewMode =
+    notebook.viewMode === 'spread' && isPortraitViewport ? 'single' : notebook.viewMode;
 
   const currentIndex = useMemo(() => {
     const idx = notebook.pages.findIndex((p) => p.pageId === currentPageId);
@@ -330,12 +349,12 @@ export function EditorView({ notebook }: EditorViewProps) {
 
   const visiblePages: PageRef[] = useMemo(() => {
     if (notebook.pages.length === 0) return [];
-    if (notebook.viewMode === 'vertical') return notebook.pages;
-    if (notebook.viewMode === 'single') return [currentPage];
+    if (layoutMode === 'vertical') return notebook.pages;
+    if (layoutMode === 'single') return [currentPage];
 
     const pairStart = Math.floor(currentIndex / 2) * 2;
     return notebook.pages.slice(pairStart, pairStart + 2);
-  }, [notebook.pages, notebook.viewMode, currentIndex, currentPage]);
+  }, [notebook.pages, layoutMode, currentIndex, currentPage]);
 
   const jumpToPageByIndex = useCallback(
     (targetIdx: number, pushReturnFrom?: string) => {
@@ -460,8 +479,8 @@ export function EditorView({ notebook }: EditorViewProps) {
         return;
       }
 
-      if (notebook.viewMode !== 'vertical') {
-        const step = notebook.viewMode === 'spread' ? 2 : 1;
+      if (layoutMode !== 'vertical') {
+        const step = layoutMode === 'spread' ? 2 : 1;
         if (e.key === 'ArrowLeft') {
           e.preventDefault();
           jumpToPageByIndex(currentIndex - step);
@@ -474,7 +493,7 @@ export function EditorView({ notebook }: EditorViewProps) {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
-    notebook.viewMode,
+    layoutMode,
     currentIndex,
     jumpToPageByIndex,
     undo,
@@ -760,15 +779,19 @@ export function EditorView({ notebook }: EditorViewProps) {
 
   const computePageCssDimensions = (page: PageRef) => {
     const { widthPt, heightPt } = getEffectivePageDimensionsPt(page);
-    const available = Math.max(260, viewportWidth - 48);
-    const maxBaseWidth =
-      notebook.viewMode === 'spread'
-        ? Math.min(540, Math.max(240, (available - 20) / 2))
-        : Math.min(780, available);
-    const cssW = Math.round(maxBaseWidth * zoom);
+    const { cssWidth: baseW } = computeFitPageSize({
+      pageWidthPt: widthPt,
+      pageHeightPt: heightPt,
+      availableWidth: viewportBox.w,
+      availableHeight: viewportBox.h,
+      pagesAcross: layoutMode === 'spread' ? 2 : 1,
+      fitMode: settings.pageFitMode,
+    });
+    const cssW = Math.round(baseW * zoom);
     const cssH = Math.round(cssW * (heightPt / widthPt));
     return { cssWidth: cssW, cssHeight: cssH };
   };
+
 
   const handleExportPdf = async () => {
     if (exporting) return;
@@ -888,13 +911,13 @@ export function EditorView({ notebook }: EditorViewProps) {
 
   const isWritingActive = !readOnlyMode && activeTool !== 'hand';
   const stageClass =
-    notebook.viewMode === 'vertical'
+    layoutMode === 'vertical'
       ? 'pages-stack-vertical'
-      : notebook.viewMode === 'spread'
+      : layoutMode === 'spread'
         ? 'pages-stage-spread'
         : 'pages-stage-single';
 
-  const pageStep = notebook.viewMode === 'spread' ? 2 : 1;
+  const pageStep = layoutMode === 'spread' ? 2 : 1;
 
   return (
     <div className="editor-shell" data-dock={settings.toolbarDock}>
@@ -1000,7 +1023,7 @@ export function EditorView({ notebook }: EditorViewProps) {
                   isNightInverted={settings.pdfNightMode}
                   strokes={strokes}
                   elements={elements}
-                  lazyLoad={notebook.viewMode === 'vertical'}
+                  lazyLoad={layoutMode === 'vertical'}
                   isCurrentPage={isCurr}
                   zoomWindowOpen={zoomWindowOpen}
                   zoomBox={zoomBox}
@@ -1124,6 +1147,29 @@ export function EditorView({ notebook }: EditorViewProps) {
             aria-label="확대"
           >
             <ZoomIn size={15} />
+          </button>
+
+          <button
+            type="button"
+            id="btn-fit-mode"
+            className="hud-fit-btn"
+            onClick={() => {
+              setPageFitMode(settings.pageFitMode === 'page' ? 'width' : 'page');
+              setZoom(1);
+            }}
+            title={
+              settings.pageFitMode === 'page'
+                ? '전체 맞춤: 페이지 전체가 한 화면에 보입니다 (누르면 폭 맞춤)'
+                : '폭 맞춤: 페이지가 화면 너비를 채웁니다 (누르면 전체 맞춤)'
+            }
+            aria-label={settings.pageFitMode === 'page' ? '전체 맞춤' : '폭 맞춤'}
+          >
+            {settings.pageFitMode === 'page' ? (
+              <Maximize2 size={14} />
+            ) : (
+              <MoveHorizontal size={14} />
+            )}
+            <span>{settings.pageFitMode === 'page' ? '전체' : '폭'}</span>
           </button>
         </div>
 

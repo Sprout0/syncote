@@ -3,6 +3,7 @@ import {
   MAX_CANVAS_PIXELS,
   anchorFromRect,
   clampZoom,
+  computeFitPageSize,
   computeAnchorScrollDelta,
   getCanvasDpr,
   wheelDeltaToZoomFactor,
@@ -48,5 +49,23 @@ describe('zoom anchor helpers', () => {
     // A mouse notch is capped; a trackpad pinch step is small
     expect(wheelDeltaToZoomFactor(-1000)).toBeCloseTo(wheelDeltaToZoomFactor(-50));
     expect(Math.abs(wheelDeltaToZoomFactor(-4) - 1)).toBeLessThan(0.02);
+  });
+
+  it('fits the whole page in the viewport, or fills the width', () => {
+    const a4 = { pageWidthPt: 595, pageHeightPt: 842 };
+    // Landscape tablet: an A4 page is limited by the height, nothing is cut off
+    const land = computeFitPageSize({ ...a4, availableWidth: 1240, availableHeight: 636, pagesAcross: 1, fitMode: 'page' });
+    expect(land.cssHeight).toBeLessThanOrEqual(636);
+    expect(land.cssWidth).toBeLessThan(500);
+    // Width fit fills the screen width instead
+    const wide = computeFitPageSize({ ...a4, availableWidth: 1240, availableHeight: 636, pagesAcross: 1, fitMode: 'width' });
+    expect(wide.cssWidth).toBeGreaterThan(1200);
+    // Portrait tablet: limited by the width
+    const port = computeFitPageSize({ ...a4, availableWidth: 760, availableHeight: 1116, pagesAcross: 1, fitMode: 'page' });
+    expect(port.cssWidth).toBeGreaterThan(740);
+    expect(port.cssHeight).toBeLessThanOrEqual(1116);
+    // Spread: two pages plus the gap fit side by side
+    const spread = computeFitPageSize({ pageWidthPt: 842, pageHeightPt: 595, availableWidth: 1240, availableHeight: 636, pagesAcross: 2, fitMode: 'page' });
+    expect(spread.cssWidth * 2 + 14).toBeLessThanOrEqual(1240);
   });
 });
