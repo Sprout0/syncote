@@ -86,6 +86,16 @@ class SyncoteDatabase extends Dexie {
       syncQueue: 'id, entityType, entityId, updatedAt',
       syncMeta: 'key',
     });
+    this.version(4).stores({
+      folders: 'id, parentId, createdAt, updatedAt',
+      notebooks: 'id, folderId, isPrimaryDiary, favorite, updatedAt',
+      pages: 'pageId, notebookId, updatedAt',
+      pdfBlobs: 'notebookId',
+      settings: 'key',
+      stickers: 'id, category, createdAt',
+      syncQueue: 'id, entityType, entityId, updatedAt',
+      syncMeta: 'key',
+    });
     this.on('versionchange', () => {
       this.close();
     });
@@ -185,7 +195,8 @@ export async function enqueueSyncOp(item: SyncQueueItem): Promise<void> {
 }
 
 export async function listSyncQueue(): Promise<SyncQueueItem[]> {
-  return db.syncQueue.orderBy('updatedAt').toArray();
+  const rows = await db.syncQueue.toArray();
+  return rows.sort((a, b) => (a.updatedAt ?? 0) - (b.updatedAt ?? 0));
 }
 
 export async function countSyncQueue(): Promise<number> {
@@ -279,8 +290,10 @@ export async function listStickers(): Promise<StickerItem[]> {
   let custom: StickerItem[] = [];
   try {
     const builtinIds = new Set(DEFAULT_STICKERS.map((s) => s.id));
-    const rows = await db.stickers.orderBy('createdAt').reverse().toArray();
-    custom = rows.filter((s) => !builtinIds.has(s.id));
+    const rows = await db.stickers.toArray();
+    custom = rows
+      .filter((s) => !builtinIds.has(s.id))
+      .sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
   } catch {
     custom = [];
   }
@@ -289,8 +302,10 @@ export async function listStickers(): Promise<StickerItem[]> {
 
 export async function listAllCustomStickers(): Promise<StickerItem[]> {
   const builtinIds = new Set(DEFAULT_STICKERS.map((s) => s.id));
-  const rows = await db.stickers.orderBy('createdAt').reverse().toArray();
-  return rows.filter((s) => !builtinIds.has(s.id));
+  const rows = await db.stickers.toArray();
+  return rows
+    .filter((s) => !builtinIds.has(s.id))
+    .sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
 }
 
 export async function addSticker(item: StickerItem): Promise<StickerItem> {
@@ -317,11 +332,17 @@ export async function deleteSticker(id: string): Promise<void> {
 }
 
 export async function listFolders(): Promise<Folder[]> {
-  return db.folders.orderBy('createdAt').toArray();
+  const rows = await db.folders.toArray();
+  return rows.sort(
+    (a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0) || a.id.localeCompare(b.id),
+  );
 }
 
 export async function listNotebooks(): Promise<NotebookMeta[]> {
-  return db.notebooks.orderBy('updatedAt').reverse().toArray();
+  const rows = await db.notebooks.toArray();
+  return rows.sort(
+    (a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0) || a.id.localeCompare(b.id),
+  );
 }
 
 export async function getNotebookMeta(notebookId: string): Promise<NotebookMeta | undefined> {
