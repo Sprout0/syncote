@@ -49,6 +49,7 @@ import {
   type DriveRootMeta,
   runIncrementalSync,
 } from '../sync/syncEngine.ts';
+import { readStableGoogleEmail, readStableGoogleSetup } from '../sync/stableGoogleSetup.ts';
 import type {
   ActiveTool,
   AppSettings,
@@ -493,7 +494,7 @@ async function ensureValidAccessToken(
   try {
     const tokenRes = await requestGoogleAccessToken(clientId, {
       prompt: opts?.interactive ? 'select_account' : '',
-      loginHint: stored?.user.email,
+      loginHint: stored?.user.email ?? readStableGoogleEmail(),
     });
     let user = stored?.user;
     if (!user || opts?.interactive) {
@@ -678,7 +679,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (get().initialized || get().loading) return;
     set({ loading: true });
     try {
-      const [settings, folders, notebooks, stickers, pendingSyncCount, driveRoot] =
+      const [loadedSettings, folders, notebooks, stickers, pendingSyncCount, driveRoot] =
         await Promise.all([
           loadAppSettings().catch(() => DEFAULT_SETTINGS),
           listFolders().catch(() => []),
@@ -687,6 +688,15 @@ export const useAppStore = create<AppState>((set, get) => ({
           countSyncQueue().catch(() => 0),
           getSyncMeta<DriveRootMeta>(DRIVE_ROOT_META_KEY).catch(() => undefined),
         ]);
+      // Beta: borrow the stable app's Google client ID on this device (read-only)
+      let settings = loadedSettings;
+      if (!getConfiguredClientId(settings.googleClientId)) {
+        const borrowed = await readStableGoogleSetup().catch(() => null);
+        if (borrowed?.clientId) {
+          settings = { ...settings, googleClientId: borrowed.clientId };
+          void saveAppSettings(settings).catch(() => undefined);
+        }
+      }
       const now = Date.now();
       const expiredTrashed = notebooks.filter(
         (nb) =>
@@ -1928,7 +1938,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const stored = loadStoredGoogleSession();
       const tokenRes = await requestGoogleAccessToken(clientId, {
         prompt: 'select_account',
-        loginHint: stored?.user.email,
+        loginHint: stored?.user.email ?? readStableGoogleEmail(),
       });
       const user = await fetchGoogleUserProfile(tokenRes.accessToken).catch(
         () => stored?.user ?? { email: 'google-user' },
