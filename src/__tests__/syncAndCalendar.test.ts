@@ -70,6 +70,7 @@ const mockStore = vi.hoisted(() => {
     googleClientId: '',
     autoSyncEnabled: true,
     pageFitMode: 'page',
+    toolbarLayout: [],
   });
 
   const db: MockDbState = {

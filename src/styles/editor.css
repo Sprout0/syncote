@@ -1441,3 +1441,96 @@
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
+
+/* ---------- Customisable toolbar: spacer and ＋ / 보기 / ⋯ menus ---------- */
+.toolbar-spacer {
+  flex: 1 1 0;
+  min-width: 4px;
+  min-height: 4px;
+}
+
+.toolbar-menu-popover {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px;
+  max-height: min(70vh, 560px);
+  overflow-y: auto;
+}
+
+.toolbar-menu-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 38px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--text-primary);
+  text-align: left;
+}
+
+.toolbar-menu-row:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+
+.toolbar-menu-row:disabled {
+  opacity: 0.4;
+}
+
+.toolbar-menu-row.is-active {
+  color: var(--accent);
+  background: var(--bg-active);
+}
+
+.toolbar-menu-row > span {
+  flex: 1;
+  min-width: 0;
+}
+
+.toolbar-menu-check {
+  flex-shrink: 0;
+}
+
+.toolbar-menu-split {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px;
+}
+
+.toolbar-menu-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 10px 8px;
+}
+
+.toolbar-menu-block .fav-pen-list {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+
+.toolbar-menu-caption {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.toolbar-menu-sep {
+  height: 1px;
+  margin: 4px 2px;
+  background: var(--border-subtle);
+}
+
+/* The notebook title gives way first when the bar is tight */
+.editor-shell[data-dock='top'] .editor-toolbar > .toolbar-group:first-child {
+  flex-shrink: 1;
+  min-width: 36px;
+}
+
+.editor-shell[data-dock='top'] .toolbar-title-btn {
+  min-width: 0;
+  flex-shrink: 1;
+}

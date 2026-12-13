@@ -33,6 +33,7 @@ import {
   createTemplatePageRef,
 } from '../utils/pageOps.ts';
 import { COVER_PALETTE, DEFAULT_SETTINGS, DEFAULT_STICKERS } from './defaults.ts';
+import { normalizeToolbarLayout } from '../engine/toolbarLayout.ts';
 import {
   collectAssetIds,
   dehydratePage,
@@ -393,6 +394,7 @@ export async function loadAppSettings(): Promise<AppSettings> {
         ? saved.penFavorites
         : DEFAULT_SETTINGS.penFavorites,
     pageFitMode: saved.pageFitMode === 'width' ? 'width' : 'page',
+    toolbarLayout: normalizeToolbarLayout(saved.toolbarLayout),
   };
 }
 
