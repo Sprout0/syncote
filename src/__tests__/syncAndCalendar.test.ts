@@ -17,6 +17,7 @@ import type {
   TextElement,
 } from '../types/schema.ts';
 import { SYNCOTE_SCHEMA_VERSION } from '../types/schema.ts';
+import { DRIVE_ROOT_FOLDER_NAME } from '../utils/appChannel.ts';
 
 interface MockDbState {
   settings: AppSettings;
@@ -973,7 +974,7 @@ describe('Milestone 3: conflictMerge, Drive incremental sync, Google Calendar & 
     expect(drive.uploadsByName['pg_1.json']).toBe(2);
 
     // 3. Concurrent offline conflict on pg_1 (local adds stk_off_a while another device wrote stk_off_b remotely)
-    const rootNode = drive.findByNameAndParent('Syncote')!;
+    const rootNode = drive.findByNameAndParent(DRIVE_ROOT_FOLDER_NAME)!;
     const nbRoot = drive.findByNameAndParent('notebooks', rootNode.id)!;
     const nbFolder = drive.findByNameAndParent(nbId, nbRoot.id)!;
     const pagesFolder = drive.findByNameAndParent('pages', nbFolder.id)!;
