@@ -652,3 +652,90 @@ button:disabled {
     min-height: 58px;
   }
 }
+
+/* ---------- Settings: tabs and toolbar editor ---------- */
+.settings-tabs {
+  width: 100%;
+}
+
+.toolbar-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.toolbar-settings-intro {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+.toolbar-settings-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.toolbar-settings-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 6px 0 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+}
+
+.toolbar-settings-row:last-child {
+  border-bottom: none;
+}
+
+.toolbar-settings-row.is-off .toolbar-settings-label {
+  color: var(--text-secondary);
+}
+
+.toolbar-settings-toggle {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 550;
+}
+
+.toolbar-settings-toggle input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--accent);
+  flex-shrink: 0;
+}
+
+.toolbar-settings-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.toolbar-settings-hint {
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.toolbar-settings-move {
+  display: flex;
+  gap: 2px;
+}
+
+.toolbar-settings-move .icon-btn {
+  width: 30px;
+  height: 30px;
+}
