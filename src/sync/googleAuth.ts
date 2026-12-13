@@ -247,15 +247,26 @@ export async function fetchGoogleUserProfile(accessToken: string): Promise<Googl
 }
 
 export async function revokeGoogleToken(accessToken: string): Promise<void> {
-  if (!accessToken || typeof window === 'undefined') return;
-  const win = window as unknown as { google?: GisGlobal };
-  const revoke = win.google?.accounts?.oauth2?.revoke;
-  if (!revoke) return;
-  await new Promise<void>((resolve) => {
-    try {
-      revoke(accessToken, () => resolve());
-    } catch {
-      resolve();
+  if (!accessToken) return;
+  if (typeof window !== 'undefined') {
+    const win = window as unknown as { google?: GisGlobal };
+    const revoke = win.google?.accounts?.oauth2?.revoke;
+    if (revoke) {
+      await new Promise<void>((resolve) => {
+        try {
+          revoke(accessToken, () => resolve());
+        } catch {
+          resolve();
+        }
+      });
+      return;
     }
-  });
+  }
+  await fetch('https://oauth2.googleapis.com/revoke', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/x-www-form-urlencoded',
+    },
+    body: `token=${encodeURIComponent(accessToken)}`,
+  }).catch(() => undefined);
 }

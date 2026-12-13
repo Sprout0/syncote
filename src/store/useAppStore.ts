@@ -23,6 +23,7 @@ import {
   updateNotebookMeta,
 } from '../db/storage.ts';
 import { DEFAULT_SETTINGS, DEFAULT_STICKERS } from '../db/defaults.ts';
+import { clearCachedCalendarEvents } from '../sync/calendarClient.ts';
 import { DriveApiError } from '../sync/driveClient.ts';
 import {
   clearGoogleSession,
@@ -1721,6 +1722,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     clearAutoSyncTimer();
     const stored = loadStoredGoogleSession();
     clearGoogleSession();
+    clearCachedCalendarEvents();
     if (opts?.revoke && stored?.accessToken && isNavigatorOnline()) {
       await revokeGoogleToken(stored.accessToken).catch(() => undefined);
     }

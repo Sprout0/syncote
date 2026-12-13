@@ -95,6 +95,15 @@ export function saveCachedCalendarEvents(
   }
 }
 
+export function clearCachedCalendarEvents(): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.removeItem(CALENDAR_CACHE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export async function listCalendarEventsForDate(
   accessToken: string,
   dateKey: string,

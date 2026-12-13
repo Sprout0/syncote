@@ -24,7 +24,7 @@ import {
   sortCalendarEvents,
 } from '../../sync/calendarClient.ts';
 import type { CalendarEventItem, NotebookMeta, TextElement } from '../../types/schema.ts';
-import { createId, getTodayDateKey } from '../../utils/pageOps.ts';
+import { createId, getTodayDateKey, sanitizeExternalUrl } from '../../utils/pageOps.ts';
 
 interface CalendarDrawerProps {
   notebook: NotebookMeta;
@@ -529,7 +529,9 @@ export function CalendarDrawer({
               </div>
             ) : (
               <div className="cal-event-list">
-                {events.map((ev) => (
+                {events.map((ev) => {
+                  const safeHtmlLink = sanitizeExternalUrl(ev.htmlLink);
+                  return (
                   <div key={ev.id} className="cal-event-card">
                     <div className="cal-event-head">
                       <span className="cal-event-time">{formatEventTimeLabel(ev)}</span>
@@ -545,11 +547,11 @@ export function CalendarDrawer({
                         >
                           <CalendarPlus size={12} /> 페이지에 넣기
                         </button>
-                        {ev.htmlLink && (
+                        {safeHtmlLink && (
                           <a
-                            href={ev.htmlLink}
+                            href={safeHtmlLink}
                             target="_blank"
-                            rel="noreferrer"
+                            rel="noopener noreferrer"
                             className="icon-btn"
                             style={{ width: 24, height: 24 }}
                             title="Google 캘린더에서 열기"
@@ -578,7 +580,8 @@ export function CalendarDrawer({
                       </div>
                     )}
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </>

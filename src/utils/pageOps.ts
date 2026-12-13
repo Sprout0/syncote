@@ -123,3 +123,18 @@ export function getEffectivePageDimensionsPt(page: PageRef): { widthPt: number; 
   }
   return { widthPt: page.widthPt, heightPt: page.heightPt };
 }
+
+export function sanitizeExternalUrl(rawUrl: string | undefined | null): string | null {
+  if (!rawUrl) return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.href;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}

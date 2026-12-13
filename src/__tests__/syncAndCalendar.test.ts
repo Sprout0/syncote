@@ -395,9 +395,11 @@ import { CalendarDrawer } from '../components/editor/CalendarDrawer.tsx';
 import { useAppStore } from '../store/useAppStore.ts';
 import {
   buildCalendarChecklistItems,
+  clearCachedCalendarEvents,
   createCalendarEvent,
   listCalendarEventsForDate,
   loadCachedCalendarEvents,
+  saveCachedCalendarEvents,
 } from '../sync/calendarClient.ts';
 import {
   mergeFolders,
@@ -405,8 +407,9 @@ import {
   mergePageData,
   mergeTombstones,
 } from '../sync/conflictMerge.ts';
-import { saveGoogleSession } from '../sync/googleAuth.ts';
+import { revokeGoogleToken, saveGoogleSession } from '../sync/googleAuth.ts';
 import { runIncrementalSync } from '../sync/syncEngine.ts';
+import { sanitizeExternalUrl } from '../utils/pageOps.ts';
 
 interface FakeDriveNode {
   id: string;
@@ -1306,5 +1309,58 @@ describe('Milestone 3: conflictMerge, Drive incremental sync, Google Calendar & 
     expect(added.kind).toBe('text');
     expect(added.mode).toBe('checklist');
     expect(added.checklist[0].text).toContain('주간 스프린트 회의');
+  });
+
+  it('revokes OAuth token via HTTPS fallback, clears calendar cache on disconnect, and sanitizes external URLs', async () => {
+    const fetchCalls: { url: string; method: string; body?: string }[] = [];
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      fetchCalls.push({
+        url,
+        method: (init?.method || 'GET').toUpperCase(),
+        body: typeof init?.body === 'string' ? init.body : undefined,
+      });
+      return new Response('', { status: 200 });
+    });
+
+    await revokeGoogleToken('tok_revoke_1');
+    expect(fetchCalls).toHaveLength(1);
+    expect(fetchCalls[0]).toMatchObject({
+      url: 'https://oauth2.googleapis.com/revoke',
+      method: 'POST',
+      body: 'token=tok_revoke_1',
+    });
+
+    saveGoogleSession({
+      accessToken: 'tok_disconnect_2',
+      expiresAt: Date.now() + 3600_000,
+      user: { email: 'user@example.com' },
+      clientId: 'demo-client',
+    });
+    saveCachedCalendarEvents('2026-12-12', [
+      {
+        id: 'ev_cached',
+        summary: '임시 일정',
+        start: '2026-12-12',
+        end: '2026-12-13',
+        allDay: true,
+      },
+    ]);
+    expect(loadCachedCalendarEvents('2026-12-12')).toHaveLength(1);
+
+    await useAppStore.getState().disconnectGoogleAccount({ revoke: true });
+    expect(loadCachedCalendarEvents('2026-12-12')).toBeNull();
+    expect(fetchCalls).toHaveLength(2);
+    expect(fetchCalls[1].body).toBe('token=tok_disconnect_2');
+
+    clearCachedCalendarEvents();
+    expect(sanitizeExternalUrl('https://calendar.google.com/event?eid=1')).toBe(
+      'https://calendar.google.com/event?eid=1',
+    );
+    expect(sanitizeExternalUrl('http://example.com/path')).toBe('http://example.com/path');
+    expect(sanitizeExternalUrl('javascript:alert(1)')).toBeNull();
+    expect(sanitizeExternalUrl('data:text/html,<script>alert(1)</script>')).toBeNull();
+    expect(sanitizeExternalUrl('file:///etc/passwd')).toBeNull();
+    expect(sanitizeExternalUrl('   ')).toBeNull();
   });
 });

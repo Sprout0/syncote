@@ -21,7 +21,11 @@ import type {
   PdfLinkAnnotation,
   PdfOutlineItem,
 } from '../../types/schema.ts';
-import { createId, getEffectivePageDimensionsPt } from '../../utils/pageOps.ts';
+import {
+  createId,
+  getEffectivePageDimensionsPt,
+  sanitizeExternalUrl,
+} from '../../utils/pageOps.ts';
 import { CalendarDrawer } from './CalendarDrawer.tsx';
 import { EditorToolbar } from './EditorToolbar.tsx';
 import { ImageCropModal } from './ImageCropModal.tsx';
@@ -218,7 +222,12 @@ export function EditorView({ notebook }: EditorViewProps) {
         }
       }
       if (link.url) {
-        window.open(link.url, '_blank', 'noopener,noreferrer');
+        const safeUrl = sanitizeExternalUrl(link.url);
+        if (safeUrl) {
+          window.open(safeUrl, '_blank', 'noopener,noreferrer');
+        } else {
+          showToast('허용되지 않은 외부 링크 형식입니다.');
+        }
       }
     },
     [notebook.pages, jumpToPageByIndex, showToast],
