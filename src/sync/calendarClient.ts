@@ -5,6 +5,8 @@ import { channelStorageKey } from '../utils/appChannel.ts';
 const CALENDAR_API_BASE = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';
 const CALENDAR_CACHE_KEY = channelStorageKey('syncote_cal_cache_v1');
 const MAX_CACHED_DATES = 30;
+const CALENDAR_MONTH_CACHE_KEY = channelStorageKey('syncote_cal_month_cache_v1');
+const MAX_CACHED_MONTHS = 6;
 
 interface GoogleCalendarApiEvent {
   id?: string;
@@ -100,8 +102,92 @@ export function clearCachedCalendarEvents(): void {
   if (typeof localStorage === 'undefined') return;
   try {
     localStorage.removeItem(CALENDAR_CACHE_KEY);
+    localStorage.removeItem(CALENDAR_MONTH_CACHE_KEY);
   } catch {
     // Ignore storage errors
+  }
+}
+
+function localMidnightIso(dateKey: string): string {
+  const [y, m, d] = dateKey.split('-').map(Number);
+  return new Date(y, (m || 1) - 1, d || 1, 0, 0, 0, 0).toISOString();
+}
+
+/** Events overlapping [startKey, endKeyExclusive) in local time; follows pagination */
+export async function listCalendarEventsForRange(
+  accessToken: string,
+  startKey: string,
+  endKeyExclusive: string,
+): Promise<CalendarEventItem[]> {
+  const collected: CalendarEventItem[] = [];
+  let pageToken: string | undefined;
+  for (let page = 0; page < 5; page++) {
+    const qs = new URLSearchParams({
+      timeMin: localMidnightIso(startKey),
+      timeMax: localMidnightIso(endKeyExclusive),
+      singleEvents: 'true',
+      orderBy: 'startTime',
+      maxResults: '250',
+    });
+    if (pageToken) qs.set('pageToken', pageToken);
+    const res = await fetch(`${CALENDAR_API_BASE}?${qs.toString()}`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    if (!res.ok) {
+      const err = new Error(`Google Calendar 조회 실패 (HTTP ${res.status})`) as Error & {
+        status?: number;
+      };
+      err.status = res.status;
+      throw err;
+    }
+    const data = (await res.json()) as {
+      items?: GoogleCalendarApiEvent[];
+      nextPageToken?: string;
+    };
+    for (const item of Array.isArray(data.items) ? data.items : []) {
+      const mapped = mapRawEvent(item, startKey);
+      if (mapped) collected.push(mapped);
+    }
+    pageToken = data.nextPageToken;
+    if (!pageToken) break;
+  }
+  return sortCalendarEvents(collected);
+}
+
+interface MonthCacheEntry {
+  fetchedAt: number;
+  events: CalendarEventItem[];
+}
+
+export function loadCachedMonthEvents(monthKey: string): CalendarEventItem[] | null {
+  if (typeof localStorage === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(CALENDAR_MONTH_CACHE_KEY);
+    if (!raw) return null;
+    const map = JSON.parse(raw) as Record<string, MonthCacheEntry>;
+    const entry = map[monthKey];
+    return entry && Array.isArray(entry.events) ? entry.events : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveCachedMonthEvents(monthKey: string, events: CalendarEventItem[]): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    const raw = localStorage.getItem(CALENDAR_MONTH_CACHE_KEY);
+    const map: Record<string, MonthCacheEntry> = raw
+      ? (JSON.parse(raw) as Record<string, MonthCacheEntry>)
+      : {};
+    map[monthKey] = { fetchedAt: Date.now(), events };
+    const keys = Object.keys(map).sort((a, b) => map[a].fetchedAt - map[b].fetchedAt);
+    while (keys.length > MAX_CACHED_MONTHS) {
+      const oldest = keys.shift();
+      if (oldest) delete map[oldest];
+    }
+    localStorage.setItem(CALENDAR_MONTH_CACHE_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage limits
   }
 }
 
