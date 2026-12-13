@@ -90,7 +90,19 @@ export interface TextChecklistItem {
   checked: boolean;
 }
 
-export interface TextElement {
+/**
+ * Shared layering/appearance options for every page element.
+ * - belowInk: true → rendered between the page background and the handwriting layer,
+ *   so pen strokes are drawn on top of it. Missing/false → rendered above handwriting.
+ * - opacity: 0.1..1 (missing → 1). Applied to images, stickers and masking tape.
+ * Array order inside each layer is the z-order (later = closer to the front).
+ */
+export interface ElementLayerOptions {
+  belowInk?: boolean;
+  opacity?: number;
+}
+
+export interface TextElement extends ElementLayerOptions {
   id: string;
   kind: 'text';
   x: number;
@@ -112,7 +124,7 @@ export interface TextElement {
   updatedAt?: number;
 }
 
-export interface ImageElement {
+export interface ImageElement extends ElementLayerOptions {
   id: string;
   kind: 'image';
   x: number;
@@ -124,7 +136,7 @@ export interface ImageElement {
   updatedAt?: number;
 }
 
-export interface StickerElement {
+export interface StickerElement extends ElementLayerOptions {
   id: string;
   kind: 'sticker';
   x: number;
@@ -138,7 +150,7 @@ export interface StickerElement {
   updatedAt?: number;
 }
 
-export interface MaskingTapeElement {
+export interface MaskingTapeElement extends ElementLayerOptions {
   id: string;
   kind: 'tape';
   x: number;

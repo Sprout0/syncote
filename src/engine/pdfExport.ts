@@ -13,6 +13,7 @@ import { getEffectivePageDimensionsPt } from '../utils/pageOps.ts';
 import { canvasHasTransparency } from './imageOptimize.ts';
 import { getStrokeSvgPath } from './inkRenderer.ts';
 import { drawPaperTemplateToPdfPage } from './paperTemplates.ts';
+import { getElementOpacity, splitElementsByLayer } from './elementOrder.ts';
 
 function hexToPdfRgb(hex: string) {
   const clean = hex.replace('#', '');
@@ -268,6 +269,7 @@ function drawVectorStickerStrokesToPdfPage(
   sticker: StickerElement,
   pageWidthPt: number,
   pageHeightPt: number,
+  elementOpacity = 1,
 ): void {
   if (!sticker.strokes) return;
   const sx = sticker.x * pageWidthPt;
@@ -291,7 +293,7 @@ function drawVectorStickerStrokesToPdfPage(
       x: 0,
       y: pageHeightPt,
       color: hexToPdfRgb(st.color),
-      opacity: st.opacity,
+      opacity: st.opacity * elementOpacity,
     });
   }
 }
@@ -305,6 +307,7 @@ async function renderElementsToPdfPage(
 ): Promise<void> {
   for (const el of elements) {
     const rect = drawNormalizedBoxInPdfSpace(page, widthPt, heightPt, el.x, el.y, el.w, el.h);
+    const elOpacity = getElementOpacity(el);
 
     if (el.kind === 'tape') {
       const tape = el as MaskingTapeElement;
@@ -314,7 +317,7 @@ async function renderElementsToPdfPage(
         width: rect.w,
         height: rect.h,
         color: hexToPdfRgb(tape.color),
-        opacity: tape.revealed ? 0.22 : 1,
+        opacity: (tape.revealed ? 0.22 : 1) * elOpacity,
         rotate: tape.rotation ? degrees(-tape.rotation) : undefined,
       });
       continue;
@@ -330,6 +333,7 @@ async function renderElementsToPdfPage(
           width: fitted.w,
           height: fitted.h,
           rotate: el.rotation ? degrees(-el.rotation) : undefined,
+          opacity: elOpacity,
         });
       }
       continue;
@@ -346,10 +350,11 @@ async function renderElementsToPdfPage(
             width: fitted.w,
             height: fitted.h,
             rotate: el.rotation ? degrees(-el.rotation) : undefined,
+            opacity: elOpacity,
           });
         }
       } else if (el.stickerKind === 'strokes') {
-        drawVectorStickerStrokesToPdfPage(page, el, widthPt, heightPt);
+        drawVectorStickerStrokesToPdfPage(page, el, widthPt, heightPt, elOpacity);
       }
       continue;
     }
@@ -396,7 +401,10 @@ export async function exportNotebookToPdf(
   for (const pageRef of notebook.pages) {
     const pageData = pagesById.get(pageRef.pageId);
     const strokes = pageData?.strokes ?? [];
-    const elements = pageData?.elements ?? [];
+    // Same paint order as the editor: below-ink elements → handwriting → above-ink elements
+    const { below: belowElements, above: aboveElements } = splitElementsByLayer(
+      pageData?.elements ?? [],
+    );
 
     if (pageRef.sourceType === 'pdf' && srcDoc && pageRef.pdfPageNumber) {
       const srcIdx = pageRef.pdfPageNumber - 1;
@@ -412,11 +420,11 @@ export async function exportNotebookToPdf(
         const box = copied.getCropBox() ?? copied.getMediaBox();
         const { widthPt, heightPt } = getEffectivePageDimensionsPt(pageRef);
 
-        if (elements.length > 0 && totalRot === 0) {
-          await renderElementsToPdfPage(outDoc, copied, elements, widthPt, heightPt);
-        } else if (elements.length > 0) {
-          // For rotated PDF pages, embed elements safely in media box width/height
-          await renderElementsToPdfPage(outDoc, copied, elements, box.width, box.height);
+        // For rotated PDF pages, embed elements safely in media box width/height
+        const elW = totalRot === 0 ? widthPt : box.width;
+        const elH = totalRot === 0 ? heightPt : box.height;
+        if (belowElements.length > 0) {
+          await renderElementsToPdfPage(outDoc, copied, belowElements, elW, elH);
         }
 
         if (strokes.length > 0) {
@@ -435,6 +443,9 @@ export async function exportNotebookToPdf(
             });
           }
         }
+        if (aboveElements.length > 0) {
+          await renderElementsToPdfPage(outDoc, copied, aboveElements, elW, elH);
+        }
         continue;
       }
     }
@@ -450,8 +461,8 @@ export async function exportNotebookToPdf(
       pageRef.paperColor,
     );
 
-    if (elements.length > 0) {
-      await renderElementsToPdfPage(outDoc, added, elements, widthPt, heightPt);
+    if (belowElements.length > 0) {
+      await renderElementsToPdfPage(outDoc, added, belowElements, widthPt, heightPt);
     }
 
     for (const stroke of strokes) {
@@ -464,6 +475,10 @@ export async function exportNotebookToPdf(
         opacity: stroke.opacity,
         blendMode: stroke.tool === 'highlighter' ? BlendMode.Multiply : BlendMode.Normal,
       });
+    }
+
+    if (aboveElements.length > 0) {
+      await renderElementsToPdfPage(outDoc, added, aboveElements, widthPt, heightPt);
     }
   }
 

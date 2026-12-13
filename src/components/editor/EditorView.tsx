@@ -84,6 +84,9 @@ export function EditorView({ notebook }: EditorViewProps) {
     addPageElement,
     updatePageElement,
     deletePageElement,
+    reorderPageElement,
+    setPageElementBelowInk,
+    restoreToolAfterImageInsert,
     toggleMaskingTapeReveal,
     setSelectedElementId,
     setEditingTextId,
@@ -696,6 +699,8 @@ export function EditorView({ notebook }: EditorViewProps) {
           dataUrl,
         };
         addPageElement(currentPage.pageId, newImg);
+        // Go back to the pen (or the tool used before the image tool) so writing can continue right away
+        restoreToolAfterImageInsert();
         setSelectedElementId(newImg.id);
       }
       setPendingCropFile(null);
@@ -850,6 +855,8 @@ export function EditorView({ notebook }: EditorViewProps) {
                   onAddElement={addPageElement}
                   onUpdateElement={updatePageElement}
                   onDeleteElement={deletePageElement}
+                  onReorderElement={reorderPageElement}
+                  onSetElementBelowInk={setPageElementBelowInk}
                   onToggleTapeReveal={toggleMaskingTapeReveal}
                   onSelectElement={setSelectedElementId}
                   onStartEditText={setEditingTextId}
@@ -996,6 +1003,9 @@ export function EditorView({ notebook }: EditorViewProps) {
           defaultPreset={settings.imageQualityPreset}
           onChangeDefaultPreset={setImageQualityPreset}
           onClose={() => {
+            if (pendingCropFile && !recropTarget) {
+              restoreToolAfterImageInsert();
+            }
             setPendingCropFile(null);
             setRecropTarget(null);
           }}

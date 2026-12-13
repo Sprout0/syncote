@@ -331,7 +331,8 @@
   -webkit-touch-callout: none;
 }
 
-.page-frame.is-night-inverted .page-visual-stack {
+/* Invert only the PDF/ink canvases so below-ink images & stickers keep their real colors */
+.page-frame.is-night-inverted .page-layer-canvas {
   filter: invert(0.92) hue-rotate(180deg);
 }
 
@@ -636,6 +637,22 @@
   z-index: 15;
 }
 
+/* Painted in DOM order between the page background and the handwriting canvases */
+.page-elements-layer.is-below-ink {
+  z-index: auto;
+}
+
+/* Interactive frame for a below-ink element: handles/toolbar only, pixels stay under the ink */
+.page-el-box.is-ghost {
+  background: transparent !important;
+  box-shadow: none;
+}
+
+.page-el-text.is-ghost .el-text-display,
+.page-el-text.is-ghost .el-checklist {
+  visibility: hidden;
+}
+
 .page-el-box {
   position: absolute;
   transform-origin: center center;
@@ -731,22 +748,28 @@
 /* Masking Tape */
 .page-el-tape {
   border-radius: 2px;
-  box-shadow: 0 2px 5px rgba(15, 23, 42, 0.16);
-  opacity: 1;
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: flex-end;
   padding: 0 6px;
+}
+
+.page-el-tape-fill {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: 0 2px 5px rgba(15, 23, 42, 0.16);
+  pointer-events: none;
   transition: opacity var(--transition-fast);
 }
 
 .page-el-tape.is-revealed {
-  opacity: 0.22;
   outline: 1px dashed rgba(15, 23, 42, 0.45);
 }
 
 .tape-status-badge {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -787,6 +810,32 @@
   border-radius: 6px;
   font-size: 11.5px;
   color: var(--text-secondary);
+}
+
+.el-bar-btn:disabled {
+  opacity: 0.35;
+  pointer-events: none;
+}
+
+.el-opacity-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 4px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.el-opacity-range {
+  width: 72px;
+  accent-color: var(--accent);
+  touch-action: none;
+}
+
+.el-opacity-value {
+  min-width: 30px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 
 .el-bar-btn:hover {

@@ -24,6 +24,11 @@ import {
 } from '../db/storage.ts';
 import { DEFAULT_SETTINGS, DEFAULT_STICKERS } from '../db/defaults.ts';
 import { computeFittedNormalizedBox } from '../engine/imageOptimize.ts';
+import {
+  moveElementInStack,
+  setElementBelowInk,
+  type ElementOrderAction,
+} from '../engine/elementOrder.ts';
 import { clearCachedCalendarEvents } from '../sync/calendarClient.ts';
 import { DriveApiError } from '../sync/driveClient.ts';
 import {
@@ -159,6 +164,8 @@ export interface AppState {
   // Tooling & settings
   activeTool: ActiveTool;
   lastPenTool: PenKind;
+  /** Tool that was active right before the image tool was picked (restored after inserting). */
+  toolBeforeImage: ActiveTool | null;
   sPenOneShotArmed: boolean;
   settings: AppSettings;
 
@@ -235,6 +242,8 @@ export interface AppState {
     pushHistory?: boolean,
   ) => void;
   deletePageElement: (pageId: string, elementId: string) => void;
+  reorderPageElement: (pageId: string, elementId: string, action: ElementOrderAction) => void;
+  setPageElementBelowInk: (pageId: string, elementId: string, belowInk: boolean) => void;
   toggleMaskingTapeReveal: (pageId: string, elementId: string) => void;
   setAllTapesRevealed: (pageId: string, revealed: boolean) => void;
   undo: (pageId?: string) => void;
@@ -260,6 +269,8 @@ export interface AppState {
 
   // Tool & preferences actions
   setActiveTool: (tool: ActiveTool) => void;
+  /** After an image insert/cancel, go back to the pen (or other tool) used before the image tool. */
+  restoreToolAfterImageInsert: () => void;
   toggleEraserWithSPen: () => void;
   toggleSPenOneShot: () => void;
   setSPenOneShotArmed: (armed: boolean) => void;
@@ -639,6 +650,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   activeTool: 'fountain',
   lastPenTool: 'fountain',
+  toolBeforeImage: null,
   sPenOneShotArmed: false,
   settings: DEFAULT_SETTINGS,
 
@@ -1366,6 +1378,24 @@ export const useAppStore = create<AppState>((set, get) => ({
     }));
   },
 
+  reorderPageElement: (pageId, elementId, action) => {
+    const prev = get().pagesData[pageId];
+    const strokes = prev?.strokes ?? [];
+    const elements = prev?.elements ?? [];
+    const next = moveElementInStack(elements, elementId, action);
+    if (next === elements) return;
+    get().applyPageSnapshot(pageId, strokes, next, true);
+  },
+
+  setPageElementBelowInk: (pageId, elementId, belowInk) => {
+    const prev = get().pagesData[pageId];
+    const strokes = prev?.strokes ?? [];
+    const elements = prev?.elements ?? [];
+    const target = elements.find((el) => el.id === elementId);
+    if (!target || (target.belowInk === true) === belowInk) return;
+    get().applyPageSnapshot(pageId, strokes, setElementBelowInk(elements, elementId, belowInk), true);
+  },
+
   toggleMaskingTapeReveal: (pageId, elementId) => {
     const prev = get().pagesData[pageId];
     const elements = prev?.elements ?? [];
@@ -1590,11 +1620,25 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((s) => ({
       activeTool,
       lastPenTool: isPenKind(activeTool) ? activeTool : s.lastPenTool,
+      toolBeforeImage:
+        activeTool === 'image'
+          ? s.activeTool === 'image'
+            ? s.toolBeforeImage
+            : s.activeTool
+          : null,
       readOnlyMode: false,
       sPenOneShotArmed: false,
       lassoSelection: activeTool === 'lasso' ? s.lassoSelection : null,
       editingTextId: activeTool === 'text' ? s.editingTextId : null,
     })),
+
+  restoreToolAfterImageInsert: () => {
+    const s = get();
+    if (s.activeTool !== 'image') return;
+    const prev = s.toolBeforeImage;
+    const target: ActiveTool = prev && prev !== 'image' ? prev : s.lastPenTool || 'fountain';
+    s.setActiveTool(target);
+  },
 
   toggleEraserWithSPen: () => {
     const curr = get().activeTool;

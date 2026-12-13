@@ -3,11 +3,14 @@ import {
   AlignCenter,
   AlignLeft,
   AlignRight,
+  ArrowDown,
+  ArrowUp,
   CheckSquare,
   Copy,
   Crop,
   Eye,
   EyeOff,
+  Layers,
   ListTodo,
   Move,
   RotateCw,
@@ -17,6 +20,13 @@ import {
 import { PEN_SWATCHES, TEXT_BG_SWATCHES } from '../../db/defaults.ts';
 import { getStrokeSvgPath } from '../../engine/inkRenderer.ts';
 import { computeResizedElementBox } from '../../engine/lasso.ts';
+import {
+  canMoveElement,
+  clampElementOpacity,
+  getElementOpacity,
+  isBelowInk,
+  type ElementOrderAction,
+} from '../../engine/elementOrder.ts';
 import type {
   ActiveTool,
   PageElement,
@@ -27,8 +37,37 @@ import type {
 } from '../../types/schema.ts';
 import { createId } from '../../utils/pageOps.ts';
 
+export interface ElementLivePatch {
+  x?: number;
+  y?: number;
+  w?: number;
+  h?: number;
+  rotation?: number;
+  opacity?: number;
+}
+
+export interface ElementLiveDrag {
+  elId: string;
+  patch: ElementLivePatch;
+}
+
+/**
+ * - 'above': elements painted over the handwriting layer (fully interactive). Selected
+ *   below-ink elements also get an interactive "ghost" frame here (handles + toolbar) so they
+ *   can still be moved, while their pixels stay under the ink.
+ * - 'below': visual-only paint of below-ink elements, placed between the page background and
+ *   the handwriting canvas so pen strokes appear on top of them.
+ */
+export type ElementsOverlayLayer = 'above' | 'below';
+
 interface ElementsOverlayProps {
   pageId: string;
+  layer?: ElementsOverlayLayer;
+  /** Shared live drag/opacity preview (lifted so the below/above layers stay in sync). */
+  liveDrag?: ElementLiveDrag | null;
+  onLiveDragChange?: (drag: ElementLiveDrag | null) => void;
+  onReorderElement?: (pageId: string, elementId: string, action: ElementOrderAction) => void;
+  onSetElementBelowInk?: (pageId: string, elementId: string, belowInk: boolean) => void;
   cssWidth: number;
   cssHeight: number;
   elements: PageElement[];
@@ -82,13 +121,19 @@ function getTapeStyleVars(pattern: TapePattern, color: string): React.CSSPropert
   return { backgroundColor: color };
 }
 
-function VectorStickerSvg({ sticker }: { sticker: StickerElement }) {
+function VectorStickerSvg({ sticker, opacity = 1 }: { sticker: StickerElement; opacity?: number }) {
   const strokes = sticker.strokes ?? [];
   return (
     <svg
       viewBox="0 0 1000 1000"
       preserveAspectRatio="none"
-      style={{ width: '100%', height: '100%', display: 'block', pointerEvents: 'none' }}
+      style={{
+        width: '100%',
+        height: '100%',
+        display: 'block',
+        pointerEvents: 'none',
+        opacity: opacity < 1 ? opacity : undefined,
+      }}
     >
       {strokes.map((st) => {
         const d = getStrokeSvgPath(st, 1000, 1000);
@@ -108,6 +153,11 @@ function VectorStickerSvg({ sticker }: { sticker: StickerElement }) {
 
 export function ElementsOverlay({
   pageId,
+  layer = 'above',
+  liveDrag: liveDragProp,
+  onLiveDragChange,
+  onReorderElement,
+  onSetElementBelowInk,
   cssWidth,
   cssHeight,
   elements,
@@ -125,10 +175,12 @@ export function ElementsOverlay({
   onDuplicateElement,
 }: ElementsOverlayProps) {
   const [checklistDraft, setChecklistDraft] = useState('');
-  const [liveDrag, setLiveDrag] = useState<{
-    elId: string;
-    patch: { x?: number; y?: number; w?: number; h?: number; rotation?: number };
-  } | null>(null);
+  const [internalLiveDrag, setInternalLiveDrag] = useState<ElementLiveDrag | null>(null);
+  const liveDrag = liveDragProp !== undefined ? liveDragProp : internalLiveDrag;
+  const setLiveDrag = (next: ElementLiveDrag | null) => {
+    if (onLiveDragChange) onLiveDragChange(next);
+    else setInternalLiveDrag(next);
+  };
   const dragStateRef = useRef<{
     type: 'move' | 'resize' | 'rotate';
     elId: string;
@@ -262,6 +314,89 @@ export function ElementsOverlay({
     } else if (!cancelled && !d.moved && el.kind === 'tape' && d.type === 'move') {
       onToggleTapeReveal(pageId, el.id);
     }
+  };
+
+  const commitOpacityDraft = (el: PageElement) => {
+    if (!liveDrag || liveDrag.elId !== el.id || liveDrag.patch.opacity === undefined) return;
+    const next = clampElementOpacity(liveDrag.patch.opacity);
+    setLiveDrag(null);
+    if (Math.abs(next - getElementOpacity(el)) > 0.001) {
+      onUpdateElement(pageId, el.id, { opacity: next }, true);
+    }
+  };
+
+  /** Opacity slider (media/tape) + "under/over handwriting" toggle + forward/backward. */
+  const renderLayerControls = (el: PageElement) => {
+    const below = isBelowInk(el);
+    const draftOpacity =
+      liveDrag && liveDrag.elId === el.id && liveDrag.patch.opacity !== undefined
+        ? liveDrag.patch.opacity
+        : getElementOpacity(el);
+    const pct = Math.round(draftOpacity * 100);
+    return (
+      <>
+        <span className="el-bar-sep" />
+        {el.kind !== 'text' && (
+          <label className="el-opacity-control" title="투명도">
+            <span className="el-opacity-label">투명도</span>
+            <input
+              type="range"
+              className="el-opacity-range"
+              min={10}
+              max={100}
+              step={5}
+              value={pct}
+              aria-label="투명도"
+              onPointerDown={(e) => e.stopPropagation()}
+              onChange={(e) => {
+                const v = clampElementOpacity(Number(e.target.value) / 100);
+                setLiveDrag({ elId: el.id, patch: { opacity: v } });
+              }}
+              onPointerUp={() => commitOpacityDraft(el)}
+              onKeyUp={() => commitOpacityDraft(el)}
+              onBlur={() => commitOpacityDraft(el)}
+            />
+            <span className="el-opacity-value">{pct}%</span>
+          </label>
+        )}
+        {onSetElementBelowInk && (
+          <button
+            type="button"
+            className={`el-bar-btn el-layer-toggle ${below ? 'is-active' : ''}`}
+            onClick={() => onSetElementBelowInk(pageId, el.id, !below)}
+            title={below ? '필기 위로 올리기 (객체가 필기를 덮음)' : '필기 아래로 보내기 (위에 펜으로 쓰기)'}
+            aria-label={below ? '필기 위로 올리기' : '필기 아래로 보내기'}
+            aria-pressed={below}
+          >
+            <Layers size={13} /> {below ? '필기 아래' : '필기 위'}
+          </button>
+        )}
+        {onReorderElement && (
+          <>
+            <button
+              type="button"
+              className="el-bar-btn"
+              disabled={!canMoveElement(elements, el.id, 'forward')}
+              onClick={() => onReorderElement(pageId, el.id, 'forward')}
+              title="앞으로 가져오기"
+              aria-label="앞으로 가져오기"
+            >
+              <ArrowUp size={13} />
+            </button>
+            <button
+              type="button"
+              className="el-bar-btn"
+              disabled={!canMoveElement(elements, el.id, 'backward')}
+              onClick={() => onReorderElement(pageId, el.id, 'backward')}
+              title="뒤로 보내기"
+              aria-label="뒤로 보내기"
+            >
+              <ArrowDown size={13} />
+            </button>
+          </>
+        )}
+      </>
+    );
   };
 
   const renderTextFormatBar = (el: TextElement) => {
@@ -407,6 +542,8 @@ export function ElementsOverlay({
           />
         ))}
 
+        {renderLayerControls(el)}
+
         <button
           type="button"
           className="el-bar-btn is-danger"
@@ -421,12 +558,27 @@ export function ElementsOverlay({
 
   if (elements.length === 0) return null;
 
+  const visualOnly = layer === 'below';
+  const layerElements = elements.filter((el) => {
+    const below = isBelowInk(el);
+    const editingThis = !readOnlyMode && el.id === editingTextId;
+    if (visualOnly) return below && !editingThis;
+    // Below-ink elements only get an (invisible) interactive frame here when they need input
+    return !below || editingThis || isElementInteractive(el);
+  });
+  if (layerElements.length === 0) return null;
+
   return (
-    <div className="page-elements-layer">
-      {elements.map((el) => {
-        const interactive = isElementInteractive(el);
-        const isSelected = !readOnlyMode && (el.id === selectedElementId || el.id === editingTextId);
+    <div
+      className={`page-elements-layer ${visualOnly ? 'is-below-ink' : 'is-above-ink'}`}
+      data-layer={layer}
+    >
+      {layerElements.map((el) => {
         const isEditing = !readOnlyMode && el.id === editingTextId;
+        const isGhost = !visualOnly && isBelowInk(el) && !isEditing;
+        const interactive = !visualOnly && isElementInteractive(el);
+        const isSelected =
+          !visualOnly && !readOnlyMode && (el.id === selectedElementId || el.id === editingTextId);
 
         const activePatch = liveDrag && liveDrag.elId === el.id ? liveDrag.patch : null;
         const effX = activePatch?.x ?? el.x;
@@ -434,6 +586,11 @@ export function ElementsOverlay({
         const effW = activePatch?.w ?? el.w;
         const effH = activePatch?.h ?? el.h;
         const effRot = activePatch?.rotation ?? el.rotation;
+        const effOpacity =
+          activePatch?.opacity !== undefined
+            ? clampElementOpacity(activePatch.opacity)
+            : getElementOpacity(el);
+        const ghostClass = isGhost ? 'is-ghost' : '';
 
         const baseStyle: React.CSSProperties = {
           left: `${effX * 100}%`,
@@ -448,13 +605,11 @@ export function ElementsOverlay({
           return (
             <div
               key={el.id}
+              data-element-id={el.id}
               className={`page-el-box page-el-tape ${el.revealed ? 'is-revealed' : ''} ${
                 isSelected ? 'is-selected' : ''
-              }`}
-              style={{
-                ...baseStyle,
-                ...getTapeStyleVars(el.pattern, el.color),
-              }}
+              } ${ghostClass}`}
+              style={baseStyle}
               onPointerDown={(e) => {
                 if (readOnlyMode) {
                   e.stopPropagation();
@@ -477,9 +632,20 @@ export function ElementsOverlay({
               }}
               title={el.revealed ? '탭하여 다시 가리기' : '탭하여 내용 보기'}
             >
-              <span className="tape-status-badge">
-                {el.revealed ? <Eye size={12} /> : <EyeOff size={12} />}
-              </span>
+              {!isGhost && (
+                <span
+                  className="page-el-tape-fill"
+                  style={{
+                    ...getTapeStyleVars(el.pattern, el.color),
+                    opacity: (el.revealed ? 0.22 : 1) * effOpacity,
+                  }}
+                />
+              )}
+              {!isGhost && (
+                <span className="tape-status-badge">
+                  {el.revealed ? <Eye size={12} /> : <EyeOff size={12} />}
+                </span>
+              )}
 
               {isSelected && (
                 <>
@@ -504,6 +670,7 @@ export function ElementsOverlay({
                     >
                       <Copy size={13} />
                     </button>
+                    {renderLayerControls(el)}
                     <button
                       type="button"
                       className="el-bar-btn is-danger"
@@ -533,7 +700,8 @@ export function ElementsOverlay({
           return (
             <div
               key={el.id}
-              className={`page-el-box ${isSelected ? 'is-selected' : ''}`}
+              data-element-id={el.id}
+              className={`page-el-box ${isSelected ? 'is-selected' : ''} ${ghostClass}`}
               style={baseStyle}
               onPointerDown={(e) => startManipulation(e, el, 'move')}
               onPointerMove={(e) => handleManipulationMove(e, el)}
@@ -541,11 +709,12 @@ export function ElementsOverlay({
               onPointerCancel={(e) => finishManipulation(e, el, true)}
               onLostPointerCapture={(e) => finishManipulation(e, el, false)}
             >
-              {el.kind === 'image' ? (
+              {isGhost ? null : el.kind === 'image' ? (
                 <img
                   src={el.dataUrl}
                   alt="삽입된 이미지"
                   className="page-el-media"
+                  style={effOpacity < 1 ? { opacity: effOpacity } : undefined}
                   draggable={false}
                 />
               ) : el.stickerKind === 'image' && el.dataUrl ? (
@@ -553,10 +722,11 @@ export function ElementsOverlay({
                   src={el.dataUrl}
                   alt="스티커"
                   className="page-el-media"
+                  style={effOpacity < 1 ? { opacity: effOpacity } : undefined}
                   draggable={false}
                 />
               ) : (
-                <VectorStickerSvg sticker={el} />
+                <VectorStickerSvg sticker={el} opacity={effOpacity} />
               )}
 
               {isSelected && (
@@ -583,6 +753,7 @@ export function ElementsOverlay({
                     >
                       <Copy size={13} />
                     </button>
+                    {renderLayerControls(el)}
                     <button
                       type="button"
                       className="el-bar-btn is-danger"
@@ -626,10 +797,10 @@ export function ElementsOverlay({
           <div
             key={el.id}
             data-element-id={el.id}
-            className={`page-el-box page-el-text ${isSelected ? 'is-selected' : ''}`}
+            className={`page-el-box page-el-text ${isSelected ? 'is-selected' : ''} ${ghostClass}`}
             style={{
               ...baseStyle,
-              backgroundColor: el.backgroundColor,
+              backgroundColor: isGhost ? 'transparent' : el.backgroundColor,
               color: el.color,
               fontFamily: getFontFamilyCss(el.fontFamily),
               fontSize: `${fontSizePx}px`,

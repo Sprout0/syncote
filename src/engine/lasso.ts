@@ -5,6 +5,7 @@ import type {
 } from '../types/schema.ts';
 import { clampNormalized, createId } from '../utils/pageOps.ts';
 import { computeStrokeBBox } from './inkRenderer.ts';
+import { normalizeElementOrder } from './elementOrder.ts';
 
 export interface Point2D {
   x: number;
@@ -283,8 +284,10 @@ export function findHitElementAtPoint(
   pageAspect = 0.707,
 ): PageElement | null {
   const aspect = Math.max(0.1, pageAspect);
-  for (let i = elements.length - 1; i >= 0; i--) {
-    const el = elements[i];
+  // Front-most first: above-ink elements, then below-ink elements (array order = z-order)
+  const ordered = normalizeElementOrder(elements);
+  for (let i = ordered.length - 1; i >= 0; i--) {
+    const el = ordered[i];
     const cx = el.x + el.w / 2;
     const cy = el.y + el.h / 2;
     const dxIso = (xNorm - cx) * aspect;
