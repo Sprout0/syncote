@@ -376,3 +376,279 @@ button:disabled {
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
   opacity: 0.88;
 }
+
+/* ---------- Month calendar grid (calendar drawer + library calendar) ---------- */
+.month-cal {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.month-cal-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.month-cal-title {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--text-primary);
+}
+
+.month-cal-loading {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: month-cal-pulse 1s ease-in-out infinite;
+}
+
+@keyframes month-cal-pulse {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+.month-cal-today-btn {
+  height: 28px;
+  padding: 0 8px;
+  font-size: 11.5px;
+}
+
+.month-cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 2px;
+}
+
+.month-cal-weekday {
+  text-align: center;
+  font-size: 10.5px;
+  font-weight: 650;
+  color: var(--text-muted);
+  padding: 2px 0 4px;
+}
+
+.month-cal-weekday.is-sun,
+.month-cal-cell.is-sun .month-cal-day {
+  color: var(--danger);
+}
+
+.month-cal-weekday.is-sat,
+.month-cal-cell.is-sat .month-cal-day {
+  color: var(--accent);
+}
+
+.month-cal-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  min-width: 0;
+  min-height: 40px;
+  padding: 3px 3px 4px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-primary);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+
+.month-cal-cell:hover {
+  background: var(--bg-hover);
+}
+
+.month-cal-cell.is-outside {
+  opacity: 0.38;
+}
+
+.month-cal-cell.is-selected {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.month-cal-day-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px;
+}
+
+.month-cal-day {
+  min-width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-full);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.month-cal-cell.is-today .month-cal-day {
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+
+/* Diary page linked to this date: a small, quiet page-corner mark */
+.month-cal-page-mark {
+  width: 4px;
+  height: 6px;
+  border-radius: 1px;
+  background: var(--text-muted);
+  opacity: 0.45;
+  flex-shrink: 0;
+}
+
+.month-cal-dots {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 6px;
+}
+
+.month-cal-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.month-cal-dot-more {
+  font-size: 9px;
+  line-height: 1;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.month-cal.is-full .month-cal-cell {
+  min-height: 74px;
+}
+
+.month-cal-titles {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.month-cal-chip {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 10.5px;
+  line-height: 1.35;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--bg-active);
+  color: var(--text-primary);
+}
+
+.month-cal-chip.is-allday {
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.month-cal-more {
+  font-size: 10px;
+  font-weight: 650;
+  color: var(--text-secondary);
+  padding-left: 4px;
+}
+
+/* Calendar drawer: month grid replaces the day navigation bar */
+.cal-month-wrap {
+  padding: 8px 10px 6px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.cal-view-toggle .segmented-btn {
+  height: 24px;
+  padding: 0 9px;
+}
+
+/* Library month calendar */
+.modal-card.library-calendar-card {
+  max-width: 920px;
+}
+
+.library-calendar-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.library-calendar-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 260px;
+  gap: 18px;
+  align-items: start;
+}
+
+.library-calendar-day {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.library-calendar-day-title {
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.library-calendar-pages {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.library-calendar-page-btn {
+  justify-content: flex-start;
+  height: auto;
+  min-height: 34px;
+  text-align: left;
+}
+
+.library-calendar-page-btn span:nth-child(2) {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.library-calendar-page-hint {
+  font-size: 11px;
+  color: var(--accent);
+  font-weight: 650;
+}
+
+.library-calendar-empty {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  padding: 14px 0;
+  text-align: center;
+  border: 1px dashed var(--border-subtle);
+  border-radius: var(--radius-sm);
+}
+
+@media (max-width: 860px) {
+  .library-calendar-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .month-cal.is-full .month-cal-cell {
+    min-height: 58px;
+  }
+}
