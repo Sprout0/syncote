@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type DragEvent } from 'react';
+import { Suspense, lazy, useMemo, useRef, useState, type DragEvent } from 'react';
 import {
   AlertCircle,
   BookOpen,
@@ -23,6 +23,10 @@ import { useAppStore } from '../../store/useAppStore.ts';
 import { getTodayDateKey } from '../../utils/pageOps.ts';
 import { NewNotebookModal } from './NewNotebookModal.tsx';
 import { NotebookCard } from './NotebookCard.tsx';
+
+const LibraryCalendarModal = lazy(() =>
+  import('./LibraryCalendarModal.tsx').then((m) => ({ default: m.LibraryCalendarModal })),
+);
 
 export function LibraryView() {
   const {
@@ -64,6 +68,7 @@ export function LibraryView() {
   } = useAppStore();
 
   const [newModalOpen, setNewModalOpen] = useState(false);
+  const [calendarOpen, setCalendarOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
   const [addingFolder, setAddingFolder] = useState(false);
@@ -473,6 +478,16 @@ export function LibraryView() {
 
             <button
               type="button"
+              id="btn-library-calendar"
+              className="btn"
+              onClick={() => setCalendarOpen(true)}
+              title="월간 캘린더 (일정 · 날짜별 다이어리 페이지)"
+            >
+              <Calendar size={15} /> 캘린더
+            </button>
+
+            <button
+              type="button"
               id="btn-library-sync"
               className={`btn sync-pill ${
                 syncStatus === 'syncing'
@@ -629,6 +644,12 @@ export function LibraryView() {
           )}
         </section>
       </main>
+
+      {calendarOpen && (
+        <Suspense fallback={null}>
+          <LibraryCalendarModal notebooks={notebooks} onClose={() => setCalendarOpen(false)} />
+        </Suspense>
+      )}
 
       {newModalOpen && (
         <NewNotebookModal

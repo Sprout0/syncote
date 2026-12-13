@@ -25,20 +25,26 @@ import {
 } from '../../sync/calendarClient.ts';
 import type { CalendarEventItem, NotebookMeta, TextElement } from '../../types/schema.ts';
 import { createId, getTodayDateKey, sanitizeExternalUrl } from '../../utils/pageOps.ts';
+import { channelStorageKey } from '../../utils/appChannel.ts';
+import { monthKeyOf, shiftDateKey, shiftMonthKey } from '../../utils/calendarGrid.ts';
+import { MonthCalendarGrid } from '../common/MonthCalendarGrid.tsx';
+import { useMonthEvents } from '../common/useMonthEvents.ts';
+
+type CalendarViewMode = 'day' | 'month';
+const CALENDAR_VIEW_KEY = channelStorageKey('syncote_cal_view_v1');
+
+function loadCalendarViewMode(): CalendarViewMode {
+  try {
+    return localStorage.getItem(CALENDAR_VIEW_KEY) === 'month' ? 'month' : 'day';
+  } catch {
+    return 'day';
+  }
+}
 
 interface CalendarDrawerProps {
   notebook: NotebookMeta;
   currentPageId: string;
   onJumpToPageId: (pageId: string) => void;
-}
-
-function shiftDateKey(dateKey: string, deltaDays: number): string {
-  const [y, m, d] = dateKey.split('-').map(Number);
-  const base = y && m && d ? new Date(y, m - 1, d + deltaDays) : new Date();
-  const ny = base.getFullYear();
-  const nm = String(base.getMonth() + 1).padStart(2, '0');
-  const nd = String(base.getDate()).padStart(2, '0');
-  return `${ny}-${nm}-${nd}`;
 }
 
 function findDateForPage(dateMap: Record<string, string>, pageId: string): string | null {
@@ -106,6 +112,26 @@ export function CalendarDrawer({
     message: string;
   } | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
+
+  const [viewMode, setViewModeState] = useState<CalendarViewMode>(loadCalendarViewMode);
+  const setViewMode = (mode: CalendarViewMode) => {
+    setViewModeState(mode);
+    setMonthOverride(null);
+    try {
+      localStorage.setItem(CALENDAR_VIEW_KEY, mode);
+    } catch {
+      // Ignore storage errors
+    }
+  };
+  const [monthOverride, setMonthOverride] = useState<string | null>(null);
+  const viewMonth = monthOverride ?? monthKeyOf(selectedDate);
+  const [monthRefreshTick, setMonthRefreshTick] = useState(0);
+  const monthEvents = useMonthEvents(viewMonth, monthRefreshTick, viewMode === 'month');
+  const pageDates = useMemo(() => new Set(Object.keys(notebook.dateMap)), [notebook.dateMap]);
+  const selectDate = (dateKey: string) => {
+    setSelectedDate(dateKey);
+    setMonthOverride(null);
+  };
 
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [newSummary, setNewSummary] = useState('');
@@ -242,6 +268,7 @@ export function CalendarDrawer({
       const nextList = sortCalendarEvents([...events, created]);
       saveCachedCalendarEvents(selectedDate, nextList);
       setLiveResult({ dateKey: selectedDate, events: nextList });
+      setMonthRefreshTick((t) => t + 1);
       setNewSummary('');
       setQuickAddOpen(false);
       showToast(`일정 "${created.summary}"을(를) 추가했습니다.`);
@@ -266,6 +293,7 @@ export function CalendarDrawer({
       const nextList = events.filter((item) => item.id !== ev.id);
       saveCachedCalendarEvents(selectedDate, nextList);
       setLiveResult({ dateKey: selectedDate, events: nextList });
+      setMonthRefreshTick((t) => t + 1);
       showToast('일정을 삭제했습니다.');
     } catch (err) {
       showToast(err instanceof Error ? err.message : '일정 삭제에 실패했습니다.');
@@ -285,6 +313,25 @@ export function CalendarDrawer({
           )}
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          <div className="segmented-control cal-view-toggle" role="group" aria-label="캘린더 보기">
+            {(
+              [
+                { mode: 'day', label: '일' },
+                { mode: 'month', label: '월' },
+              ] as { mode: CalendarViewMode; label: string }[]
+            ).map((opt) => (
+              <button
+                key={opt.mode}
+                type="button"
+                id={`btn-calendar-view-${opt.mode}`}
+                className={`segmented-btn ${viewMode === opt.mode ? 'is-active' : ''}`}
+                aria-pressed={viewMode === opt.mode}
+                onClick={() => setViewMode(opt.mode)}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
           {googleConnected && !googleSessionExpired && (
             <button
               type="button"
@@ -292,7 +339,10 @@ export function CalendarDrawer({
               className="icon-btn"
               style={{ width: 28, height: 28 }}
               disabled={loadingEvents}
-              onClick={() => setRefreshTick((t) => t + 1)}
+              onClick={() => {
+                setRefreshTick((t) => t + 1);
+                setMonthRefreshTick((t) => t + 1);
+              }}
               title="일정 새로고침"
               aria-label="일정 새로고침"
             >
@@ -312,6 +362,21 @@ export function CalendarDrawer({
         </div>
       </div>
 
+      {viewMode === 'month' ? (
+        <div className="cal-month-wrap">
+          <MonthCalendarGrid
+            monthKey={viewMonth}
+            selectedDate={selectedDate}
+            todayKey={getTodayDateKey()}
+            eventsByDate={monthEvents.eventsByDate}
+            pageDates={pageDates}
+            loading={monthEvents.loading}
+            onSelectDate={selectDate}
+            onChangeMonth={(mk, delta) => setMonthOverride(shiftMonthKey(mk, delta))}
+            onToday={() => selectDate(getTodayDateKey())}
+          />
+        </div>
+      ) : (
       <div className="cal-nav-bar">
         <button
           type="button"
@@ -358,6 +423,7 @@ export function CalendarDrawer({
           오늘
         </button>
       </div>
+      )}
 
       <div className="cal-subhead">
         <span>{formatKoreanDateHeading(selectedDate)}</span>
