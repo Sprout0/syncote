@@ -167,8 +167,21 @@ export function transformSelectedItems(
   const nextElements = elements.map((el) => {
     if (!selectedElementIds.has(el.id)) return el;
     const center = transformPoint(el.x + el.w / 2, el.y + el.h / 2);
-    const nextW = Math.max(0.03, Math.min(0.96, el.w * Math.abs(scaleX)));
-    const nextH = Math.max(0.02, Math.min(0.96, el.h * Math.abs(scaleY)));
+    let nextW: number;
+    let nextH: number;
+    if (el.kind === 'image' || el.kind === 'sticker') {
+      const safeOrigW = Math.max(0.01, el.w);
+      const safeOrigH = Math.max(0.01, el.h);
+      const uniformScale = (Math.abs(scaleX) + Math.abs(scaleY)) / 2;
+      const maxFactor = Math.min(0.96 / safeOrigW, 0.96 / safeOrigH);
+      const minFactor = Math.max(0.03 / safeOrigW, 0.02 / safeOrigH);
+      const applied = Math.max(minFactor, Math.min(maxFactor, uniformScale));
+      nextW = el.w * applied;
+      nextH = el.h * applied;
+    } else {
+      nextW = Math.max(0.03, Math.min(0.96, el.w * Math.abs(scaleX)));
+      nextH = Math.max(0.02, Math.min(0.96, el.h * Math.abs(scaleY)));
+    }
     const nextX = Math.max(0, Math.min(1 - nextW, center.x - nextW / 2));
     const nextY = Math.max(0, Math.min(1 - nextH, center.y - nextH / 2));
     const nextRot = ((el.rotation ?? 0) + (transform.rotateDeg ?? 0)) % 360;

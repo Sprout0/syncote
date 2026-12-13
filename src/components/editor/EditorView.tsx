@@ -10,7 +10,12 @@ import {
 import type { PDFDocumentProxy } from 'pdfjs-dist/types/src/display/api';
 import { getNotebookPdfBlob } from '../../db/storage.ts';
 import { getTouchDistance } from '../../engine/gestures.ts';
-import { computeSavingsPercent, formatBytes } from '../../engine/imageOptimize.ts';
+import {
+  computeFittedNormalizedBox,
+  computeSavingsPercent,
+  extractClipboardImageFile,
+  formatBytes,
+} from '../../engine/imageOptimize.ts';
 import { downloadNotebookPdf } from '../../engine/pdfExport.ts';
 import { extractPdfOutline, loadPdfDocument } from '../../engine/pdfLoader.ts';
 import { useAppStore } from '../../store/useAppStore.ts';
@@ -66,7 +71,9 @@ export function EditorView({ notebook }: EditorViewProps) {
     selectedElementId,
     pendingCropFile,
     recropTarget,
+    settingsOpen,
     setCurrentPageId,
+    setReadOnlyMode,
     popLinkReturn,
     setZoom,
     setZoomBox,
@@ -99,6 +106,7 @@ export function EditorView({ notebook }: EditorViewProps) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const frameRefsMap = useRef<Map<string, HTMLDivElement>>(new Map());
   const imageInputRef = useRef<HTMLInputElement>(null);
+  const preferInternalClipboardRef = useRef(false);
 
   const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null);
   const [outline, setOutline] = useState<PdfOutlineItem[]>([]);
@@ -292,13 +300,11 @@ export function EditorView({ notebook }: EditorViewProps) {
           strokes: pgData.strokes.filter((s) => sSet.has(s.id)),
           elements: (pgData.elements ?? []).filter((el) => eSet.has(el.id)),
         });
+        preferInternalClipboardRef.current = true;
+        if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+          navigator.clipboard.writeText('').catch(() => {});
+        }
         showToast('선택한 항목을 복사했습니다.');
-        return;
-      }
-
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'v') {
-        e.preventDefault();
-        pasteClipboardToPage();
         return;
       }
 
@@ -340,10 +346,72 @@ export function EditorView({ notebook }: EditorViewProps) {
     lassoSelection,
     pagesData,
     setClipboard,
-    pasteClipboardToPage,
     applyPageSnapshot,
     setLassoSelection,
     showToast,
+  ]);
+
+  // Clipboard paste handler: opens ImageCropModal directly when clipboard contains an image,
+  // or falls back to internal Lasso clipboard paste.
+  useEffect(() => {
+    const resetPreferInternal = () => {
+      preferInternalClipboardRef.current = false;
+    };
+
+    const isEditableElement = (el: HTMLElement | null): boolean => {
+      if (!el) return false;
+      return (
+        el.tagName === 'INPUT' ||
+        el.tagName === 'TEXTAREA' ||
+        el.tagName === 'SELECT' ||
+        el.isContentEditable
+      );
+    };
+
+    const onPaste = (e: ClipboardEvent) => {
+      if (settingsOpen || pendingCropFile || recropTarget) return;
+      const target = e.target as HTMLElement | null;
+      const activeEl = document.activeElement as HTMLElement | null;
+      if (isEditableElement(target) || isEditableElement(activeEl)) {
+        return;
+      }
+
+      const pastedImage = extractClipboardImageFile(e.clipboardData);
+      const hasInternalClipboard = Boolean(useAppStore.getState().clipboard);
+
+      if (pastedImage && (!preferInternalClipboardRef.current || !hasInternalClipboard)) {
+        e.preventDefault();
+        if (readOnlyMode) {
+          setReadOnlyMode(false);
+        }
+        setRecropTarget(null);
+        setPendingCropFile(pastedImage);
+        return;
+      }
+
+      if (hasInternalClipboard) {
+        e.preventDefault();
+        pasteClipboardToPage();
+      }
+    };
+
+    window.addEventListener('focus', resetPreferInternal);
+    document.addEventListener('visibilitychange', resetPreferInternal);
+    window.addEventListener('paste', onPaste);
+    return () => {
+      window.removeEventListener('focus', resetPreferInternal);
+      document.removeEventListener('visibilitychange', resetPreferInternal);
+      window.removeEventListener('paste', onPaste);
+    };
+  }, [
+    settingsOpen,
+    pendingCropFile,
+    recropTarget,
+    readOnlyMode,
+    setReadOnlyMode,
+    setRecropTarget,
+    setPendingCropFile,
+    pasteClipboardToPage,
   ]);
 
   useEffect(() => {
@@ -575,24 +643,53 @@ export function EditorView({ notebook }: EditorViewProps) {
         (el) => el.id === recropTarget.elementId,
       );
       if (existing && existing.kind === 'image') {
-        const nextH = Math.max(0.04, Math.min(0.85, (existing.w / Math.max(0.2, aspectRatio)) * 0.707));
+        const targetPage =
+          notebook.pages.find((p) => p.pageId === recropTarget.pageId) ?? currentPage;
+        const dims = targetPage
+          ? getEffectivePageDimensionsPt(targetPage)
+          : { widthPt: 595.28, heightPt: 841.89 };
+        const pageAspect = dims.widthPt / Math.max(1, dims.heightPt);
+        const cx = existing.x + existing.w / 2;
+        const cy = existing.y + existing.h / 2;
+        const { w, h } = computeFittedNormalizedBox({
+          contentAspect: aspectRatio,
+          pageAspect,
+          targetW: existing.w,
+          maxW: 0.9,
+          maxH: 0.85,
+          minW: 0.04,
+          minH: 0.04,
+        });
+        const nextX = Math.max(0.01, Math.min(0.99 - w, cx - w / 2));
+        const nextY = Math.max(0.01, Math.min(0.99 - h, cy - h / 2));
         updatePageElement(
           recropTarget.pageId,
           recropTarget.elementId,
-          { dataUrl, h: nextH },
+          { dataUrl, x: nextX, y: nextY, w, h },
           true,
         );
       }
       setRecropTarget(null);
     } else {
       if (currentPage) {
-        const w = 0.34;
-        const h = Math.max(0.06, Math.min(0.6, (w / Math.max(0.2, aspectRatio)) * 0.707));
+        const dims = getEffectivePageDimensionsPt(currentPage);
+        const pageAspect = dims.widthPt / Math.max(1, dims.heightPt);
+        const { w, h } = computeFittedNormalizedBox({
+          contentAspect: aspectRatio,
+          pageAspect,
+          targetW: 0.36,
+          maxW: 0.52,
+          maxH: 0.62,
+          minW: 0.06,
+          minH: 0.06,
+        });
+        const x = Math.max(0.02, Math.min(0.98 - w, (1 - w) / 2));
+        const y = Math.max(0.02, Math.min(0.98 - h, (1 - h) / 2));
         const newImg: ImageElement = {
           id: createId('el'),
           kind: 'image',
-          x: 0.33,
-          y: 0.28,
+          x,
+          y,
           w,
           h,
           rotation: 0,

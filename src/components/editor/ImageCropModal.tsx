@@ -134,8 +134,8 @@ export function ImageCropModal({
     const maxPreviewW = 420;
     const maxPreviewH = 320;
     const scale = Math.min(maxPreviewW / srcW, maxPreviewH / srcH, 1);
-    const viewW = Math.max(120, Math.round(srcW * scale));
-    const viewH = Math.max(120, Math.round(srcH * scale));
+    const viewW = Math.max(24, Math.round(srcW * scale));
+    const viewH = Math.max(24, Math.round(srcH * scale));
 
     canvas.width = viewW;
     canvas.height = viewH;

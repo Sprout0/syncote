@@ -472,3 +472,124 @@ export async function optimizeStickerFile(file: File): Promise<OptimizedStickerR
     }
   }
 }
+
+export interface FitNormalizedBoxParams {
+  contentAspect: number;
+  pageAspect: number;
+  targetW: number;
+  maxW: number;
+  maxH: number;
+  minW?: number;
+  minH?: number;
+}
+
+/**
+ * Compute normalized [w, h] box on a page with given pageAspect (widthPt / heightPt)
+ * such that rendered physical width / height strictly matches contentAspect.
+ */
+export function computeFittedNormalizedBox(params: FitNormalizedBoxParams): { w: number; h: number } {
+  const safeContent =
+    Number.isFinite(params.contentAspect) && params.contentAspect > 0 ? params.contentAspect : 1;
+  const safePage =
+    Number.isFinite(params.pageAspect) && params.pageAspect > 0 ? params.pageAspect : 0.707;
+  const maxW = Math.max(0.02, Math.min(1, params.maxW));
+  const maxH = Math.max(0.02, Math.min(1, params.maxH));
+  const minW = Math.min(maxW, Math.max(0.005, params.minW ?? 0.03));
+  const minH = Math.min(maxH, Math.max(0.005, params.minH ?? 0.03));
+
+  const normHOverW = safePage / safeContent;
+  let w = Math.min(maxW, Math.max(0.01, params.targetW));
+  let h = w * normHOverW;
+
+  if (h > maxH) {
+    const k = maxH / h;
+    w *= k;
+    h *= k;
+  }
+  if (w > maxW) {
+    const k = maxW / w;
+    w *= k;
+    h *= k;
+  }
+
+  if (w < minW || h < minH) {
+    const needFactor = Math.max(minW / Math.max(1e-6, w), minH / Math.max(1e-6, h));
+    const capFactor = Math.min(maxW / Math.max(1e-6, w), maxH / Math.max(1e-6, h));
+    const applied = Math.max(1, Math.min(needFactor, capFactor));
+    w *= applied;
+    h *= applied;
+  }
+
+  return { w, h };
+}
+
+function dataImageUrlToFile(dataUrl: string): File | null {
+  const trimmed = dataUrl.trim();
+  const match = trimmed.match(/^data:(image\/[a-z0-9.+-]+);base64,([a-z0-9+/=\s]+)$/i);
+  if (!match) return null;
+  const mime = match[1].toLowerCase();
+  const rawBase64 = match[2].replace(/\s+/g, '');
+  try {
+    const bin = atob(rawBase64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i += 1) {
+      bytes[i] = bin.charCodeAt(i);
+    }
+    const ext = mime.includes('jpeg') || mime.includes('jpg')
+      ? 'jpg'
+      : mime.includes('webp')
+        ? 'webp'
+        : mime.includes('gif')
+          ? 'gif'
+          : 'png';
+    return new File([bytes], `pasted-image.${ext}`, { type: mime });
+  } catch {
+    return null;
+  }
+}
+
+export function extractClipboardImageFile(clipboardData: DataTransfer | null): File | null {
+  if (!clipboardData) return null;
+
+  const items = clipboardData.items;
+  if (items) {
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i];
+      if (item.kind === 'file' && item.type.toLowerCase().startsWith('image/')) {
+        const f = item.getAsFile();
+        if (f) return f;
+      }
+    }
+  }
+
+  const files = clipboardData.files;
+  if (files) {
+    for (let i = 0; i < files.length; i += 1) {
+      const f = files[i];
+      if (
+        f.type.toLowerCase().startsWith('image/') ||
+        /\.(png|jpe?g|webp|gif|bmp|svg)$/i.test(f.name)
+      ) {
+        return f;
+      }
+    }
+  }
+
+  if (typeof clipboardData.getData === 'function') {
+    const html = clipboardData.getData('text/html') ?? '';
+    const htmlMatch = html.match(/<img[^>]+src=["'](data:image\/[^"']+)["']/i);
+    if (htmlMatch?.[1]) {
+      const parsed = dataImageUrlToFile(htmlMatch[1]);
+      if (parsed) return parsed;
+    }
+
+    const plain = (clipboardData.getData('text/plain') ?? '').trim();
+    if (plain.startsWith('data:image/')) {
+      const parsed = dataImageUrlToFile(plain);
+      if (parsed) return parsed;
+    }
+  }
+
+  return null;
+}
+

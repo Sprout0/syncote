@@ -2,9 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db, loadAppSettings } from '../db/storage.ts';
 import {
   canvasHasTransparency,
+  computeFittedNormalizedBox,
   computeSavingsPercent,
   encodeOptimizedCanvas,
   estimateDataUrlBytes,
+  extractClipboardImageFile,
   extractMimeFromDataUrl,
   formatBytes,
   formatMimeBadge,
@@ -324,5 +326,86 @@ describe('imageOptimize', () => {
       value: { imageQualityPreset: 'high' },
     });
     expect((await loadAppSettings()).imageQualityPreset).toBe('high');
+  });
+
+  it('fits normalized boxes preserving content aspect across landscape and portrait pages', () => {
+    const pages = [
+      { name: 'Landscape 4:3', w: 1024, h: 768 },
+      { name: 'Portrait A4', w: 595.28, h: 841.89 },
+    ];
+    const contents = [
+      { name: '3:2 landscape', aspect: 1.5 },
+      { name: '1:1 square', aspect: 1.0 },
+      { name: '9:19.5 tall screenshot', aspect: 9 / 19.5 },
+      { name: '4:1 banner', aspect: 4.0 },
+    ];
+
+    for (const pg of pages) {
+      const pageAspect = pg.w / pg.h;
+      for (const c of contents) {
+        const box = computeFittedNormalizedBox({
+          contentAspect: c.aspect,
+          pageAspect,
+          targetW: 0.36,
+          maxW: 0.52,
+          maxH: 0.62,
+          minW: 0.06,
+          minH: 0.06,
+        });
+        expect(box.w).toBeLessThanOrEqual(0.52 + 1e-6);
+        expect(box.h).toBeLessThanOrEqual(0.62 + 1e-6);
+        const renderedAspect = (box.w * pg.w) / (box.h * pg.h);
+        expect(renderedAspect).toBeCloseTo(c.aspect, 3);
+      }
+    }
+  });
+
+  it('extracts clipboard image files from items, files, html img data URL, and plain data URL while ignoring plain text', async () => {
+    const pngFile = new File([new Uint8Array([1, 2, 3])], 'clip.png', { type: 'image/png' });
+    const dtItems = {
+      items: [
+        { kind: 'string', type: 'text/plain', getAsFile: () => null },
+        { kind: 'file', type: 'image/png', getAsFile: () => pngFile },
+      ],
+      files: [],
+    } as unknown as DataTransfer;
+    expect(extractClipboardImageFile(dtItems)).toBe(pngFile);
+
+    const jpgFile = new File([new Uint8Array([4, 5, 6])], 'photo.jpg', { type: 'image/jpeg' });
+    const dtFilesOnly = {
+      items: [],
+      files: [jpgFile],
+    } as unknown as DataTransfer;
+    expect(extractClipboardImageFile(dtFilesOnly)).toBe(jpgFile);
+
+    const b64Png = makeBase64DataUrl('image/png', 12);
+    const dtHtml = {
+      items: [],
+      files: [],
+      getData: (type: string) =>
+        type === 'text/html' ? `<div><img src="${b64Png}" alt="copied" /></div>` : '',
+    } as unknown as DataTransfer;
+    const fromHtml = extractClipboardImageFile(dtHtml);
+    expect(fromHtml).not.toBeNull();
+    expect(fromHtml?.type).toBe('image/png');
+    expect(fromHtml?.size).toBe(12);
+
+    const b64Jpg = makeBase64DataUrl('image/jpeg', 10);
+    const dtPlainDataUrl = {
+      items: [],
+      files: [],
+      getData: (type: string) => (type === 'text/plain' ? b64Jpg : ''),
+    } as unknown as DataTransfer;
+    const fromPlain = extractClipboardImageFile(dtPlainDataUrl);
+    expect(fromPlain).not.toBeNull();
+    expect(fromPlain?.type).toBe('image/jpeg');
+    expect(fromPlain?.size).toBe(10);
+
+    const dtPlainText = {
+      items: [],
+      files: [],
+      getData: (type: string) => (type === 'text/plain' ? 'just normal clipboard text' : ''),
+    } as unknown as DataTransfer;
+    expect(extractClipboardImageFile(dtPlainText)).toBeNull();
   });
 });

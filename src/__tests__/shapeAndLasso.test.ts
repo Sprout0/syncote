@@ -7,7 +7,7 @@ import {
   transformSelectedItems,
 } from '../engine/lasso.ts';
 import { recognizeShape } from '../engine/shapeRecognition.ts';
-import type { Stroke, StrokePoint, TextElement } from '../types/schema.ts';
+import type { ImageElement, StickerElement, Stroke, StrokePoint, TextElement } from '../types/schema.ts';
 
 function makeLinePoints(x0: number, y0: number, x1: number, y1: number, steps = 12): StrokePoint[] {
   const pts: StrokePoint[] = [];
@@ -147,5 +147,42 @@ describe('shapeRecognition & lasso', () => {
     expect(sticker?.strokes).toHaveLength(1);
     expect(sticker!.strokes![0].points[0].x).toBeGreaterThanOrEqual(0);
     expect(sticker!.strokes![0].points[0].x).toBeLessThanOrEqual(1);
+  });
+
+  it('scales image and sticker elements uniformly during lasso transform to avoid distortion', () => {
+    const imgEl: ImageElement = {
+      id: 'img_lasso',
+      kind: 'image',
+      x: 0.2,
+      y: 0.2,
+      w: 0.3,
+      h: 0.4,
+      rotation: 0,
+      dataUrl: 'data:image/png;base64,AA==',
+    };
+    const stkEl: StickerElement = {
+      id: 'stk_lasso',
+      kind: 'sticker',
+      x: 0.5,
+      y: 0.5,
+      w: 0.16,
+      h: 0.12,
+      rotation: 0,
+      stickerKind: 'image',
+      dataUrl: 'data:image/png;base64,AA==',
+    };
+
+    const res = transformSelectedItems(
+      [],
+      [imgEl, stkEl],
+      new Set(),
+      new Set(['img_lasso', 'stk_lasso']),
+      { scaleX: 1.8, scaleY: 1.2, originX: 0.4, originY: 0.4 },
+    );
+
+    const outImg = res.elements[0] as ImageElement;
+    const outStk = res.elements[1] as StickerElement;
+    expect(outImg.w / outImg.h).toBeCloseTo(0.3 / 0.4, 4);
+    expect(outStk.w / outStk.h).toBeCloseTo(0.16 / 0.12, 4);
   });
 });

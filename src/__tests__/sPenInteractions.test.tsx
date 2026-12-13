@@ -2301,4 +2301,154 @@ describe('S Pen Settings diagnostics and PageCanvas/EditorView pointer integrati
     expect(redundantTouchStart.defaultPrevented).toBe(false);
     expect(eraseSpy).toHaveBeenCalledTimes(1);
   });
+
+  it('opens ImageCropModal immediately when pasting a clipboard image in EditorView, while respecting text inputs and fresh internal lasso copies', () => {
+    const landscapePage: PageRef = {
+      pageId: 'pg_paste_test',
+      sourceType: 'template',
+      template: 'grid',
+      widthPt: 1024,
+      heightPt: 768,
+      rotation: 0,
+    };
+    const notebook: NotebookMeta = {
+      schemaVersion: SYNCOTE_SCHEMA_VERSION,
+      id: 'nb_paste_test',
+      title: 'Paste Flow Test',
+      folderId: null,
+      tags: [],
+      favorite: false,
+      isPrimaryDiary: false,
+      coverColor: '#334155',
+      viewMode: 'single',
+      hasSourcePdf: false,
+      pages: [landscapePage],
+      dateMap: {},
+      createdAt: 1,
+      updatedAt: 1,
+    };
+
+    const sampleStroke: Stroke = {
+      id: 's_clip',
+      tool: 'fountain',
+      color: '#1e293b',
+      size: 3,
+      opacity: 1,
+      points: [
+        { x: 0.2, y: 0.2, p: 0.5, t: 0 },
+        { x: 0.3, y: 0.3, p: 0.5, t: 20 },
+      ],
+      bbox: [0.19, 0.19, 0.31, 0.31],
+    };
+
+    useAppStore.setState({
+      settings: { ...DEFAULT_SETTINGS },
+      settingsOpen: false,
+      pendingCropFile: null,
+      recropTarget: null,
+      clipboard: null,
+      readOnlyMode: true,
+      activeTool: 'fountain',
+      lassoSelection: {
+        pageId: landscapePage.pageId,
+        strokeIds: ['s_clip'],
+        elementIds: [],
+        bbox: [0.19, 0.19, 0.31, 0.31],
+      },
+      notebooks: [notebook],
+      activeNotebookId: notebook.id,
+      currentPageId: landscapePage.pageId,
+      pagesData: {
+        [landscapePage.pageId]: {
+          schemaVersion: SYNCOTE_SCHEMA_VERSION,
+          pageId: landscapePage.pageId,
+          notebookId: notebook.id,
+          revision: 1,
+          updatedAt: 1,
+          strokes: [sampleStroke],
+          elements: [],
+        },
+      },
+    });
+
+    act(() => {
+      root.render(<EditorView notebook={notebook} />);
+    });
+
+    const pastedPng = new File([new Uint8Array([137, 80, 78, 71])], 'screenshot.png', {
+      type: 'image/png',
+    });
+    const makePasteEvent = (withImage: boolean, target?: HTMLElement) => {
+      const ev = new Event('paste', { bubbles: true, cancelable: true }) as ClipboardEvent;
+      Object.defineProperty(ev, 'clipboardData', {
+        value: {
+          items: withImage
+            ? [{ kind: 'file', type: 'image/png', getAsFile: () => pastedPng }]
+            : [],
+          files: withImage ? [pastedPng] : [],
+          getData: () => '',
+        },
+      });
+      if (target) {
+        act(() => {
+          target.dispatchEvent(ev);
+        });
+      } else {
+        act(() => {
+          window.dispatchEvent(ev);
+        });
+      }
+      return ev;
+    };
+
+    // 1. Pasting while typing inside an <input> must NOT hijack text paste
+    const inputEl = document.createElement('input');
+    document.body.appendChild(inputEl);
+    inputEl.focus();
+    const inputPaste = makePasteEvent(true, inputEl);
+    expect(inputPaste.defaultPrevented).toBe(false);
+    expect(useAppStore.getState().pendingCropFile).toBeNull();
+    inputEl.remove();
+
+    // 2. Pasting an image on canvas opens ImageCropModal immediately and exits read-only mode
+    const imgPaste = makePasteEvent(true);
+    expect(imgPaste.defaultPrevented).toBe(true);
+    expect(useAppStore.getState().pendingCropFile).toBe(pastedPng);
+    expect(useAppStore.getState().readOnlyMode).toBe(false);
+    expect(document.body.textContent).toContain('이미지 자르기 및 삽입');
+
+    // Close modal and re-select lasso before checking Lasso priority flow
+    act(() => {
+      useAppStore.setState({
+        pendingCropFile: null,
+        activeTool: 'lasso',
+        lassoSelection: {
+          pageId: landscapePage.pageId,
+          strokeIds: ['s_clip'],
+          elementIds: [],
+          bbox: [0.19, 0.19, 0.31, 0.31],
+        },
+      });
+    });
+
+    // 3. Ctrl+C inside EditorView prioritizes internal Lasso copy on immediate paste
+    expect(useAppStore.getState().pagesData[landscapePage.pageId]?.strokes).toHaveLength(1);
+    act(() => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'c', ctrlKey: true, bubbles: true, cancelable: true }),
+      );
+    });
+    expect(useAppStore.getState().clipboard?.strokes).toHaveLength(1);
+    makePasteEvent(true);
+    expect(useAppStore.getState().pendingCropFile).toBeNull();
+    expect(useAppStore.getState().pagesData[landscapePage.pageId]?.strokes).toHaveLength(2);
+
+    // 4. After window regains focus (user copied an image outside app), paste opens ImageCropModal again
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    makePasteEvent(true);
+    expect(useAppStore.getState().pendingCropFile).toBe(pastedPng);
+    expect(useAppStore.getState().pagesData[landscapePage.pageId]?.strokes).toHaveLength(2);
+  });
 });

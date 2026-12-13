@@ -244,6 +244,25 @@ function drawNormalizedBoxInPdfSpace(
   return { x, y, w, h, page };
 }
 
+function fitImageRectContain(
+  rect: { x: number; y: number; w: number; h: number },
+  imgW: number,
+  imgH: number,
+): { x: number; y: number; w: number; h: number } {
+  if (imgW <= 0 || imgH <= 0 || rect.w <= 0 || rect.h <= 0) {
+    return rect;
+  }
+  const scale = Math.min(rect.w / imgW, rect.h / imgH);
+  const drawnW = imgW * scale;
+  const drawnH = imgH * scale;
+  return {
+    x: rect.x + (rect.w - drawnW) / 2,
+    y: rect.y + (rect.h - drawnH) / 2,
+    w: drawnW,
+    h: drawnH,
+  };
+}
+
 function drawVectorStickerStrokesToPdfPage(
   page: PDFPage,
   sticker: StickerElement,
@@ -304,11 +323,12 @@ async function renderElementsToPdfPage(
     if (el.kind === 'image') {
       const img = await embedDataUrlImage(outDoc, el.dataUrl);
       if (img) {
+        const fitted = fitImageRectContain(rect, img.width, img.height);
         page.drawImage(img, {
-          x: rect.x,
-          y: rect.y,
-          width: rect.w,
-          height: rect.h,
+          x: fitted.x,
+          y: fitted.y,
+          width: fitted.w,
+          height: fitted.h,
           rotate: el.rotation ? degrees(-el.rotation) : undefined,
         });
       }
@@ -319,11 +339,12 @@ async function renderElementsToPdfPage(
       if (el.stickerKind === 'image' && el.dataUrl) {
         const img = await embedDataUrlImage(outDoc, el.dataUrl);
         if (img) {
+          const fitted = fitImageRectContain(rect, img.width, img.height);
           page.drawImage(img, {
-            x: rect.x,
-            y: rect.y,
-            width: rect.w,
-            height: rect.h,
+            x: fitted.x,
+            y: fitted.y,
+            width: fitted.w,
+            height: fitted.h,
             rotate: el.rotation ? degrees(-el.rotation) : undefined,
           });
         }

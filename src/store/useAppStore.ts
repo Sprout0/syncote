@@ -23,6 +23,7 @@ import {
   updateNotebookMeta,
 } from '../db/storage.ts';
 import { DEFAULT_SETTINGS, DEFAULT_STICKERS } from '../db/defaults.ts';
+import { computeFittedNormalizedBox } from '../engine/imageOptimize.ts';
 import { clearCachedCalendarEvents } from '../sync/calendarClient.ts';
 import { DriveApiError } from '../sync/driveClient.ts';
 import {
@@ -71,6 +72,7 @@ import {
   TRASH_RETENTION_MS,
   createId,
   duplicatePageRef,
+  getEffectivePageDimensionsPt,
   getTodayDateKey,
   insertTemplatePageAfter,
   reorderPages,
@@ -1545,12 +1547,25 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   placeStickerOnPage: (pageId, sticker, pos) => {
-    const w = 0.16;
+    const activeNbId = get().activeNotebookId;
+    const nb = get().notebooks.find((n) => n.id === activeNbId);
+    const pageRef = nb?.pages.find((p) => p.pageId === pageId);
+    const dims = pageRef
+      ? getEffectivePageDimensionsPt(pageRef)
+      : { widthPt: 595.28, heightPt: 841.89 };
+    const pageAspect = dims.widthPt / Math.max(1, dims.heightPt);
     const aspect = sticker.aspectRatio > 0 ? sticker.aspectRatio : 1;
-    // Assume standard A4 ratio ~0.707 so normalized h preserves sticker aspect cleanly
-    const h = Math.max(0.05, Math.min(0.4, (w / aspect) * 0.707));
-    const x = pos ? Math.max(0, Math.min(1 - w, pos.x - w / 2)) : 0.42;
-    const y = pos ? Math.max(0, Math.min(1 - h, pos.y - h / 2)) : 0.35;
+    const { w, h } = computeFittedNormalizedBox({
+      contentAspect: aspect,
+      pageAspect,
+      targetW: 0.16,
+      maxW: 0.28,
+      maxH: 0.34,
+      minW: 0.05,
+      minH: 0.05,
+    });
+    const x = pos ? Math.max(0, Math.min(1 - w, pos.x - w / 2)) : (1 - w) / 2;
+    const y = pos ? Math.max(0, Math.min(1 - h, pos.y - h / 2)) : (1 - h) / 2;
 
     const el: StickerElement = {
       id: createId('el'),
