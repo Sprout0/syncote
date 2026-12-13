@@ -228,6 +228,36 @@ export interface TextDefaultsConfig {
 /** How a page is sized at 100%: whole page visible, or fill the width */
 export type PageFitMode = 'page' | 'width';
 
+export type ToolbarItemId =
+  | 'undoRedo'
+  | 'pens'
+  | 'eraser'
+  | 'lasso'
+  | 'hand'
+  | 'text'
+  | 'image'
+  | 'sticker'
+  | 'tape'
+  | 'paste'
+  | 'favorites'
+  | 'viewMode'
+  | 'readOnly'
+  | 'zoomWindow'
+  | 'nightPdf'
+  | 'theme'
+  | 'dock'
+  | 'pageDrawer'
+  | 'calendar'
+  | 'sync'
+  | 'export'
+  | 'palmRejection'
+  | 'settings';
+
+export interface ToolbarLayoutEntry {
+  id: ToolbarItemId;
+  onBar: boolean;
+}
+
 export interface AppSettings {
   themeMode: ThemeMode;
   toolbarDock: ToolbarDock;
@@ -249,6 +279,8 @@ export interface AppSettings {
   googleClientId: string;
   autoSyncEnabled: boolean;
   pageFitMode: PageFitMode;
+  /** Bar order and placement of editor toolbar items */
+  toolbarLayout: ToolbarLayoutEntry[];
 }
 
 export interface LassoSelection {

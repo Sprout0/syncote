@@ -16,6 +16,7 @@ import {
 import { IMAGE_QUALITY_PRESETS } from '../../engine/imageOptimize.ts';
 import { useAppStore } from '../../store/useAppStore.ts';
 import { StorageStatusCard } from './StorageStatusCard.tsx';
+import { ToolbarSettingsPanel } from './ToolbarSettingsPanel.tsx';
 import { getBuildGoogleClientId, getConfiguredClientId } from '../../sync/googleAuth.ts';
 import type { ImageQualityPreset, SPenButtonAction, ThemeMode, ToolbarDock } from '../../types/schema.ts';
 
@@ -55,6 +56,8 @@ function classifyProbe(native: PointerEvent): { statusLabel: string; detected: b
 export function SettingsModal() {
   const {
     settings,
+    settingsTab,
+    setSettingsTab,
     googleUser,
     googleConnected,
     googleSessionExpired,
@@ -222,6 +225,32 @@ export function SettingsModal() {
           </button>
         </div>
 
+        <div className="segmented-control settings-tabs" role="tablist" aria-label="설정 분류">
+          {(
+            [
+              { tab: 'general', label: '일반' },
+              { tab: 'toolbar', label: '툴바' },
+            ] as const
+          ).map((opt) => (
+            <button
+              key={opt.tab}
+              type="button"
+              role="tab"
+              id={`tab-settings-${opt.tab}`}
+              aria-selected={settingsTab === opt.tab}
+              className={`segmented-btn ${settingsTab === opt.tab ? 'is-active' : ''}`}
+              style={{ flex: 1 }}
+              onClick={() => setSettingsTab(opt.tab)}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+
+        {settingsTab === 'toolbar' ? (
+          <ToolbarSettingsPanel />
+        ) : (
+        <>
         <div className="field-group">
           <span className="field-label">화면 테마</span>
           <div className="segmented-control">
@@ -671,6 +700,8 @@ export function SettingsModal() {
             </div>
           );
         })()}
+        </>
+        )}
 
         <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
           <button
