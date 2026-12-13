@@ -707,7 +707,11 @@ export function ElementsOverlay({
               onPointerCancel={(e) => finishManipulation(e, el, true)}
               onLostPointerCapture={(e) => finishManipulation(e, el, false)}
             >
-              {isGhost ? null : el.kind === 'image' ? (
+              {isGhost ? null : el.kind === 'image' && !el.dataUrl ? (
+                <div className="page-el-missing" role="img" aria-label="이미지 불러오는 중">
+                  이미지 동기화 대기 중
+                </div>
+              ) : el.kind === 'image' ? (
                 <img
                   src={el.dataUrl}
                   alt="삽입된 이미지"
@@ -733,7 +737,7 @@ export function ElementsOverlay({
                     className="element-floating-bar"
                     onPointerDown={(e) => e.stopPropagation()}
                   >
-                    {el.kind === 'image' && (
+                    {el.kind === 'image' && el.dataUrl && (
                       <button
                         type="button"
                         className="el-bar-btn"

@@ -16,6 +16,10 @@ import {
   applyRemoteNotebookMeta,
   applyRemotePageData,
   applyRemotePdfBlob,
+  dehydratePageForStorage,
+  findMissingLocalAssetIds,
+  getAssetRecord,
+  putAssetRecord,
   createEmptyTombstones,
   deleteSyncMeta,
   getNotebookMeta,
@@ -33,6 +37,7 @@ import {
   setSyncMeta,
 } from '../db/storage.ts';
 import { mergeFolders, mergeNotebookMeta, mergePageData, mergeTombstones } from './conflictMerge.ts';
+import { blobToDataUrl, collectAssetIds, dataUrlToBlob } from '../db/pageAssets.ts';
 import {
   DriveApiError,
   downloadDriveBlobFile,
@@ -46,6 +51,7 @@ import {
 } from './driveClient.ts';
 
 export const DRIVE_ROOT_META_KEY = 'drive_root';
+const ASSET_SYNC_PREFIX = 'asset_up:';
 
 export interface DriveRootMeta {
   rootFolderId: string;
@@ -243,6 +249,62 @@ async function executeIncrementalSync(accessToken: string): Promise<SyncRunResul
   // 1. Ensure Syncote/ folders
   const cachedRoot = await getSyncMeta<DriveRootMeta>(DRIVE_ROOT_META_KEY);
   const rootMeta = await ensureRootFolders(accessToken, cachedRoot);
+
+  // ---- Image assets (Syncote/assets/<assetId>) -------------------------------------------
+  // Page JSON only references images by content-addressed assetId; bytes are uploaded once.
+  let assetsFolderId: string | null = null;
+  const getAssetsFolderId = async (): Promise<string> => {
+    if (!assetsFolderId) {
+      assetsFolderId = await ensureDriveFolder(accessToken, 'assets', rootMeta.rootFolderId);
+    }
+    return assetsFolderId;
+  };
+
+  /** Dehydrate a page and make sure every asset it references exists on Drive first. */
+  const preparePageForUpload = async (page: PageData): Promise<PageData> => {
+    const dehydrated = await dehydratePageForStorage(page);
+    for (const assetId of collectAssetIds(dehydrated)) {
+      const uploaded = await getSyncMeta<{ fileId: string }>(`${ASSET_SYNC_PREFIX}${assetId}`);
+      if (uploaded) continue;
+      const record = await getAssetRecord(assetId);
+      if (!record) continue; // never had the bytes locally (still downloading) – nothing to send
+      const folderId = await getAssetsFolderId();
+      const existing = await findDriveItem(accessToken, { name: assetId, parentId: folderId });
+      let fileId = existing?.id;
+      if (!fileId) {
+        const blob = dataUrlToBlob(record.dataUrl);
+        if (!blob) continue;
+        fileId = await uploadDriveBinaryFile(accessToken, {
+          name: assetId,
+          parentId: folderId,
+          blob,
+          mimeType: blob.type || 'application/octet-stream',
+        });
+      }
+      await setSyncMeta(`${ASSET_SYNC_PREFIX}${assetId}`, { fileId });
+    }
+    return dehydrated;
+  };
+
+  /** Download assets referenced by a (remote) page that this device does not have yet. */
+  let assetsDownloaded = 0;
+  const fetchMissingAssets = async (page: PageData): Promise<void> => {
+    const missing = await findMissingLocalAssetIds(page);
+    for (const assetId of missing) {
+      try {
+        const folderId = await getAssetsFolderId();
+        const found = await findDriveItem(accessToken, { name: assetId, parentId: folderId });
+        if (!found) continue;
+        const blob = await downloadDriveBlobFile(accessToken, found.id);
+        await putAssetRecord({ id: assetId, dataUrl: await blobToDataUrl(blob), createdAt: Date.now() });
+        await setSyncMeta(`${ASSET_SYNC_PREFIX}${assetId}`, { fileId: found.id });
+        assetsDownloaded += 1;
+      } catch (err) {
+        if (err instanceof DriveApiError && (err.status === 401 || err.status === 403)) throw err;
+        // Other failures: keep the placeholder and retry on the next sync
+      }
+    }
+  };
 
   // 2. Download remote syncote-index.json if present
   const remoteIdxRes = await downloadJsonWithFallback<SyncoteRemoteIndex>(accessToken, {
@@ -456,6 +518,7 @@ async function executeIncrementalSync(accessToken: string): Promise<SyncRunResul
                 elements: Array.isArray(pgRes.data.elements) ? pgRes.data.elements : [],
               };
               await applyRemotePageData(normalizedPage);
+              await fetchMissingAssets(normalizedPage);
               await setSyncMeta<PageSyncRecord>(`pg_sync:${pageId}`, {
                 fileId: pgRes.fileId,
                 notebookId: nbId,
@@ -690,6 +753,7 @@ async function executeIncrementalSync(accessToken: string): Promise<SyncRunResul
             elements: Array.isArray(pgRes.data.elements) ? pgRes.data.elements : [],
           };
           await applyRemotePageData(normalizedPage);
+          await fetchMissingAssets(normalizedPage);
           await setSyncMeta<PageSyncRecord>(`pg_sync:${pageId}`, {
             fileId: pgRes.fileId,
             notebookId: nbId,
@@ -706,7 +770,7 @@ async function executeIncrementalSync(accessToken: string): Promise<SyncRunResul
           fileId: pgSync?.fileId,
           name: `${pageId}.json`,
           parentId: pagesFolderId,
-          data: localPg,
+          data: await preparePageForUpload(localPg),
         });
         await setSyncMeta<PageSyncRecord>(`pg_sync:${pageId}`, {
           fileId,
@@ -730,7 +794,7 @@ async function executeIncrementalSync(accessToken: string): Promise<SyncRunResul
             fileId: pgSync?.fileId,
             name: `${pageId}.json`,
             parentId: pagesFolderId,
-            data: localPg,
+            data: await preparePageForUpload(localPg),
           });
           await setSyncMeta<PageSyncRecord>(`pg_sync:${pageId}`, {
             fileId,
@@ -752,6 +816,7 @@ async function executeIncrementalSync(accessToken: string): Promise<SyncRunResul
 
         if (mergeResult.outcome === 'remote' || mergeResult.outcome === 'merged') {
           await applyRemotePageData(mergeResult.merged);
+          await fetchMissingAssets(mergeResult.merged);
           downloadedCount += 1;
         }
         if (mergeResult.hadConflict) {
@@ -762,7 +827,7 @@ async function executeIncrementalSync(accessToken: string): Promise<SyncRunResul
             fileId: remotePgRes.fileId,
             name: `${pageId}.json`,
             parentId: pagesFolderId,
-            data: mergeResult.merged,
+            data: await preparePageForUpload(mergeResult.merged),
           });
           uploadedCount += 1;
           remoteNeedsIndexUpdate = true;
@@ -775,6 +840,11 @@ async function executeIncrementalSync(accessToken: string): Promise<SyncRunResul
           syncedUpdatedAt: mergeResult.merged.updatedAt,
         });
       }
+    }
+
+    // Retry images that could not be downloaded earlier (placeholders on this device)
+    for (const pg of await listAllPagesForNotebook(nbId)) {
+      await fetchMissingAssets(pg);
     }
 
     if (nbSyncDirty && nbSync) {
@@ -916,7 +986,7 @@ async function executeIncrementalSync(accessToken: string): Promise<SyncRunResul
 
   return {
     uploadedCount,
-    downloadedCount,
+    downloadedCount: downloadedCount + assetsDownloaded,
     mergedConflicts,
     deletedCount,
     lastSyncedAt,

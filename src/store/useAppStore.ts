@@ -16,6 +16,8 @@ import {
   listStickers,
   loadAppSettings,
   loadNotebookPages,
+  migrateInlinePageImages,
+  pruneUnusedAssets,
   renameFolder,
   saveAppSettings,
   savePageData,
@@ -722,6 +724,14 @@ export const useAppStore = create<AppState>((set, get) => ({
         loading: false,
       });
 
+      // Background storage maintenance: move legacy inline images into the asset store,
+      // then drop assets no page references any more.
+      setTimeout(() => {
+        void migrateInlinePageImages()
+          .then(() => pruneUnusedAssets())
+          .catch(() => undefined);
+      }, 2500);
+
       if (hasSession && sessionValid && online && settings.autoSyncEnabled) {
         setTimeout(() => {
           const s = get();
@@ -1240,7 +1250,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (updated) {
       set((s) => ({
         notebooks: s.notebooks.map((n) => (n.id === nb.id ? updated : n)),
-        pagesData: { ...s.pagesData, [duplicated.pageId]: savedPage },
+        // savePageData returns the stored (image-dehydrated) page; keep in-memory images
+        pagesData: {
+          ...s.pagesData,
+          [duplicated.pageId]: { ...savedPage, strokes: clonedStrokes, elements: clonedElements },
+        },
         currentPageId: duplicated.pageId,
       }));
       get().showToast('페이지를 복제했습니다.');

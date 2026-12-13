@@ -23,6 +23,16 @@ import {
   createTemplatePageRef,
 } from '../utils/pageOps.ts';
 import { COVER_PALETTE, DEFAULT_SETTINGS, DEFAULT_STICKERS } from './defaults.ts';
+import {
+  collectAssetIds,
+  dehydratePage,
+  findMissingAssetIds,
+  forgetAssetIds,
+  hydratePage,
+  pageHasInlineImages,
+  type AssetRecord,
+  type AssetStore,
+} from './pageAssets.ts';
 
 export interface PdfBlobRecord {
   notebookId: string;
@@ -58,6 +68,7 @@ class SyncoteDatabase extends Dexie {
   stickers!: Table<StickerItem, string>;
   syncQueue!: Table<SyncQueueItem, string>;
   syncMeta!: Table<SyncMetaRecord, string>;
+  assets!: Table<AssetRecord, string>;
 
   constructor() {
     super('syncote_db_v1');
@@ -96,6 +107,18 @@ class SyncoteDatabase extends Dexie {
       syncQueue: 'id, entityType, entityId, updatedAt',
       syncMeta: 'key',
     });
+    // v5: content-addressed image assets separated from page JSON
+    this.version(5).stores({
+      folders: 'id, parentId, createdAt, updatedAt',
+      notebooks: 'id, folderId, isPrimaryDiary, favorite, updatedAt',
+      pages: 'pageId, notebookId, updatedAt',
+      pdfBlobs: 'notebookId',
+      settings: 'key',
+      stickers: 'id, category, createdAt',
+      syncQueue: 'id, entityType, entityId, updatedAt',
+      syncMeta: 'key',
+      assets: 'id, createdAt',
+    });
     this.on('versionchange', () => {
       this.close();
     });
@@ -103,6 +126,81 @@ class SyncoteDatabase extends Dexie {
 }
 
 export const db = new SyncoteDatabase();
+
+/** Local IndexedDB-backed asset store used by page (de)hydration. */
+export const localAssetStore: AssetStore = {
+  getMany: (ids) => db.assets.bulkGet(ids),
+  putIfMissing: async (record) => {
+    const exists = await db.assets.get(record.id);
+    if (!exists) await db.assets.put(record);
+  },
+};
+
+export async function getAssetRecord(id: string): Promise<AssetRecord | undefined> {
+  return db.assets.get(id);
+}
+
+export async function putAssetRecord(record: AssetRecord): Promise<void> {
+  await db.assets.put(record);
+}
+
+/** Pages as stored (image bytes moved to assets). Used by sync. */
+export async function dehydratePageForStorage(page: PageData): Promise<PageData> {
+  return dehydratePage(page, localAssetStore);
+}
+
+/** Pages ready for the editor (image bytes restored). */
+export async function hydratePageFromStorage(page: PageData): Promise<PageData> {
+  return hydratePage(page, localAssetStore);
+}
+
+export async function findMissingLocalAssetIds(page: PageData): Promise<string[]> {
+  return findMissingAssetIds(page, localAssetStore);
+}
+
+/**
+ * One-time local migration: move inline images of pages written by older versions into the
+ * asset store. Does not bump revision/updatedAt and does not queue a sync upload (the remote
+ * copy stays valid; it is rewritten by reference on the next real edit).
+ */
+export async function migrateInlinePageImages(): Promise<number> {
+  const pages = await db.pages.toArray();
+  let migrated = 0;
+  for (const page of pages) {
+    if (!pageHasInlineImages(page)) continue;
+    const dehydrated = await dehydratePage(page, localAssetStore);
+    // Never overwrite an edit saved while we were hashing (compare revision atomically)
+    const wrote = await db.transaction('rw', db.pages, async () => {
+      const current = await db.pages.get(page.pageId);
+      if (!current || current.revision !== page.revision) return false;
+      await db.pages.put(dehydrated);
+      return true;
+    });
+    if (wrote) migrated += 1;
+  }
+  return migrated;
+}
+
+/**
+ * Delete assets that no stored page references any more (older than `minAgeMs` so an image
+ * that is being inserted right now is never collected). In-memory undo history still holds the
+ * bytes and re-persists them on the next save if an image is restored.
+ */
+export async function pruneUnusedAssets(minAgeMs = 24 * 60 * 60 * 1000): Promise<number> {
+  const referenced = new Set<string>();
+  await db.pages.each((page) => {
+    for (const id of collectAssetIds(page)) referenced.add(id);
+  });
+  const cutoff = Date.now() - minAgeMs;
+  const stale = (await db.assets.where('createdAt').below(cutoff).primaryKeys()).filter(
+    (id) => !referenced.has(id),
+  );
+  if (stale.length > 0) {
+    await db.assets.bulkDelete(stale);
+    forgetAssetIds(stale);
+  }
+  return stale.length;
+}
 
 const SETTINGS_KEY = 'app_settings_v1';
 const TOMBSTONES_META_KEY = 'tombstones';
@@ -551,10 +649,11 @@ export async function loadNotebookPages(notebookId: string): Promise<Map<string,
   const rows = await db.pages.where('notebookId').equals(notebookId).toArray();
   const map = new Map<string, PageData>();
   for (const row of rows) {
-    map.set(row.pageId, {
-      ...row,
-      elements: Array.isArray(row.elements) ? row.elements : [],
-    });
+    const page = await hydratePage(
+      { ...row, elements: Array.isArray(row.elements) ? row.elements : [] },
+      localAssetStore,
+    );
+    map.set(row.pageId, page);
   }
   return map;
 }
@@ -577,16 +676,21 @@ export async function savePageData(
   const existing = await db.pages.get(pageId);
   const now = Date.now();
   const nextDeletedIds = deletedIds ?? existing?.deletedIds;
-  const nextData: PageData = {
-    schemaVersion: SYNCOTE_SCHEMA_VERSION,
-    pageId,
-    notebookId,
-    revision: (existing?.revision ?? 0) + 1,
-    updatedAt: now,
-    strokes,
-    elements,
-    ...(nextDeletedIds && Object.keys(nextDeletedIds).length > 0 ? { deletedIds: nextDeletedIds } : {}),
-  };
+  const nextData: PageData = await dehydratePage(
+    {
+      schemaVersion: SYNCOTE_SCHEMA_VERSION,
+      pageId,
+      notebookId,
+      revision: (existing?.revision ?? 0) + 1,
+      updatedAt: now,
+      strokes,
+      elements,
+      ...(nextDeletedIds && Object.keys(nextDeletedIds).length > 0
+        ? { deletedIds: nextDeletedIds }
+        : {}),
+    },
+    localAssetStore,
+  );
   await db.transaction('rw', db.pages, db.notebooks, db.syncQueue, async () => {
     await db.pages.put(nextData);
     await db.notebooks.update(notebookId, { updatedAt: now });
@@ -723,7 +827,8 @@ export async function applyRemotePdfBlob(
 }
 
 export async function applyRemotePageData(page: PageData): Promise<void> {
-  await db.pages.put(page);
+  // Remote pages from older app versions may still carry inline images
+  await db.pages.put(await dehydratePage(page, localAssetStore));
 }
 
 export async function applyRemoteCustomSticker(sticker: StickerItem): Promise<void> {

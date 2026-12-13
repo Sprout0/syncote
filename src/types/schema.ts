@@ -132,7 +132,10 @@ export interface ImageElement extends ElementLayerOptions {
   w: number;
   h: number;
   rotation: number;
+  /** Image bytes in memory. Empty in persisted/synced pages that reference `assetId`. */
   dataUrl: string;
+  /** Content-addressed image asset (see db/pageAssets.ts) */
+  assetId?: string;
   updatedAt?: number;
 }
 
@@ -146,6 +149,8 @@ export interface StickerElement extends ElementLayerOptions {
   rotation: number;
   stickerKind: 'image' | 'strokes';
   dataUrl?: string;
+  /** Content-addressed image asset for image stickers (see db/pageAssets.ts) */
+  assetId?: string;
   strokes?: Stroke[];
   updatedAt?: number;
 }
