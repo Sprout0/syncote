@@ -281,6 +281,8 @@ export interface AppSettings {
   pageFitMode: PageFitMode;
   /** Bar order and placement of editor toolbar items */
   toolbarLayout: ToolbarLayoutEntry[];
+  /** Colours picked with the custom picker or eyedropper, newest first */
+  recentColors: string[];
 }
 
 export interface LassoSelection {
