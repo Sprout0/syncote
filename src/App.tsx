@@ -3,6 +3,7 @@ import { LibraryView } from './components/library/LibraryView.tsx';
 import { flushPendingPageSaves, useAppStore } from './store/useAppStore.ts';
 import { ensurePersistentStorage } from './utils/storagePersistence.ts';
 import { IS_BETA } from './utils/appChannel.ts';
+import { NotebookTabs } from './components/editor/NotebookTabs.tsx';
 
 // Code splitting: the editor (pdf.js, ink engine, toolbars) and settings load on first use
 const EditorView = lazy(() =>
@@ -112,9 +113,14 @@ export default function App() {
   return (
     <>
       {activeNotebook ? (
-        <Suspense fallback={<ChunkFallback />}>
-          <EditorView key={activeNotebook.id} notebook={activeNotebook} />
-        </Suspense>
+        <div className="editor-frame">
+          <NotebookTabs />
+          <div className="editor-frame-body">
+            <Suspense fallback={<ChunkFallback />}>
+              <EditorView key={activeNotebook.id} notebook={activeNotebook} />
+            </Suspense>
+          </div>
+        </div>
       ) : (
         <LibraryView />
       )}
