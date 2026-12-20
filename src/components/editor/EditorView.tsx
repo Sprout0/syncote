@@ -430,6 +430,23 @@ export function EditorView({ notebook }: EditorViewProps) {
     [notebook.pages, jumpToPageByIndex, showToast],
   );
 
+  const handleScribbleErase = useCallback(
+    (pageId: string, strokeIds: string[]) => {
+      const current = useAppStore.getState().pagesData[pageId]?.strokes ?? [];
+      const drop = new Set(strokeIds);
+      replacePageStrokes(
+        pageId,
+        current.filter((s) => !drop.has(s.id)),
+        true,
+      );
+      showToast(`문질러 지우기: 필기 ${strokeIds.length}개를 지웠습니다.`, {
+        label: '되돌리기',
+        run: () => useAppStore.getState().undo(pageId),
+      });
+    },
+    [replacePageStrokes, showToast],
+  );
+
   const handleJumpToPageId = useCallback(
     (pageId: string) => {
       const idx = notebook.pages.findIndex((p) => p.pageId === pageId);
@@ -1063,6 +1080,8 @@ export function EditorView({ notebook }: EditorViewProps) {
                   sPenButtonAction={settings.sPenButtonAction}
                   sPenOneShotArmed={sPenOneShotArmed}
                   eyedropperActive={!!eyedropperTarget && !readOnlyMode}
+                  scribbleEraseEnabled={settings.scribbleEraseEnabled}
+                  onScribbleErase={handleScribbleErase}
                   searchHighlight={
                     searchHighlight?.pageId === pg.pageId ? searchHighlight : null
                   }

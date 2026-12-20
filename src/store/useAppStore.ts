@@ -144,6 +144,11 @@ export interface RecropTarget {
   dataUrl: string;
 }
 
+export interface ToastAction {
+  label: string;
+  run: () => void;
+}
+
 export interface SearchHighlight {
   pageId: string;
   rects: SearchRect[];
@@ -154,6 +159,8 @@ export interface AppState {
   initialized: boolean;
   loading: boolean;
   toastMessage: string | null;
+  /** Optional button on the toast (e.g. 되돌리기) */
+  toastAction: ToastAction | null;
 
   // Library
   folders: Folder[];
@@ -198,7 +205,7 @@ export interface AppState {
 
   // Actions
   initApp: () => Promise<void>;
-  showToast: (msg: string) => void;
+  showToast: (msg: string, action?: ToastAction) => void;
   clearToast: () => void;
 
   // Library actions
@@ -309,6 +316,7 @@ export interface AppState {
   setHighlighterOnlyEraser: (val: boolean) => void;
   setStraightLineHighlighter: (val: boolean) => void;
   setShapeSnapEnabled: (val: boolean) => void;
+  setScribbleEraseEnabled: (val: boolean) => void;
   setSPenButtonAction: (action: SPenButtonAction) => void;
   setImageQualityPreset: (preset: ImageQualityPreset) => void;
   setZoomWindowScale: (scale: number) => void;
@@ -665,6 +673,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   initialized: false,
   loading: false,
   toastMessage: null,
+  toastAction: null,
 
   folders: [],
   notebooks: [],
@@ -791,18 +800,21 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  showToast: (msg) => {
+  showToast: (msg, action) => {
     if (toastTimer) clearTimeout(toastTimer);
-    set({ toastMessage: msg });
-    toastTimer = setTimeout(() => {
-      set({ toastMessage: null });
-      toastTimer = null;
-    }, 3200);
+    set({ toastMessage: msg, toastAction: action ?? null });
+    toastTimer = setTimeout(
+      () => {
+        set({ toastMessage: null, toastAction: null });
+        toastTimer = null;
+      },
+      action ? 5000 : 3200,
+    );
   },
 
   clearToast: () => {
     if (toastTimer) clearTimeout(toastTimer);
-    set({ toastMessage: null });
+    set({ toastMessage: null, toastAction: null });
   },
 
   setSelectedFolderId: (folderId) => set({ selectedFolderId: folderId }),
@@ -1798,6 +1810,9 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   setShapeSnapEnabled: (shapeSnapEnabled) => {
     updateSettingsAndPersist(get, set, (prev) => ({ ...prev, shapeSnapEnabled }));
+  },
+  setScribbleEraseEnabled: (scribbleEraseEnabled) => {
+    updateSettingsAndPersist(get, set, (prev) => ({ ...prev, scribbleEraseEnabled }));
   },
 
   setSPenButtonAction: (sPenButtonAction) => {
