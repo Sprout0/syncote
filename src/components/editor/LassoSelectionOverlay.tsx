@@ -5,6 +5,7 @@ import {
   BringToFront,
   Copy,
   Layers,
+  Link2,
   Palette,
   RotateCw,
   SendToBack,
@@ -28,6 +29,8 @@ interface LassoSelectionOverlayProps {
   onRecolor: (hex: string) => void;
   onCopy: () => void;
   onSaveAsSticker: () => void;
+  /** Turn the selected area into a link to another page */
+  onCreateLink?: () => void;
   onDelete: () => void;
   /** Elements (images, stickers, tapes, text) inside the selection — enables layer/opacity tools */
   selectedElements?: PageElement[];
@@ -50,6 +53,7 @@ export function LassoSelectionOverlay({
   onRecolor,
   onCopy,
   onSaveAsSticker,
+  onCreateLink,
   onDelete,
   selectedElements = [],
   onSetElementsBelowInk,
@@ -279,6 +283,17 @@ export function LassoSelectionOverlay({
                 title="선택 필기를 스티커북에 저장"
               >
                 <BookmarkPlus size={13} /> 스티커
+              </button>
+            )}
+            {onCreateLink && (
+              <button
+                type="button"
+                id="btn-lasso-link"
+                className="el-bar-btn"
+                onClick={onCreateLink}
+                title="선택한 부분을 다른 페이지로 가는 링크로 만들기"
+              >
+                <Link2 size={13} /> 링크
               </button>
             )}
             <button

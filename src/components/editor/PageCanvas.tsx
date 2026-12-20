@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Link2 } from 'lucide-react';
 import type { PDFDocumentProxy } from 'pdfjs-dist/types/src/display/api';
 import { applyPartialEraser, applyStrokeEraser } from '../../engine/eraser.ts';
 import {
@@ -86,6 +87,10 @@ interface PageCanvasProps {
   /** Zigzag over ink erases the covered strokes instead of adding the zigzag */
   scribbleEraseEnabled?: boolean;
   onScribbleErase?: (pageId: string, strokeIds: string[]) => void;
+  /** User page links: pick a target for an element / a lasso area, follow a link */
+  onRequestElementLink?: (pageId: string, elementId: string) => void;
+  onCreateLinkArea?: (pageId: string, bbox: [number, number, number, number]) => void;
+  onFollowPageLink?: (targetPageId: string, fromPageId: string) => void;
   readOnlyMode: boolean;
   activeTool: ActiveTool;
   penConfigs: Record<PenKind, PenPresetConfig>;
@@ -162,6 +167,9 @@ export function PageCanvas({
   searchHighlight = null,
   scribbleEraseEnabled = false,
   onScribbleErase,
+  onRequestElementLink,
+  onCreateLinkArea,
+  onFollowPageLink,
   readOnlyMode,
   activeTool,
   penConfigs,
@@ -227,8 +235,21 @@ export function PageCanvas({
   const [activeLassoPath, setActiveLassoPath] = useState<Point2D[]>([]);
 
   const isVisible = !lazyLoad || observedVisible;
-  const effectiveLinks =
-    pageRef.sourceType === 'pdf' && pdfDoc && isVisible ? links : [];
+  const pdfLinks = pageRef.sourceType === 'pdf' && pdfDoc && isVisible ? links : [];
+  // User links: link areas are always tappable (hand / read-only mode); linked images,
+  // text and stickers only in read-only mode so the hand tool can still move them
+  const userLinks: PdfLinkAnnotation[] = elements
+    .filter((el) => el.linkPageId && (el.kind === 'link' || readOnlyMode))
+    .map((el) => ({
+      id: `user-${el.id}`,
+      x: el.x,
+      y: el.y,
+      w: el.w,
+      h: el.h,
+      targetPageId: el.linkPageId,
+    }));
+  const effectiveLinks = userLinks.length > 0 ? [...pdfLinks, ...userLinks] : pdfLinks;
+  const linkedElements = elements.filter((el) => el.linkPageId);
 
   // Active pointer interaction refs
   const pointerIdRef = useRef<number | null>(null);
@@ -1781,6 +1802,8 @@ export function PageCanvas({
           onToggleTapeReveal={onToggleTapeReveal}
           onRecropImage={onRecropImage}
           onDuplicateElement={handleDuplicateElement}
+          onRequestElementLink={onRequestElementLink}
+          onFollowPageLink={onFollowPageLink}
         />
         <canvas ref={inkCanvasRef} className="page-layer-canvas" />
         <canvas
@@ -1823,6 +1846,8 @@ export function PageCanvas({
         onToggleTapeReveal={onToggleTapeReveal}
         onRecropImage={onRecropImage}
         onDuplicateElement={handleDuplicateElement}
+        onRequestElementLink={onRequestElementLink}
+        onFollowPageLink={onFollowPageLink}
       />
 
       {searchHighlight && searchHighlight.rects.length > 0 && (
@@ -1839,6 +1864,29 @@ export function PageCanvas({
                 transform: r.rotation ? `rotate(${r.rotation}deg)` : undefined,
               }}
             />
+          ))}
+        </div>
+      )}
+
+      {linkedElements.length > 0 && (
+        <div className="page-link-badges">
+          {linkedElements.map((el) => (
+            <button
+              key={el.id}
+              type="button"
+              className={`page-link-badge ${el.kind === 'link' ? 'is-area' : ''}`}
+              data-link-element-id={el.id}
+              style={{ left: `${(el.x + el.w) * 100}%`, top: `${el.y * 100}%` }}
+              title="연결된 페이지로 이동"
+              aria-label="연결된 페이지로 이동"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (el.linkPageId) onFollowPageLink?.(el.linkPageId, pageRef.pageId);
+              }}
+            >
+              <Link2 size={11} />
+            </button>
           ))}
         </div>
       )}
@@ -1880,6 +1928,11 @@ export function PageCanvas({
           });
           onShowToast('선택한 항목을 복사했습니다.');
         }}
+        onCreateLink={
+          onCreateLinkArea && pageSelection
+            ? () => onCreateLinkArea(pageRef.pageId, pageSelection.bbox)
+            : undefined
+        }
         onSaveAsSticker={() => {
           if (!pageSelection) return;
           const sSet = new Set(pageSelection.strokeIds);
@@ -1998,7 +2051,9 @@ export function PageCanvas({
               }}
               tabIndex={readOnlyMode || activeTool === 'hand' ? 0 : -1}
               aria-label={
-                link.targetPdfPageNumber
+                link.targetPageId
+                  ? '연결된 페이지로 이동'
+                  : link.targetPdfPageNumber
                   ? `${link.targetPdfPageNumber}쪽으로 이동`
                   : link.url || '외부 링크'
               }

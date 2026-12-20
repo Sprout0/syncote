@@ -11,6 +11,7 @@ import {
   Eye,
   EyeOff,
   Layers,
+  Link2,
   ListTodo,
   Move,
   RotateCw,
@@ -88,6 +89,10 @@ interface ElementsOverlayProps {
   onToggleTapeReveal: (pageId: string, elementId: string) => void;
   onRecropImage: (pageId: string, elementId: string, dataUrl: string) => void;
   onDuplicateElement: (pageId: string, el: PageElement) => void;
+  /** Open the page picker to set/change/remove this element's page link */
+  onRequestElementLink?: (pageId: string, elementId: string) => void;
+  /** Follow a page link from this page */
+  onFollowPageLink?: (targetPageId: string, fromPageId: string) => void;
 }
 
 function getFontFamilyCss(family: TextFontFamily): string {
@@ -173,6 +178,8 @@ export function ElementsOverlay({
   onToggleTapeReveal,
   onRecropImage,
   onDuplicateElement,
+  onRequestElementLink,
+  onFollowPageLink,
 }: ElementsOverlayProps) {
   const [checklistDraft, setChecklistDraft] = useState('');
   const [internalLiveDrag, setInternalLiveDrag] = useState<ElementLiveDrag | null>(null);
@@ -194,6 +201,8 @@ export function ElementsOverlay({
     centerX: number;
     centerY: number;
     moved: boolean;
+    /** Already selected before this press (a press selects the element right away) */
+    wasSelected: boolean;
     lastPatch: { x?: number; y?: number; w?: number; h?: number; rotation?: number } | null;
   } | null>(null);
 
@@ -243,6 +252,7 @@ export function ElementsOverlay({
       centerX,
       centerY,
       moved: false,
+      wasSelected: el.id === selectedElementId,
       lastPatch: null,
     };
     setLiveDrag(null);
@@ -313,6 +323,16 @@ export function ElementsOverlay({
       onUpdateElement(pageId, el.id, d.lastPatch, true);
     } else if (!cancelled && !d.moved && el.kind === 'tape' && d.type === 'move') {
       onToggleTapeReveal(pageId, el.id);
+    } else if (
+      !cancelled &&
+      !d.moved &&
+      el.kind === 'link' &&
+      d.type === 'move' &&
+      activeTool === 'hand' &&
+      !d.wasSelected
+    ) {
+      // Hand tool: tapping a link area follows it (dragging still moves it)
+      onFollowPageLink?.(el.linkPageId, pageId);
     }
   };
 
@@ -335,6 +355,17 @@ export function ElementsOverlay({
     const pct = Math.round(draftOpacity * 100);
     return (
       <>
+        {onRequestElementLink && (
+          <button
+            type="button"
+            className={`el-bar-btn el-link-btn ${el.linkPageId ? 'is-active' : ''}`}
+            onClick={() => onRequestElementLink(pageId, el.id)}
+            title={el.linkPageId ? '연결된 페이지 바꾸기/해제' : '다른 페이지로 가는 링크 연결'}
+            aria-label={el.linkPageId ? '링크 바꾸기' : '링크 연결'}
+          >
+            <Link2 size={13} />
+          </button>
+        )}
         <span className="el-bar-sep" />
         <label className="el-opacity-control" title="투명도">
           <span className="el-opacity-label">투명도</span>
@@ -777,6 +808,72 @@ export function ElementsOverlay({
                   >
                     <RotateCw size={11} />
                   </button>
+                  <button
+                    type="button"
+                    className="el-handle-resize"
+                    onPointerDown={(e) => startManipulation(e, el, 'resize')}
+                    onPointerMove={(e) => handleManipulationMove(e, el)}
+                    onPointerUp={(e) => finishManipulation(e, el, false)}
+                    onPointerCancel={(e) => finishManipulation(e, el, true)}
+                    onLostPointerCapture={(e) => finishManipulation(e, el, false)}
+                    aria-label="크기 조절"
+                  />
+                </>
+              )}
+            </div>
+          );
+        }
+
+        if (el.kind === 'link') {
+          return (
+            <div
+              key={el.id}
+              data-element-id={el.id}
+              className={`page-el-box page-el-linkarea ${isSelected ? 'is-selected' : ''}`}
+              style={baseStyle}
+              onPointerDown={(e) => startManipulation(e, el, 'move')}
+              onPointerMove={(e) => handleManipulationMove(e, el)}
+              onPointerUp={(e) => finishManipulation(e, el, false)}
+              onPointerCancel={(e) => finishManipulation(e, el, true)}
+              onLostPointerCapture={(e) => finishManipulation(e, el, false)}
+            >
+              {isSelected && (
+                <>
+                  <div
+                    className="element-floating-bar"
+                    onPointerDown={(e) => e.stopPropagation()}
+                  >
+                    {onFollowPageLink && (
+                      <button
+                        type="button"
+                        className="el-bar-btn"
+                        id="btn-linkarea-follow"
+                        onClick={() => onFollowPageLink(el.linkPageId, pageId)}
+                        title="연결된 페이지로 이동"
+                      >
+                        <Link2 size={13} /> 이동
+                      </button>
+                    )}
+                    {onRequestElementLink && (
+                      <button
+                        type="button"
+                        className="el-bar-btn"
+                        onClick={() => onRequestElementLink(pageId, el.id)}
+                        title="연결할 페이지 바꾸기"
+                      >
+                        바꾸기
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="el-bar-btn is-danger"
+                      onClick={() => onDeleteElement(pageId, el.id)}
+                      title="링크 영역 삭제"
+                      aria-label="링크 영역 삭제"
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
                   <button
                     type="button"
                     className="el-handle-resize"

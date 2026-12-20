@@ -100,6 +100,8 @@ export interface TextChecklistItem {
 export interface ElementLayerOptions {
   belowInk?: boolean;
   opacity?: number;
+  /** Page (pageId in the same notebook) this element jumps to; shown with a 🔗 badge */
+  linkPageId?: string;
 }
 
 export interface TextElement extends ElementLayerOptions {
@@ -169,11 +171,25 @@ export interface MaskingTapeElement extends ElementLayerOptions {
   updatedAt?: number;
 }
 
+/** Invisible tappable area that jumps to another page (made from a lasso selection) */
+export interface LinkAreaElement extends ElementLayerOptions {
+  id: string;
+  kind: 'link';
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  rotation: number;
+  linkPageId: string;
+  updatedAt?: number;
+}
+
 export type PageElement =
   | TextElement
   | ImageElement
   | StickerElement
-  | MaskingTapeElement;
+  | MaskingTapeElement
+  | LinkAreaElement;
 
 export interface StickerItem {
   id: string;
@@ -307,6 +323,8 @@ export interface PdfLinkAnnotation {
   w: number;
   h: number;
   targetPdfPageNumber?: number;
+  /** User-made link to a page of this notebook */
+  targetPageId?: string;
   url?: string;
 }
 

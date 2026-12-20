@@ -48,6 +48,7 @@ import { EditorToolbar } from './EditorToolbar.tsx';
 import { ImageCropModal, type ImageCropConfirmMeta } from './ImageCropModal.tsx';
 import { PageCanvas } from './PageCanvas.tsx';
 import { PageDrawer } from './PageDrawer.tsx';
+import { PageLinkPicker } from './PageLinkPicker.tsx';
 import { StickerDrawer } from './StickerDrawer.tsx';
 import { ZoomWindow } from './ZoomWindow.tsx';
 
@@ -408,6 +409,16 @@ export function EditorView({ notebook }: EditorViewProps) {
 
   const handleNavigateLink = useCallback(
     (link: PdfLinkAnnotation, fromPageId: string) => {
+      if (link.targetPageId) {
+        const targetIdx = notebook.pages.findIndex((p) => p.pageId === link.targetPageId);
+        if (targetIdx >= 0) {
+          jumpToPageByIndex(targetIdx, fromPageId);
+          showToast(`${targetIdx + 1}페이지로 이동했습니다.`);
+        } else {
+          showToast('연결된 페이지가 삭제되어 이동할 수 없습니다.');
+        }
+        return;
+      }
       if (link.targetPdfPageNumber) {
         const targetIdx = notebook.pages.findIndex(
           (p) => p.sourceType === 'pdf' && p.pdfPageNumber === link.targetPdfPageNumber,
@@ -429,6 +440,63 @@ export function EditorView({ notebook }: EditorViewProps) {
     },
     [notebook.pages, jumpToPageByIndex, showToast],
   );
+
+  const handleFollowPageLink = useCallback(
+    (targetPageId: string, fromPageId: string) => {
+      handleNavigateLink({ id: 'user', x: 0, y: 0, w: 0, h: 0, targetPageId }, fromPageId);
+    },
+    [handleNavigateLink],
+  );
+
+  // Page-link picker: for an existing element, or a new link area from a lasso selection
+  const [linkPicker, setLinkPicker] = useState<
+    | { pageId: string; elementId: string }
+    | { pageId: string; bbox: [number, number, number, number] }
+    | null
+  >(null);
+  const linkPickerElement =
+    linkPicker && 'elementId' in linkPicker
+      ? (pagesData[linkPicker.pageId]?.elements ?? []).find(
+          (el) => el.id === linkPicker.elementId,
+        )
+      : undefined;
+
+  const handlePickLinkTarget = (targetPageId: string) => {
+    if (!linkPicker) return;
+    if ('elementId' in linkPicker) {
+      updatePageElement(linkPicker.pageId, linkPicker.elementId, { linkPageId: targetPageId }, true);
+    } else {
+      const [x0, y0, x1, y1] = linkPicker.bbox;
+      const pad = 0.006;
+      const x = Math.max(0, x0 - pad);
+      const y = Math.max(0, y0 - pad);
+      addPageElement(linkPicker.pageId, {
+        id: createId('el'),
+        kind: 'link',
+        x,
+        y,
+        w: Math.max(0.03, Math.min(1, x1 + pad) - x),
+        h: Math.max(0.02, Math.min(1, y1 + pad) - y),
+        rotation: 0,
+        linkPageId: targetPageId,
+      });
+      setLassoSelection(null);
+    }
+    const idx = notebook.pages.findIndex((p) => p.pageId === targetPageId);
+    showToast(`${idx + 1}페이지로 가는 링크를 만들었습니다. 🔗 표시를 누르면 이동합니다.`);
+    setLinkPicker(null);
+  };
+
+  const handleRemoveLink = () => {
+    if (!linkPicker || !('elementId' in linkPicker)) return;
+    if (linkPickerElement?.kind === 'link') {
+      deletePageElement(linkPicker.pageId, linkPicker.elementId);
+    } else {
+      updatePageElement(linkPicker.pageId, linkPicker.elementId, { linkPageId: undefined }, true);
+    }
+    showToast('링크를 해제했습니다.');
+    setLinkPicker(null);
+  };
 
   const handleScribbleErase = useCallback(
     (pageId: string, strokeIds: string[]) => {
@@ -1082,6 +1150,11 @@ export function EditorView({ notebook }: EditorViewProps) {
                   eyedropperActive={!!eyedropperTarget && !readOnlyMode}
                   scribbleEraseEnabled={settings.scribbleEraseEnabled}
                   onScribbleErase={handleScribbleErase}
+                  onRequestElementLink={(pageId, elementId) =>
+                    setLinkPicker({ pageId, elementId })
+                  }
+                  onCreateLinkArea={(pageId, bbox) => setLinkPicker({ pageId, bbox })}
+                  onFollowPageLink={handleFollowPageLink}
                   searchHighlight={
                     searchHighlight?.pageId === pg.pageId ? searchHighlight : null
                   }
@@ -1255,6 +1328,17 @@ export function EditorView({ notebook }: EditorViewProps) {
             pageRef={currentPage}
             pdfDoc={pdfDoc}
             strokes={pagesData[currentPage.pageId]?.strokes ?? []}
+          />
+        )}
+
+        {linkPicker && (
+          <PageLinkPicker
+            notebook={notebook}
+            fromPageId={linkPicker.pageId}
+            currentTargetId={linkPickerElement?.linkPageId}
+            onPick={handlePickLinkTarget}
+            onRemove={linkPickerElement?.linkPageId ? handleRemoveLink : undefined}
+            onClose={() => setLinkPicker(null)}
           />
         )}
 
