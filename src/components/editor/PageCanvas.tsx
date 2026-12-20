@@ -37,6 +37,7 @@ import {
   readSourcePixel,
   type Rgba,
 } from '../../engine/colorSampling.ts';
+import type { SearchRect } from '../../engine/pageSearch.ts';
 import { recognizeShape } from '../../engine/shapeRecognition.ts';
 import type { ZoomBox } from '../../store/useAppStore.ts';
 import type {
@@ -79,6 +80,8 @@ interface PageCanvasProps {
   /** Eyedropper armed: the next tap on this page picks a colour instead of drawing */
   eyedropperActive?: boolean;
   onPickColor?: (color: string | null) => void;
+  /** Search result marks for this page (cleared by the editor after a few seconds) */
+  searchHighlight?: { rects: SearchRect[]; key: number } | null;
   readOnlyMode: boolean;
   activeTool: ActiveTool;
   penConfigs: Record<PenKind, PenPresetConfig>;
@@ -152,6 +155,7 @@ export function PageCanvas({
   zoom,
   eyedropperActive = false,
   onPickColor,
+  searchHighlight = null,
   readOnlyMode,
   activeTool,
   penConfigs,
@@ -1797,6 +1801,24 @@ export function PageCanvas({
         onRecropImage={onRecropImage}
         onDuplicateElement={handleDuplicateElement}
       />
+
+      {searchHighlight && searchHighlight.rects.length > 0 && (
+        <div key={searchHighlight.key} className="search-hit-layer" aria-hidden="true">
+          {searchHighlight.rects.map((r, i) => (
+            <div
+              key={i}
+              className="search-hit"
+              style={{
+                left: `${r.x * 100}%`,
+                top: `${r.y * 100}%`,
+                width: `${r.w * 100}%`,
+                height: `${r.h * 100}%`,
+                transform: r.rotation ? `rotate(${r.rotation}deg)` : undefined,
+              }}
+            />
+          ))}
+        </div>
+      )}
 
       {/* Lasso Active Path & Selection Box */}
       <LassoSelectionOverlay

@@ -1572,3 +1572,120 @@
   background: var(--accent);
   color: var(--accent-contrast);
 }
+
+/* ---- Notebook search (drawer tab) ---- */
+.page-search {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.page-search-box {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface, #fff);
+  color: var(--text-muted);
+}
+.page-search-box:focus-within {
+  border-color: var(--accent);
+}
+.page-search-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  font-size: 13px;
+  color: var(--text-primary);
+}
+.page-search-input::-webkit-search-cancel-button {
+  display: none;
+}
+.page-search-status {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  min-height: 15px;
+}
+.page-search-results {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.page-search-hit {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 7px 9px;
+  border-radius: var(--radius-sm);
+  text-align: left;
+}
+.page-search-hit:hover,
+.page-search-hit:focus-visible {
+  background: var(--bg-active);
+}
+.page-search-hit-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--text-secondary);
+}
+.page-search-hit-text {
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--text-primary);
+  word-break: break-all;
+}
+.page-search-hit-text mark {
+  background: rgba(255, 214, 0, 0.55);
+  color: inherit;
+  border-radius: 2px;
+  padding: 0 1px;
+}
+
+/* Marks on the page for the tapped result */
+.search-hit-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 30;
+  animation: search-hit-fade 4.5s ease-out forwards;
+}
+.search-hit {
+  position: absolute;
+  margin: -2px;
+  padding: 2px;
+  box-sizing: content-box;
+  border-radius: 3px;
+  background: rgba(255, 200, 0, 0.38);
+  box-shadow: 0 0 0 2px rgba(255, 170, 0, 0.85);
+  transform-origin: center;
+}
+@keyframes search-hit-fade {
+  0%,
+  10% {
+    opacity: 0;
+  }
+  14%,
+  75% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .search-hit-layer {
+    animation: none;
+  }
+}

@@ -119,7 +119,25 @@ export function EditorView({ notebook }: EditorViewProps) {
     eyedropperTarget,
     setEyedropperTarget,
     applyEyedropperColor,
+    searchHighlight,
+    setSearchHighlight,
   } = useAppStore();
+
+  // Search hit: bring the mark into view, then fade it out after a few seconds
+  useEffect(() => {
+    if (!searchHighlight) return;
+    const raf = requestAnimationFrame(() => {
+      const frame = frameRefsMap.current.get(searchHighlight.pageId);
+      frame
+        ?.querySelector('.search-hit')
+        ?.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
+    });
+    const timer = window.setTimeout(() => setSearchHighlight(null), 4500);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.clearTimeout(timer);
+    };
+  }, [searchHighlight, setSearchHighlight]);
 
   // Escape cancels an armed eyedropper
   useEffect(() => {
@@ -1045,6 +1063,9 @@ export function EditorView({ notebook }: EditorViewProps) {
                   sPenButtonAction={settings.sPenButtonAction}
                   sPenOneShotArmed={sPenOneShotArmed}
                   eyedropperActive={!!eyedropperTarget && !readOnlyMode}
+                  searchHighlight={
+                    searchHighlight?.pageId === pg.pageId ? searchHighlight : null
+                  }
                   onPickColor={(color) => {
                     if (color) applyEyedropperColor(color);
                     else {

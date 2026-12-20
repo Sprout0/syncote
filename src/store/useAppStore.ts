@@ -47,6 +47,7 @@ import {
 import { clampZoom } from '../engine/zoomAnchor.ts';
 import { normalizeToolbarLayout } from '../engine/toolbarLayout.ts';
 import { pushRecentColor as pushRecentColorToList } from '../engine/colorSampling.ts';
+import type { SearchRect } from '../engine/pageSearch.ts';
 
 const PEN_KIND_LABELS: Record<PenKind, string> = {
   fountain: '만년필',
@@ -141,6 +142,12 @@ export interface RecropTarget {
   pageId: string;
   elementId: string;
   dataUrl: string;
+}
+
+export interface SearchHighlight {
+  pageId: string;
+  rects: SearchRect[];
+  key: number;
 }
 
 export interface AppState {
@@ -321,6 +328,9 @@ export interface AppState {
   eyedropperTarget: PenKind | null;
   setEyedropperTarget: (pen: PenKind | null) => void;
   applyEyedropperColor: (color: string) => void;
+  /** Search hit to mark on a page; `key` changes on every tap so the same hit re-flashes */
+  searchHighlight: SearchHighlight | null;
+  setSearchHighlight: (hit: Omit<SearchHighlight, 'key'> | null) => void;
   setToolbarLayout: (layout: ToolbarLayoutEntry[]) => void;
 
   calendarDrawerOpen: boolean;
@@ -907,6 +917,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       historyByPage: {},
       zoom: 1,
       linkReturnStack: [],
+      searchHighlight: null,
       pageDrawerOpen: false,
       calendarDrawerOpen: false,
       stickerDrawerOpen: false,
@@ -942,6 +953,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       pagesData: {},
       historyByPage: {},
       linkReturnStack: [],
+      searchHighlight: null,
       pageDrawerOpen: false,
       calendarDrawerOpen: false,
       stickerDrawerOpen: false,
@@ -1916,6 +1928,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     }));
   },
 
+  searchHighlight: null,
+  setSearchHighlight: (hit) =>
+    set({ searchHighlight: hit ? { ...hit, key: Date.now() + Math.random() } : null }),
   eyedropperTarget: null,
   setEyedropperTarget: (eyedropperTarget) => set({ eyedropperTarget }),
   applyEyedropperColor: (color) => {
