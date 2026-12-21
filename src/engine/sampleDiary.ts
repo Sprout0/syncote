@@ -9,8 +9,26 @@ import {
   type RGB,
 } from 'pdf-lib';
 import { drawKoreanVectorText } from './koreanHolidayGlyphs.ts';
+import {
+  DAY_MS,
+  DIARY_YEAR,
+  HEADER_H,
+  MEMO_PAGES,
+  buildDays,
+  buildWeeks,
+  dailyRects,
+  diaryFrame,
+  formatUtcDateKey,
+  sampleDiaryTrackerBlocks,
+  trackerPageRects,
+  weeklyRects,
+  type DiaryLayout,
+  type DiaryOrientation,
+  type SampleDiaryTrackerBlock,
+} from './sampleDiaryLayout.ts';
 
-export const DIARY_YEAR = 2027;
+export { DIARY_YEAR };
+export type { DiaryLayout, DiaryOrientation, SampleDiaryTrackerBlock };
 
 /**
  * Verified 2027 South Korean public & substitute holidays (우주항공청 2027년 월력요항 기준).
@@ -41,24 +59,6 @@ export const KOREAN_HOLIDAYS_2027: Record<string, string> = {
   '2027-12-25': '성탄절',
   '2027-12-27': '대체공휴일',
 };
-
-/** A habit / mood tracker block to put on a page when the diary is created (normalized box) */
-export interface SampleDiaryTrackerBlock {
-  pageNumber: number;
-  trackerType: 'today' | 'habit-week' | 'habit-month' | 'mood-month';
-  /** YYYY-MM for month blocks */
-  month?: string;
-  /** The day for 'today', any day of the week for 'habit-week' */
-  dateKey?: string;
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
-
-export type DiaryOrientation = 'landscape' | 'portrait';
-/** weekly: 53 weekly spreads · daily: one page per day (365) */
-export type DiaryLayout = 'weekly' | 'daily';
 
 export interface SampleDiaryOptions {
   /** landscape 1024×768 (tablet sideways) or portrait 768×1024 (phone, tablet upright) */
@@ -98,16 +98,9 @@ const MONTH_ABBR = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP
 const WEEKDAY_SUN_FIRST = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
 const WEEKDAY_MON_FIRST = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
 
-const DAY_MS = 86_400_000;
-const MEMO_PAGES = 6;
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
 const spaced = (s: string) => s.split('').join(' ');
-
-function formatUtcDateKey(ms: number): string {
-  const d = new Date(ms);
-  return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`;
-}
 
 function formatUtcMonthDay(ms: number): string {
   const d = new Date(ms);
@@ -124,17 +117,6 @@ function getUtcDaysInMonth(year: number, month1To12: number): number {
 
 function getUtcFirstDayOfMonth(year: number, month1To12: number): number {
   return new Date(Date.UTC(year, month1To12 - 1, 1)).getUTCDay();
-}
-
-/** Monday of every week that touches the year (2027: 53 weeks from 2026-12-28) */
-function buildWeeks(year: number): number[] {
-  const jan1Ms = Date.UTC(year, 0, 1);
-  const mondayOffset = (new Date(jan1Ms).getUTCDay() + 6) % 7;
-  const weeks: number[] = [];
-  for (let ms = jan1Ms - mondayOffset * DAY_MS; new Date(ms).getUTCFullYear() <= year; ms += 7 * DAY_MS) {
-    weeks.push(ms);
-  }
-  return weeks;
 }
 
 /** The month a week mostly belongs to (its Thursday), clamped to the diary year */
@@ -216,20 +198,11 @@ export async function generateSampleDiaryPdf(
   const fontRegular = await doc.embedFont(StandardFonts.Helvetica);
   const fontBold = await doc.embedFont(StandardFonts.HelveticaBold);
 
-  // 4:3 either way
-  const W = portrait ? 768 : 1024;
-  const H = portrait ? 1024 : 768;
+  const frame = diaryFrame(orientation);
+  const { W, H } = frame;
 
   // Frame: tab bar on top, white sheet below. All layout below uses top-left coordinates.
-  const M = 14;
-  const TAB_H = 32;
-  const SHEET_TOP = M + TAB_H;
-  const content = {
-    x: M + 20,
-    y: SHEET_TOP + 18,
-    w: W - 2 * (M + 20),
-    bottom: H - M - 18,
-  };
+  const { M, TAB_H, SHEET_TOP, content } = frame;
 
   // --- drawing helpers (top-left origin) ----------------------------------
   type TextOpts = {
@@ -311,24 +284,12 @@ export async function generateSampleDiaryPdf(
   }
   const weekMondays = buildWeeks(year);
   const weeklyPages = daily ? [] : weekMondays.map(() => add());
-  const dayKeys: string[] = [];
-  for (let ms = Date.UTC(year, 0, 1); new Date(ms).getUTCFullYear() === year; ms += DAY_MS) {
-    dayKeys.push(formatUtcDateKey(ms));
-  }
+  const dayKeys = buildDays(year);
   const dailyPages = daily ? dayKeys.map(() => add()) : [];
   const memoPages = Array.from({ length: MEMO_PAGES }, () => add());
 
   const allPages = doc.getPages();
   const pageNumber = (p: PDFPage) => allPages.indexOf(p) + 1;
-  const trackerBlocks: SampleDiaryTrackerBlock[] = [];
-  const placeBlock = (
-    page: PDFPage,
-    block: Omit<SampleDiaryTrackerBlock, 'pageNumber' | 'x' | 'y' | 'w' | 'h'>,
-    x: number,
-    y: number,
-    w: number,
-    h: number,
-  ) => trackerBlocks.push({ pageNumber: pageNumber(page), ...block, x: x / W, y: y / H, w: w / W, h: h / H });
 
   const weekIndexByDate: Record<string, number> = {};
   const dateMapByPdfPage: Record<string, number> = {};
@@ -404,7 +365,7 @@ export async function generateSampleDiaryPdf(
       right -= 6;
     }
     hline(page, x, x + w, y + 46, 0.8, C_BORDER);
-    return y + 60;
+    return y + HEADER_H;
   };
 
   // =========================================================================
@@ -619,26 +580,16 @@ export async function generateSampleDiaryPdf(
     if (mIdx > 0) nav.push({ label: `<  ${MONTH_ABBR[mIdx - 1]}`, target: trackerPages[mIdx - 1] });
     nav.push({ label: 'CALENDAR', target: monthlyPages[mIdx] });
     if (mIdx < 11) nav.push({ label: `${MONTH_ABBR[mIdx + 1]}  >`, target: trackerPages[mIdx + 1] });
-    const bodyTop = drawHeader(page, {
+    drawHeader(page, {
       big: pad2(month),
       title: 'HABIT & MOOD',
       caption: `${MONTH_FULL[mIdx]}  ${year}`,
       nav,
     });
-    const monthKey = `${year}-${pad2(month)}`;
-    const gap = 14;
-    const { x, w, bottom } = content;
-    // Top: mood calendar (left) + goals / review (right). Bottom: habit table.
-    const habitH = Math.round((bottom - bodyTop) * (portrait ? 0.3 : 0.38));
-    const topH = bottom - bodyTop - habitH - gap;
-    const moodW = Math.round(w * (portrait ? 0.56 : 0.47));
-    placeBlock(page, { trackerType: 'mood-month', month: monthKey }, x, bodyTop, moodW, topH);
-    const sideX = x + moodW + gap;
-    const sideW = w - moodW - gap;
-    const boxH = (topH - gap) / 2;
-    linedBox(page, 'GOALS', sideX, bodyTop, sideW, boxH);
-    linedBox(page, 'REVIEW', sideX, bodyTop + boxH + gap, sideW, boxH);
-    placeBlock(page, { trackerType: 'habit-month', month: monthKey }, x, bottom - habitH, w, habitH);
+    // Mood calendar and habit table are tracker blocks (see sampleDiaryLayout); goals / review are paper
+    const { goals, review } = trackerPageRects(frame);
+    linedBox(page, 'GOALS', goals.x, goals.y, goals.w, goals.h);
+    linedBox(page, 'REVIEW', review.x, review.y, review.w, review.h);
   });
 
   // =========================================================================
@@ -652,32 +603,18 @@ export async function generateSampleDiaryPdf(
     if (weekIdx > 0) nav.push({ label: '<  PREV', target: weeklyPages[weekIdx - 1] });
     if (weekIdx < weeklyPages.length - 1) nav.push({ label: 'NEXT  >', target: weeklyPages[weekIdx + 1] });
     const sundayMs = mondayMs + 6 * DAY_MS;
-    const bodyTop = drawHeader(page, {
+    drawHeader(page, {
       big: pad2(weekIdx + 1),
       title: 'WEEK',
       caption: `${formatUtcMonthDay(mondayMs)} - ${formatUtcMonthDay(sundayMs)}  ·  ${year}`,
       nav,
     });
 
-    const cols = portrait ? 2 : 4;
-    const rows = 8 / cols;
-    const gapX = 14;
-    const gapY = 14;
-    const cardW = (content.w - (cols - 1) * gapX) / cols;
-    const cardH = (content.bottom - bodyTop - (rows - 1) * gapY) / rows;
-    const slot = (i: number) => ({
-      x: content.x + (i % cols) * (cardW + gapX),
-      y: bodyTop + Math.floor(i / cols) * (cardH + gapY),
-    });
+    const { cardW, cardH, slot, listW, listBottom } = weeklyRects(frame);
 
-    // Slot 0: checklist + this week's habit & mood block
-    // (stacked in a tall card, side by side in a wide one)
+    // Slot 0: checklist; this week's habit & mood block goes in the rest of the card
     {
       const { x, y } = slot(0);
-      const wide = cardW > cardH * 1.3;
-      const listW = wide ? Math.round(cardW * 0.44) : cardW;
-      const blockH = wide ? cardH - 8 : Math.round(cardH * 0.52);
-      const listBottom = wide ? y + cardH - 8 : y + cardH - blockH - 6;
       rect(page, x, y, cardW, cardH, C_SOFT, C_BORDER, 0.85);
       text(page, spaced('CHECKLIST'), x + listW / 2, y + 24, { size: 11, bold: true, align: 'center' });
       hline(page, x + 12, x + listW - 12, y + 36, 0.75, C_BORDER);
@@ -686,9 +623,6 @@ export async function generateSampleDiaryPdf(
         rect(page, x + 14, ly - 10.5, 9, 9, C_PAPER, C_MUTED, 0.85);
         hline(page, x + 29, x + listW - 14, ly, 0.55, C_BORDER);
       }
-      const week = { trackerType: 'habit-week' as const, dateKey: formatUtcDateKey(mondayMs) };
-      if (wide) placeBlock(page, week, x + listW, y + 4, cardW - listW - 4, blockH);
-      else placeBlock(page, week, x + 4, y + cardH - blockH - 4, cardW - 8, blockH);
     }
 
     // Slots 1..7: Mon..Sun
@@ -741,7 +675,7 @@ export async function generateSampleDiaryPdf(
     const nav: NavItem[] = [{ label: `${MONTH_ABBR[mIdx]}  CALENDAR`, target: monthlyPages[mIdx] }];
     if (i > 0) nav.push({ label: '<  PREV', target: dailyPages[i - 1] });
     if (i < dailyPages.length - 1) nav.push({ label: 'NEXT  >', target: dailyPages[i + 1] });
-    const bodyTop = drawHeader(page, {
+    drawHeader(page, {
       big: pad2(d.getUTCDate()),
       title: WEEKDAY_FULL[dow],
       caption: `${MONTH_FULL[mIdx]}  ${year}`,
@@ -749,22 +683,10 @@ export async function generateSampleDiaryPdf(
       color: dayColor(dow, Boolean(holiday)),
       holiday,
     });
-    const { x, w, bottom } = content;
-    const gap = 14;
-    const bodyH = bottom - bodyTop;
-    if (portrait) {
-      const topH = Math.round(bodyH * 0.34);
-      const half = (w - gap) / 2;
-      placeBlock(page, { trackerType: 'today', dateKey }, x, bodyTop, half, topH);
-      checkBox(page, 'TO DO', x + half + gap, bodyTop, half, topH);
-      linedBox(page, 'NOTES', x, bodyTop + topH + gap, w, bodyH - topH - gap);
-    } else {
-      const leftW = Math.round(w * 0.36);
-      const todayH = Math.round(bodyH * 0.46);
-      placeBlock(page, { trackerType: 'today', dateKey }, x, bodyTop, leftW, todayH);
-      checkBox(page, 'TO DO', x, bodyTop + todayH + gap, leftW, bodyH - todayH - gap);
-      linedBox(page, 'NOTES', x + leftW + gap, bodyTop, w - leftW - gap, bodyH);
-    }
+    // Today's mood & habits is a tracker block (see sampleDiaryLayout)
+    const { todo, notes } = dailyRects(frame);
+    checkBox(page, 'TO DO', todo.x, todo.y, todo.w, todo.h);
+    linedBox(page, 'NOTES', notes.x, notes.y, notes.w, notes.h);
   });
 
   // =========================================================================
@@ -789,7 +711,7 @@ export async function generateSampleDiaryPdf(
     dailyPageNumber: dateMapByPdfPage[formatLocalDateKey(referenceDate)] ?? 1,
     dateMapByPdfPage,
     pageCount: doc.getPageCount(),
-    trackerBlocks,
+    trackerBlocks: sampleDiaryTrackerBlocks(orientation, layout, year),
     orientation,
     layout,
   };

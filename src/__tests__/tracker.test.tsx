@@ -28,6 +28,7 @@ import {
   SYNCOTE_SCHEMA_VERSION,
   type NotebookMeta,
   type NotebookTracker,
+  type PageRef,
   type TrackerElement,
   type TrackerHabit,
 } from '../types/schema.ts';
@@ -482,5 +483,84 @@ describe('tracker in previews, export and calendar', () => {
         drawTrackerBlock(ctx, { ...base, trackerType: 'mood-month' }, meta, 'p1', 300, 220);
     expect(calls).toContain('2026년 12월 기분');
     expect(calls).toContain('🙂');
+  });
+});
+
+describe('default diary blocks are worked out, not stored', () => {
+  const template = { kind: 'sample-diary', year: 2027, orientation: 'landscape', layout: 'weekly' } as const;
+  const pdfPage = (pageId: string, n: number): PageRef => ({
+    pageId,
+    sourceType: 'pdf' as const,
+    pdfPageNumber: n,
+    widthPt: 1024,
+    heightPt: 768,
+    rotation: 0,
+  });
+  const diary = () =>
+    nb({
+      id: 'nb_tpl',
+      hasSourcePdf: true,
+      diaryTemplate: template,
+      // 1 = cover, 5 = January habits & mood, 28 = first week, 2 = year page (no blocks)
+      pages: [pdfPage('pc', 1), pdfPage('py', 2), pdfPage('pjan', 5), pdfPage('pw1', 28)],
+    });
+
+  beforeEach(async () => {
+    await db.notebooks.clear();
+    await db.pages.clear();
+  });
+
+  it('matches the blocks drawn in the PDF, with ids that are the same on every device', async () => {
+    const { templateElementsForPage } = await import('../engine/sampleDiaryLayout.ts');
+    const { generateSampleDiaryPdf } = await import('../engine/sampleDiary.ts');
+    const { trackerBlocks } = await generateSampleDiaryPdf(new Date('2027-02-07T12:00:00Z'));
+    const jan = templateElementsForPage(template, pdfPage('pjan', 5));
+    expect(jan.map((e) => [e.id, e.trackerType, e.month])).toEqual([
+      ['tpl_pjan_0', 'mood-month', '2027-01'],
+      ['tpl_pjan_1', 'habit-month', '2027-01'],
+    ]);
+    const fromPdf = trackerBlocks.filter((b) => b.pageNumber === 5);
+    expect(jan.map((e) => [e.x, e.y, e.w, e.h])).toEqual(fromPdf.map((b) => [b.x, b.y, b.w, b.h]));
+    expect(templateElementsForPage(template, pdfPage('pw1', 28))[0]).toMatchObject({
+      trackerType: 'habit-week',
+      dateKey: '2026-12-28',
+    });
+    expect(templateElementsForPage(template, pdfPage('py', 2))).toEqual([]);
+    expect(
+      templateElementsForPage(template, { pageId: 't', sourceType: 'template', template: 'blank', widthPt: 1, heightPt: 1, rotation: 0 }),
+    ).toEqual([]);
+  });
+
+  it('shows the blocks on pages never saved, and keeps saved pages as they are', async () => {
+    const { loadNotebookPages } = await import('../db/storage.ts');
+    await db.notebooks.put(diary());
+    // The first week was edited (its block deleted, a stroke drawn): stays like that
+    await db.pages.put({
+      schemaVersion: SYNCOTE_SCHEMA_VERSION,
+      pageId: 'pw1',
+      notebookId: 'nb_tpl',
+      revision: 3,
+      updatedAt: 5,
+      strokes: [],
+      elements: [],
+      deletedIds: { tpl_pw1_0: 5 },
+    });
+    const pages = await loadNotebookPages('nb_tpl');
+    expect([...pages.keys()].sort()).toEqual(['pjan', 'pw1']);
+    expect(pages.get('pjan')).toMatchObject({ revision: 0, updatedAt: 0, strokes: [] });
+    expect(pages.get('pjan')!.elements).toHaveLength(2);
+    expect(pages.get('pw1')!.elements).toEqual([]);
+    // Nothing is written for the unsaved pages
+    expect(await db.pages.count()).toBe(1);
+    // A notebook that is not the default diary gets nothing extra
+    await db.notebooks.put({ ...diary(), id: 'nb_plain', diaryTemplate: undefined });
+    expect((await loadNotebookPages('nb_plain')).size).toBe(0);
+  });
+
+  it('keeps the diary kind when notebook info from two devices is merged', () => {
+    const withT = diary();
+    const without = { ...diary(), diaryTemplate: undefined, updatedAt: 99 };
+    expect(mergeNotebookMeta(without, withT, {}).diaryTemplate).toEqual(template);
+    expect(mergeNotebookMeta(withT, without, {}).diaryTemplate).toEqual(template);
   });
 });

@@ -61,6 +61,8 @@ export interface NotebookMeta {
   trashedAt?: number | null;
   /** Habit & mood tracker of this notebook (diary) */
   tracker?: NotebookTracker;
+  /** Made from the built-in default diary: its tracker blocks are worked out per page, not stored */
+  diaryTemplate?: DiaryTemplate;
   createdAt: number;
   updatedAt: number;
 }
@@ -215,6 +217,13 @@ export interface LinkAreaElement extends ElementLayerOptions {
 }
 
 /** Habit / mood block on a page; its data lives in the notebook's tracker */
+export interface DiaryTemplate {
+  kind: 'sample-diary';
+  year: number;
+  orientation: 'landscape' | 'portrait';
+  layout: 'weekly' | 'daily';
+}
+
 export interface TrackerElement extends ElementLayerOptions {
   id: string;
   kind: 'tracker';

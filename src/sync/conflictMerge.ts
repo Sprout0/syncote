@@ -120,6 +120,9 @@ export function mergeNotebookMeta(
   return {
     ...primary,
     ...(tracker ? { tracker } : {}),
+    ...(primary.diaryTemplate || secondary.diaryTemplate
+      ? { diaryTemplate: primary.diaryTemplate ?? secondary.diaryTemplate }
+      : {}),
     pages: mergedPages,
     dateMap,
     lastOpenedPageId,
