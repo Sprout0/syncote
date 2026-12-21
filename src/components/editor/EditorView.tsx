@@ -464,9 +464,8 @@ export function EditorView({ notebook }: EditorViewProps) {
       coverPendingRef.current = null;
       coverBaseKeyRef.current = coverKey;
       void renderPageThumbnail(coverPage, coverData, pdfDoc, 320, notebook)
-        .then((url) => {
-          if (url) void useAppStore.getState().setNotebookThumbnail(notebookId, url);
-        })
+        // The cover is only a preview: a failed save must not surface as an error
+        .then((url) => (url ? useAppStore.getState().setNotebookThumbnail(notebookId, url) : undefined))
         .catch(() => undefined);
     };
     coverPendingRef.current = run;

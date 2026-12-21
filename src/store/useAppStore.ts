@@ -539,7 +539,14 @@ async function persistTracker(
   set((s) => ({
     notebooks: s.notebooks.map((n) => (n.id === notebookId ? { ...n, tracker } : n)),
   }));
-  const updated = await updateNotebookMeta(notebookId, { tracker: getTrackerFrom(get, notebookId) });
+  // Called without await from taps: a failed write is reported, never left unhandled.
+  // The in-memory record stays and goes out with the next save (it writes the whole tracker).
+  const updated = await updateNotebookMeta(notebookId, { tracker: getTrackerFrom(get, notebookId) }).catch(
+    () => {
+      get().showToast('트래커 기록을 저장하지 못했습니다.');
+      return null;
+    },
+  );
   if (updated) {
     // Keep the in-memory notebook (it may already hold a newer tap); only take the save time
     set((s) => ({
