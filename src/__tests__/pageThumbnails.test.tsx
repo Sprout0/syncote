@@ -1,3 +1,4 @@
+import 'fake-indexeddb/auto';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -250,5 +251,45 @@ describe('page preview grid', () => {
     expect(container.querySelector('.thumb-drag-ghost')).toBeNull();
     expect(onMove).not.toHaveBeenCalled();
     expect(onJump).not.toHaveBeenCalled();
+  });
+
+  it('closing the drawer mid-press leaves no timer behind', () => {
+    render();
+    pointer(cell(0), 'pointerdown', 10, 10);
+    expect(vi.getTimerCount()).toBeGreaterThan(0);
+    act(() => root.unmount());
+    expect(vi.getTimerCount()).toBe(0);
+    root = createRoot(container);
+  });
+});
+
+describe('library cover update', () => {
+  it('saves the cover without undoing a newer in-memory change', async () => {
+    const { db } = await import('../db/storage.ts');
+    const { useAppStore } = await import('../store/useAppStore.ts');
+    const nb = {
+      schemaVersion: SYNCOTE_SCHEMA_VERSION,
+      id: 'nb_cover',
+      title: '저장된 제목',
+      folderId: null,
+      tags: [],
+      favorite: false,
+      isPrimaryDiary: false,
+      coverColor: '#333333',
+      viewMode: 'single',
+      hasSourcePdf: false,
+      pages: [],
+      dateMap: {},
+      createdAt: 1,
+      updatedAt: 1,
+    } as NotebookMeta;
+    await db.notebooks.put(nb);
+    // In memory a newer edit is already showing (its own save is still on the way)
+    useAppStore.setState({ notebooks: [{ ...nb, title: '방금 바꾼 제목' }] });
+    await useAppStore.getState().setNotebookThumbnail('nb_cover', 'data:image/jpeg;base64,AAAA');
+    const mem = useAppStore.getState().notebooks[0];
+    expect(mem.thumbnailDataUrl).toBe('data:image/jpeg;base64,AAAA');
+    expect(mem.title).toBe('방금 바꾼 제목');
+    expect((await db.notebooks.get('nb_cover'))?.thumbnailDataUrl).toBe('data:image/jpeg;base64,AAAA');
   });
 });

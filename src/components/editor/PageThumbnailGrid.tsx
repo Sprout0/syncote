@@ -155,7 +155,18 @@ export function PageThumbnailGrid({
     return () => el.removeEventListener('touchmove', onTouchMove);
   }, []);
 
-  useEffect(() => () => clearThumbnailQueue(), []);
+  useEffect(
+    () => () => {
+      clearThumbnailQueue();
+      // Drawer closed mid-press or mid-drag: stop the long-press timer and auto-scroll
+      const p = pressRef.current;
+      if (p?.timer) clearTimeout(p.timer);
+      pressRef.current = null;
+      if (autoScrollRef.current !== null) cancelAnimationFrame(autoScrollRef.current);
+      autoScrollRef.current = null;
+    },
+    [],
+  );
 
   const stopAutoScroll = () => {
     if (autoScrollRef.current !== null) cancelAnimationFrame(autoScrollRef.current);

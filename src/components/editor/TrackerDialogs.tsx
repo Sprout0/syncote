@@ -233,6 +233,7 @@ export function HabitManagerDialog({ notebook, onClose }: { notebook: NotebookMe
                 onBlur={(e) => {
                   const v = e.target.value.trim();
                   if (v && v !== h.name) patch(h.id, { name: v });
+                  else e.target.value = h.name; // empty: keep the old name
                 }}
                 onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
               />

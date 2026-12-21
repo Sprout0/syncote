@@ -197,6 +197,19 @@ describe('tracker blocks and dialogs', () => {
     expect(getMood(getTracker(current()), '2026-12-21')).toBeNull();
   });
 
+  it('a tick does not undo other in-memory changes still being saved', async () => {
+    useAppStore.setState({ notebooks: [{ ...current(), title: '방금 바꾼 제목' }] });
+    renderBlock(today);
+    await click(host.querySelector('.tracker-check'));
+    // wait until the save has landed in the database
+    for (let i = 0; i < 50 && !isHabitDone(getTracker(await db.notebooks.get('nb_t')), '2026-12-21', 'h1'); i += 1) {
+      await act(() => new Promise((r) => setTimeout(r, 10)));
+    }
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(current().title).toBe('방금 바꾼 제목');
+    expect(isHabitDone(getTracker(current()), '2026-12-21', 'h1')).toBe(true);
+  });
+
   it('does nothing in read-only mode', async () => {
     renderBlock(today, true);
     await click(host.querySelector('.tracker-check'));
