@@ -1169,8 +1169,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!nb || nb.thumbnailDataUrl === dataUrl) return;
     const updated = await updateNotebookMeta(notebookId, { thumbnailDataUrl: dataUrl });
     if (updated) {
+      // Only this field: a newer in-memory change (still being saved) must not be overwritten
       set((s) => ({
-        notebooks: s.notebooks.map((n) => (n.id === notebookId ? updated : n)),
+        notebooks: s.notebooks.map((n) =>
+          n.id === notebookId ? { ...n, thumbnailDataUrl: dataUrl, updatedAt: updated.updatedAt } : n,
+        ),
       }));
       scheduleAutoSync();
     }
