@@ -157,6 +157,26 @@ export function resolveTrackerMonth(
   return el.month ?? mappedDateForPage(nb, pageId)?.slice(0, 7) ?? toDateKey(today).slice(0, 7);
 }
 
+/** Monday → Sunday of the week containing `dateKey` */
+export function daysOfWeek(dateKey: string): string[] {
+  const d = new Date(`${dateKey}T12:00:00`);
+  d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+  return Array.from({ length: 7 }, (_, i) => {
+    const day = new Date(d);
+    day.setDate(d.getDate() + i);
+    return toDateKey(day);
+  });
+}
+
+export function resolveTrackerWeek(
+  el: Pick<TrackerElement, 'dateKey'>,
+  nb: Pick<NotebookMeta, 'dateMap'>,
+  pageId: string,
+  today: Date = new Date(),
+): string[] {
+  return daysOfWeek(resolveTrackerDate(el, nb, pageId) ?? toDateKey(today));
+}
+
 export function daysOfMonth(month: string): string[] {
   const [y, m] = month.split('-').map(Number);
   if (!y || !m) return [];
@@ -240,3 +260,14 @@ export function calendarMoods(
   }
   return out;
 }
+
+/** "12월 14일 – 20일" (or "12월 28일 – 1월 3일" across months) */
+export function formatTrackerWeek(days: string[]): string {
+  const [a, b] = [days[0], days[days.length - 1]];
+  const ma = Number(a.slice(5, 7));
+  const mb = Number(b.slice(5, 7));
+  return `${ma}월 ${Number(a.slice(8))}일 – ${mb === ma ? '' : `${mb}월 `}${Number(b.slice(8))}일`;
+}
+
+/** 월 … 일 */
+export const TRACKER_WEEKDAYS_MON_FIRST = ['월', '화', '수', '목', '금', '토', '일'];

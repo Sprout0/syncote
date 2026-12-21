@@ -7,6 +7,7 @@ import {
   type NotebookMeta,
   type PageData,
   type PageElement,
+  type TrackerElement,
   type PageRef,
   type PaperTemplate,
   type SPenButtonAction,
@@ -762,12 +763,12 @@ export async function createSampleDiaryNotebook(
 ): Promise<NotebookMeta> {
   const today = new Date();
   const { generateSampleDiaryPdf } = await import('../engine/sampleDiary.ts');
-  const { pdfBytes, dateMapByPdfPage } = await generateSampleDiaryPdf(today);
+  const { pdfBytes, dateMapByPdfPage, trackerBlocks } = await generateSampleDiaryPdf(today);
   const copy = new Uint8Array(pdfBytes.byteLength);
   copy.set(pdfBytes);
   const blob = new Blob([copy], { type: 'application/pdf' });
 
-  return importPdfNotebook({
+  const notebook = await importPdfNotebook({
     fileName: '2027 기본 다이어리.pdf',
     blob,
     folderId,
@@ -777,6 +778,32 @@ export async function createSampleDiaryNotebook(
     dateMapByPdfPage,
     markPrimaryIfNone: true,
   });
+
+  // Habit & mood blocks that come with the diary (monthly tracker pages, weekly spreads)
+  const now = Date.now();
+  const byPage = new Map<string, PageElement[]>();
+  for (const b of trackerBlocks) {
+    const pageId = notebook.pages.find((p) => p.pdfPageNumber === b.pageNumber)?.pageId;
+    if (!pageId) continue;
+    const el: TrackerElement = {
+      id: createId('el'),
+      kind: 'tracker',
+      trackerType: b.trackerType,
+      ...(b.month ? { month: b.month } : {}),
+      ...(b.dateKey ? { dateKey: b.dateKey } : {}),
+      x: b.x,
+      y: b.y,
+      w: b.w,
+      h: b.h,
+      rotation: 0,
+      updatedAt: now,
+    };
+    byPage.set(pageId, [...(byPage.get(pageId) ?? []), el]);
+  }
+  for (const [pageId, elements] of byPage) {
+    await savePageData(notebook.id, pageId, [], elements);
+  }
+  return notebook;
 }
 
 export async function loadNotebookPages(notebookId: string): Promise<Map<string, PageData>> {

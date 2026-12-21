@@ -5,10 +5,12 @@ import {
   MOOD_LABELS,
   MOOD_LEVELS,
   TRACKER_WEEKDAYS,
+  TRACKER_WEEKDAYS_MON_FIRST,
   activeHabits,
   daysOfMonth,
   formatTrackerDate,
   formatTrackerMonth,
+  formatTrackerWeek,
   getMood,
   getTracker,
   habitKey,
@@ -19,6 +21,7 @@ import {
   monthCompletion,
   resolveTrackerDate,
   resolveTrackerMonth,
+  resolveTrackerWeek,
 } from '../../engine/tracker.ts';
 import { useAppStore } from '../../store/useAppStore.ts';
 import type { MoodLevel, NotebookMeta, TrackerElement } from '../../types/schema.ts';
@@ -61,6 +64,104 @@ export function TrackerBlock({ el, pageId, notebook, widthPx, readOnly, onSetDat
       <Plus size="1em" /> 습관 추가
     </button>
   );
+
+  const moodPicker = pickingDate && !readOnly && (
+    <div className="mm-picker" onPointerDown={stop}>
+      <span className="mm-picker-date">{formatTrackerDate(pickingDate)}</span>
+      {[...MOOD_LEVELS].reverse().map((lv) => (
+        <button
+          key={lv}
+          type="button"
+          className="tracker-hit tracker-mood"
+          aria-label={`기분 ${MOOD_LABELS[lv]}`}
+          onClick={() => {
+            setEntry(moodKey(pickingDate), lv);
+            setPickingDate(null);
+          }}
+        >
+          {MOOD_EMOJI[lv]}
+        </button>
+      ))}
+      <button
+        type="button"
+        className="tracker-hit mm-picker-clear"
+        aria-label="기분 지우기"
+        onClick={() => {
+          setEntry(moodKey(pickingDate), 0);
+          setPickingDate(null);
+        }}
+      >
+        지우기
+      </button>
+      <button
+        type="button"
+        className="tracker-hit mm-picker-close"
+        aria-label="닫기"
+        onClick={() => setPickingDate(null)}
+      >
+        <X size="1em" />
+      </button>
+    </div>
+  );
+
+  if (el.trackerType === 'habit-week') {
+    const days = resolveTrackerWeek(el, notebook, pageId);
+    const fontPx = Math.max(8, Math.min(15, widthPx / 17));
+    return (
+      <div className="tracker-block tracker-habit-week" style={{ fontSize: fontPx }}>
+        <div className="tracker-head">{formatTrackerWeek(days)}</div>
+        <div className="hm-grid hw-grid" style={{ gridTemplateColumns: 'minmax(2.5em, 5em) repeat(7, minmax(0, 1fr))' }}>
+          <span />
+          {days.map((d, i) => (
+            <span key={d} className={`hm-day ${i === 6 ? 'is-sun' : i === 5 ? 'is-sat' : ''}`}>
+              {TRACKER_WEEKDAYS_MON_FIRST[i]}
+            </span>
+          ))}
+          <span className="hm-name">기분</span>
+          {days.map((d) => {
+            const mood = getMood(tracker, d);
+            return (
+              <button
+                key={`mood-${d}`}
+                type="button"
+                className={`tracker-hit hw-mood ${mood ? 'has-mood' : ''}`}
+                style={mood ? { background: moodColor(tracker, mood) } : undefined}
+                aria-label={`${Number(d.slice(5, 7))}월 ${Number(d.slice(8))}일 기분 ${mood ? MOOD_LABELS[mood] : '없음'}`}
+                disabled={readOnly}
+                onPointerDown={stop}
+                onClick={() => setPickingDate(d)}
+              >
+                {mood ? MOOD_EMOJI[mood] : ''}
+              </button>
+            );
+          })}
+          {habits.map((h) => [
+            <span key={`${h.id}-n`} className="hm-name" style={{ color: h.color }}>
+              {h.name}
+            </span>,
+            ...days.map((d) => {
+              const done = isHabitDone(tracker, d, h.id);
+              return (
+                <button
+                  key={`${h.id}-${d}`}
+                  type="button"
+                  className={`tracker-hit hm-cell ${done ? 'is-done' : ''}`}
+                  style={done ? { background: h.color } : undefined}
+                  aria-label={`${h.name} ${Number(d.slice(5, 7))}월 ${Number(d.slice(8))}일 ${done ? '완료' : '미완료'}`}
+                  aria-pressed={done}
+                  disabled={readOnly}
+                  onPointerDown={stop}
+                  onClick={() => toggleHabit(d, h.id)}
+                />
+              );
+            }),
+          ])}
+        </div>
+        {habits.length === 0 && addHabitButton}
+        {moodPicker}
+      </div>
+    );
+  }
 
   if (el.trackerType === 'today') {
     const dateKey = resolveTrackerDate(el, notebook, pageId);
@@ -231,44 +332,7 @@ export function TrackerBlock({ el, pageId, notebook, widthPx, readOnly, onSetDat
           );
         })}
       </div>
-      {pickingDate && !readOnly && (
-        <div className="mm-picker" onPointerDown={stop}>
-          <span className="mm-picker-date">{formatTrackerDate(pickingDate)}</span>
-          {[...MOOD_LEVELS].reverse().map((lv) => (
-            <button
-              key={lv}
-              type="button"
-              className="tracker-hit tracker-mood"
-              aria-label={`기분 ${MOOD_LABELS[lv]}`}
-              onClick={() => {
-                setEntry(moodKey(pickingDate), lv);
-                setPickingDate(null);
-              }}
-            >
-              {MOOD_EMOJI[lv]}
-            </button>
-          ))}
-          <button
-            type="button"
-            className="tracker-hit mm-picker-clear"
-            aria-label="기분 지우기"
-            onClick={() => {
-              setEntry(moodKey(pickingDate), 0);
-              setPickingDate(null);
-            }}
-          >
-            지우기
-          </button>
-          <button
-            type="button"
-            className="tracker-hit mm-picker-close"
-            aria-label="닫기"
-            onClick={() => setPickingDate(null)}
-          >
-            <X size="1em" />
-          </button>
-        </div>
-      )}
+      {moodPicker}
     </div>
   );
 }

@@ -223,8 +223,8 @@ export interface TrackerElement extends ElementLayerOptions {
   w: number;
   h: number;
   rotation: number;
-  trackerType: 'today' | 'habit-month' | 'mood-month';
-  /** Fixed day for a 'today' block; otherwise the diary date mapped to the page */
+  trackerType: 'today' | 'habit-week' | 'habit-month' | 'mood-month';
+  /** Fixed day for a 'today' block (any day of the week for 'habit-week'); otherwise the diary date mapped to the page */
   dateKey?: string;
   /** Fixed month (YYYY-MM) for month blocks; otherwise the page's mapped date's month */
   month?: string;

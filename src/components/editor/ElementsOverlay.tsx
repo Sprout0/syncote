@@ -936,7 +936,7 @@ export function ElementsOverlay({
                     >
                       <ListTodo size={13} /> 습관
                     </button>
-                    {el.trackerType === 'today' ? (
+                    {el.trackerType === 'today' || el.trackerType === 'habit-week' ? (
                       <input
                         type="date"
                         className="el-bar-select"

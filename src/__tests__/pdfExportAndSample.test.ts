@@ -40,7 +40,7 @@ function countPageLinks(page: ReturnType<PDFDocument['getPages']>[number]): numb
 }
 
 describe('sampleDiary & pdfExport', () => {
-  it('generates the 74-page 2027 landscape diary with full 365-day dateMap, Korean holidays, and hyperlinks', async () => {
+  it('generates the 86-page 2027 landscape diary with full 365-day dateMap, Korean holidays, and hyperlinks', async () => {
     const {
       pdfBytes,
       dailyPageNumber,
@@ -48,15 +48,15 @@ describe('sampleDiary & pdfExport', () => {
       pageCount,
     } = await generateSampleDiaryPdf(new Date('2027-02-07T12:00:00Z'));
 
-    expect(pageCount).toBe(74);
-    expect(dailyPageNumber).toBe(21);
+    expect(pageCount).toBe(86);
+    expect(dailyPageNumber).toBe(33);
     expect(pdfBytes.byteLength).toBeGreaterThan(50_000);
     expect(pdfBytes.byteLength).toBeLessThan(1_500_000);
 
-    // Every 2027 day maps into weekly pages 16..68
-    expect(dateMapByPdfPage['2027-01-01']).toBe(16);
-    expect(dateMapByPdfPage['2027-02-07']).toBe(21);
-    expect(dateMapByPdfPage['2027-12-31']).toBe(68);
+    // Every 2027 day maps into weekly pages 28..80 (after 3 intro pages + 12 × calendar & habit pages)
+    expect(dateMapByPdfPage['2027-01-01']).toBe(28);
+    expect(dateMapByPdfPage['2027-02-07']).toBe(33);
+    expect(dateMapByPdfPage['2027-12-31']).toBe(80);
     expect(Object.keys(KOREAN_HOLIDAYS_2027)).toHaveLength(24);
 
     let covered2027Days = 0;
@@ -64,15 +64,15 @@ describe('sampleDiary & pdfExport', () => {
     while (cursor.getUTCFullYear() === 2027) {
       const key = `${cursor.getUTCFullYear()}-${String(cursor.getUTCMonth() + 1).padStart(2, '0')}-${String(cursor.getUTCDate()).padStart(2, '0')}`;
       const mapped = dateMapByPdfPage[key];
-      expect(mapped).toBeGreaterThanOrEqual(16);
-      expect(mapped).toBeLessThanOrEqual(68);
+      expect(mapped).toBeGreaterThanOrEqual(28);
+      expect(mapped).toBeLessThanOrEqual(80);
       covered2027Days += 1;
       cursor.setUTCDate(cursor.getUTCDate() + 1);
     }
     expect(covered2027Days).toBe(365);
 
     const loaded = await PDFDocument.load(pdfBytes);
-    expect(loaded.getPageCount()).toBe(74);
+    expect(loaded.getPageCount()).toBe(86);
 
     const pages = loaded.getPages();
     pages.forEach((p, idx) => {
@@ -87,24 +87,27 @@ describe('sampleDiary & pdfExport', () => {
       } else if (idx === 1) {
         // Key dates: 14 tabs + yearly button + 12 month headers + 365 date cells
         expect(links).toBe(14 + 1 + 12 + 365);
-      } else if (idx >= 3 && idx <= 14) {
-        // Monthly pages: 14 tabs + week strip + every date number
-        expect(links).toBeGreaterThanOrEqual(14 + 5 + 28);
-      } else if (idx >= 15 && idx <= 67) {
+      } else if (idx >= 3 && idx <= 26 && idx % 2 === 1) {
+        // Monthly calendars: 14 tabs + week strip + every date number + habit page button
+        expect(links).toBeGreaterThanOrEqual(14 + 5 + 28 + 1);
+      } else if (idx >= 3 && idx <= 26) {
+        // Monthly habit & mood pages: 14 tabs + calendar button + prev/next
+        expect(links).toBeGreaterThanOrEqual(14 + 2);
+      } else if (idx >= 27 && idx <= 79) {
         // Weekly pages: 14 tabs + month button + prev/next + day headers
         expect(links).toBeGreaterThanOrEqual(14 + 1 + 1 + 3);
       }
     });
 
-    // February: the "7" (Sunday, 설날) jumps to the week of Feb 1–7 (page 21)
-    const febLinks = pageLinkTargets(loaded, 4);
-    const toWeek21 = febLinks.filter((l) => l.target === 21);
-    expect(toWeek21.length).toBeGreaterThanOrEqual(8); // week strip + Feb 1..7
+    // February calendar (page 6): the "7" (Sunday, 설날) jumps to the week of Feb 1–7 (page 33)
+    const febLinks = pageLinkTargets(loaded, 5);
+    expect(febLinks.filter((l) => l.target === 33).length).toBeGreaterThanOrEqual(8); // week strip + Feb 1..7
+    expect(febLinks.some((l) => l.target === 7)).toBe(true); // its habit & mood page
     // Weekly page of Jan 25–31 links Jan days to January; the week of Feb 1 links to February
-    expect(pageLinkTargets(loaded, 19).some((l) => l.target === 4)).toBe(true);
-    expect(pageLinkTargets(loaded, 20).some((l) => l.target === 5)).toBe(true);
+    expect(pageLinkTargets(loaded, 31).some((l) => l.target === 4)).toBe(true);
+    expect(pageLinkTargets(loaded, 32).some((l) => l.target === 6)).toBe(true);
     // Six memo pages, each with 1..6 buttons
-    expect(pageLinkTargets(loaded, 73).filter((l) => l.target >= 69).length).toBeGreaterThanOrEqual(6);
+    expect(pageLinkTargets(loaded, 85).filter((l) => l.target >= 81).length).toBeGreaterThanOrEqual(6);
 
     // Outside 2027 falls back cleanly to cover page 1
     const fallback = await generateSampleDiaryPdf(new Date('2026-12-10T12:00:00Z'));

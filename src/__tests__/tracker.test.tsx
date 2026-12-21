@@ -203,6 +203,17 @@ describe('tracker blocks and dialogs', () => {
     expect(Object.keys(getTracker(current()).entries)).toHaveLength(0);
   });
 
+  it('ticks a habit and sets a mood in the weekly block', async () => {
+    renderBlock({ ...today, trackerType: 'habit-week', dateKey: '2026-12-16' });
+    expect(host.querySelector('.tracker-head')?.textContent).toBe('12월 14일 – 20일');
+    expect(host.querySelectorAll('.hm-cell')).toHaveLength(14);
+    await click(host.querySelector('[aria-label="습관 h2 12월 15일 미완료"]'));
+    expect(isHabitDone(getTracker(current()), '2026-12-15', 'h2')).toBe(true);
+    await click(host.querySelector('[aria-label="12월 20일 기분 없음"]'));
+    await click(host.querySelector('.mm-picker [aria-label="기분 보통"]'));
+    expect(getMood(getTracker(current()), '2026-12-20')).toBe(3);
+  });
+
   it('fills a day in the monthly habit table and the mood calendar', async () => {
     renderBlock({ ...today, trackerType: 'habit-month', month: '2026-12' });
     expect(host.querySelectorAll('.hm-cell')).toHaveLength(62);
@@ -251,7 +262,7 @@ describe('tracker blocks and dialogs', () => {
     useAppStore.setState({ notebooks: [meta], pagesData: { p1: { schemaVersion: SYNCOTE_SCHEMA_VERSION, pageId: 'p1', notebookId: 'nb_t', revision: 1, updatedAt: 1, strokes: [] } } });
     act(() => root.render(<TrackerInsertDialog notebook={meta} pageId="p1" onClose={() => {}} />));
     const items = host.querySelectorAll('.tracker-insert-item');
-    expect(items).toHaveLength(3);
+    expect(items).toHaveLength(4);
     await click(items[0]);
     const els = useAppStore.getState().pagesData.p1.elements ?? [];
     expect(els[0]).toMatchObject({ kind: 'tracker', trackerType: 'today' });
@@ -269,6 +280,34 @@ describe('tracker blocks and dialogs', () => {
     const today = new Date();
     const todayKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
     expect(el.dateKey).toBe(meta.dateMap[todayKey] ? todayKey : '2026-12-14');
+  });
+});
+
+describe('weekly block', () => {
+  it('finds the Monday–Sunday week of a date and labels it', async () => {
+    const { daysOfWeek, formatTrackerWeek, resolveTrackerWeek } = await import('../engine/tracker.ts');
+    expect(daysOfWeek('2026-12-31')).toEqual([
+      '2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31', '2027-01-01', '2027-01-02', '2027-01-03',
+    ]);
+    expect(daysOfWeek('2027-01-17')[0]).toBe('2027-01-11');
+    expect(formatTrackerWeek(daysOfWeek('2027-01-12'))).toBe('1월 11일 – 17일');
+    expect(formatTrackerWeek(daysOfWeek('2026-12-30'))).toBe('12월 28일 – 1월 3일');
+    expect(resolveTrackerWeek({ dateKey: '2027-01-13' }, nb(), 'p1')[6]).toBe('2027-01-17');
+  });
+
+  it('comes with the default diary: mood + habit pages for every month, a weekly block on every week', async () => {
+    const { generateSampleDiaryPdf } = await import('../engine/sampleDiary.ts');
+    const { trackerBlocks, pageCount } = await generateSampleDiaryPdf(new Date('2027-02-07T12:00:00Z'));
+    expect(pageCount).toBe(86);
+    const count = (t: string) => trackerBlocks.filter((b) => b.trackerType === t).length;
+    expect([count('mood-month'), count('habit-month'), count('habit-week')]).toEqual([12, 12, 53]);
+    // January habit page is page 5, right after the January calendar
+    expect(trackerBlocks.filter((b) => b.pageNumber === 5).map((b) => b.month)).toEqual(['2027-01', '2027-01']);
+    for (const b of trackerBlocks) {
+      expect(b.x).toBeGreaterThan(0);
+      expect(b.x + b.w).toBeLessThan(1);
+      expect(b.y + b.h).toBeLessThan(1);
+    }
   });
 });
 
@@ -329,7 +368,9 @@ describe('tracker in previews, export and calendar', () => {
     drawTrackerBlock(ctx, { ...base, trackerType: 'habit-month' }, meta, 'p1', 500, 90);
     expect(calls).toContain('2026년 12월 습관');
     expect(calls).toContain('2/31');
-    drawTrackerBlock(ctx, { ...base, trackerType: 'mood-month' }, meta, 'p1', 300, 220);
+    drawTrackerBlock(ctx, { ...base, trackerType: 'habit-week' }, meta, 'p1', 240, 150);
+    expect(calls).toContain('12월 21일 – 27일');
+        drawTrackerBlock(ctx, { ...base, trackerType: 'mood-month' }, meta, 'p1', 300, 220);
     expect(calls).toContain('2026년 12월 기분');
     expect(calls).toContain('🙂');
   });

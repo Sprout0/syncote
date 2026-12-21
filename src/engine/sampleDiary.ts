@@ -42,6 +42,20 @@ export const KOREAN_HOLIDAYS_2027: Record<string, string> = {
   '2027-12-27': '대체공휴일',
 };
 
+/** A habit / mood tracker block to put on a page when the diary is created (normalized box) */
+export interface SampleDiaryTrackerBlock {
+  pageNumber: number;
+  trackerType: 'habit-week' | 'habit-month' | 'mood-month';
+  /** YYYY-MM for month blocks */
+  month?: string;
+  /** Any day of the week for 'habit-week' */
+  dateKey?: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 export interface SampleDiaryPdfResult {
   pdfBytes: Uint8Array;
   /** 1-based page number recommended for initial open (matching weekly page if in range, else 1 Cover) */
@@ -50,6 +64,8 @@ export interface SampleDiaryPdfResult {
   dateMapByPdfPage: Record<string, number>;
   /** Total page count */
   pageCount: number;
+  /** Tracker blocks laid out on the monthly tracker pages and weekly spreads */
+  trackerBlocks: SampleDiaryTrackerBlock[];
 }
 
 const MONTH_FULL = [
@@ -270,13 +286,27 @@ export async function generateSampleDiaryPdf(
   const pCover = add();
   const pIndex = add();
   const pYearly = add();
-  const monthlyPages = MONTH_FULL.map(() => add());
+  const monthlyPages: PDFPage[] = [];
+  const trackerPages: PDFPage[] = [];
+  for (let m = 0; m < 12; m += 1) {
+    monthlyPages.push(add());
+    trackerPages.push(add());
+  }
   const weekMondays = buildWeeks(year);
   const weeklyPages = weekMondays.map(() => add());
   const memoPages = Array.from({ length: MEMO_PAGES }, () => add());
 
   const allPages = doc.getPages();
   const pageNumber = (p: PDFPage) => allPages.indexOf(p) + 1;
+  const trackerBlocks: SampleDiaryTrackerBlock[] = [];
+  const placeBlock = (
+    page: PDFPage,
+    block: Omit<SampleDiaryTrackerBlock, 'pageNumber' | 'x' | 'y' | 'w' | 'h'>,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+  ) => trackerBlocks.push({ pageNumber: pageNumber(page), ...block, x: x / W, y: y / H, w: w / W, h: h / H });
 
   const weekIndexByDate: Record<string, number> = {};
   const dateMapByPdfPage: Record<string, number> = {};
@@ -471,6 +501,7 @@ export async function generateSampleDiaryPdf(
     drawChrome(page, month);
     const nav: NavItem[] = [];
     if (mIdx > 0) nav.push({ label: `<  ${MONTH_ABBR[mIdx - 1]}`, target: monthlyPages[mIdx - 1] });
+    nav.push({ label: 'HABIT & MOOD', target: trackerPages[mIdx] });
     if (mIdx < 11) nav.push({ label: `${MONTH_ABBR[mIdx + 1]}  >`, target: monthlyPages[mIdx + 1] });
     const bodyTop = drawHeader(page, { big: pad2(month), title: MONTH_FULL[mIdx], caption: String(year), nav });
 
@@ -540,6 +571,44 @@ export async function generateSampleDiaryPdf(
   });
 
   // =========================================================================
+  // MONTHLY HABIT & MOOD (mood calendar + habit table blocks, goals / review)
+  // =========================================================================
+  const linedBox = (page: PDFPage, label: string, x: number, y: number, w: number, h: number) => {
+    rect(page, x, y, w, h, C_PAPER, C_BORDER, 0.8);
+    text(page, spaced(label), x + 14, y + 22, { size: 10, bold: true });
+    hline(page, x + 12, x + w - 12, y + 32, 0.75, C_BORDER);
+    for (let ly = y + 32 + 26; ly < y + h - 8; ly += 26) hline(page, x + 12, x + w - 12, ly);
+  };
+  trackerPages.forEach((page, mIdx) => {
+    const month = mIdx + 1;
+    drawChrome(page, month);
+    const nav: NavItem[] = [];
+    if (mIdx > 0) nav.push({ label: `<  ${MONTH_ABBR[mIdx - 1]}`, target: trackerPages[mIdx - 1] });
+    nav.push({ label: 'CALENDAR', target: monthlyPages[mIdx] });
+    if (mIdx < 11) nav.push({ label: `${MONTH_ABBR[mIdx + 1]}  >`, target: trackerPages[mIdx + 1] });
+    const bodyTop = drawHeader(page, {
+      big: pad2(month),
+      title: 'HABIT & MOOD',
+      caption: `${MONTH_FULL[mIdx]}  ${year}`,
+      nav,
+    });
+    const monthKey = `${year}-${pad2(month)}`;
+    const gap = 14;
+    const { x, w, bottom } = content;
+    // Top: mood calendar (left) + goals / review (right). Bottom: habit table.
+    const habitH = Math.round((bottom - bodyTop) * 0.38);
+    const topH = bottom - bodyTop - habitH - gap;
+    const moodW = Math.round(w * 0.47);
+    placeBlock(page, { trackerType: 'mood-month', month: monthKey }, x, bodyTop, moodW, topH);
+    const sideX = x + moodW + gap;
+    const sideW = w - moodW - gap;
+    const boxH = (topH - gap) / 2;
+    linedBox(page, 'GOALS', sideX, bodyTop, sideW, boxH);
+    linedBox(page, 'REVIEW', sideX, bodyTop + boxH + gap, sideW, boxH);
+    placeBlock(page, { trackerType: 'habit-month', month: monthKey }, x, bottom - habitH, w, habitH);
+  });
+
+  // =========================================================================
   // WEEKLY SPREADS (checklist + Mon–Sun cards)
   // =========================================================================
   weekMondays.forEach((mondayMs, weekIdx) => {
@@ -568,17 +637,27 @@ export async function generateSampleDiaryPdf(
       y: bodyTop + Math.floor(i / cols) * (cardH + gapY),
     });
 
-    // Slot 0: checklist
+    // Slot 0: checklist (top) + this week's habit & mood block (bottom)
     {
       const { x, y } = slot(0);
       rect(page, x, y, cardW, cardH, C_SOFT, C_BORDER, 0.85);
       text(page, spaced('CHECKLIST'), x + cardW / 2, y + 24, { size: 11, bold: true, align: 'center' });
       hline(page, x + 12, x + cardW - 12, y + 36, 0.75, C_BORDER);
+      const blockH = Math.round(cardH * 0.52);
+      const listBottom = y + cardH - blockH - 6;
       const pitch = 25;
-      for (let ly = y + 36 + pitch; ly < y + cardH - 8; ly += pitch) {
+      for (let ly = y + 36 + pitch; ly < listBottom; ly += pitch) {
         rect(page, x + 14, ly - 10.5, 9, 9, C_PAPER, C_MUTED, 0.85);
         hline(page, x + 29, x + cardW - 14, ly, 0.55, C_BORDER);
       }
+      placeBlock(
+        page,
+        { trackerType: 'habit-week', dateKey: formatUtcDateKey(mondayMs) },
+        x + 4,
+        y + cardH - blockH - 4,
+        cardW - 8,
+        blockH,
+      );
     }
 
     // Slots 1..7: Mon..Sun
@@ -630,5 +709,6 @@ export async function generateSampleDiaryPdf(
     dailyPageNumber: dateMapByPdfPage[formatLocalDateKey(referenceDate)] ?? 1,
     dateMapByPdfPage,
     pageCount: doc.getPageCount(),
+    trackerBlocks,
   };
 }
