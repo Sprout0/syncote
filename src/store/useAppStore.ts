@@ -387,6 +387,8 @@ let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
 /** Position / zoom / undo history of notebooks you switched away from (see notebookTabs.ts) */
 const sessionStash = new SessionStash<PageHistory, string>();
+/** Latest openNotebook call; an older call that finishes later must not win (fast tab taps) */
+let openNotebookSeq = 0;
 
 function stashActiveSession(state: {
   activeNotebookId: string | null;
@@ -967,11 +969,15 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     // Keep where we were in the notebook we leave (tabs), and make sure its edits are
     // on disk before any notebook is (re)loaded from storage
+    const seq = ++openNotebookSeq;
     const leaving = get();
     stashActiveSession(leaving);
+    // Tools armed for the notebook we leave don't carry over (eyedropper, a toast's 되돌리기)
+    set({ eyedropperTarget: null, ...(leaving.toastAction ? { toastAction: null } : {}) });
     await flushPendingPageSaves();
 
     const loadedPages = await loadNotebookPages(notebookId);
+    if (seq !== openNotebookSeq) return;
     const pagesRecord: Record<string, PageData> = {};
     for (const [k, v] of loadedPages.entries()) {
       pagesRecord[k] = v;
@@ -1029,8 +1035,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   closeEditor: () => {
+    openNotebookSeq += 1; // a still-loading notebook must not reopen the editor
     stashActiveSession(get());
     set({
+      eyedropperTarget: null,
+      toastAction: null,
       activeNotebookId: null,
       currentPageId: null,
       pagesData: {},

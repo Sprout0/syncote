@@ -184,6 +184,27 @@ describe('switching notebooks with tabs', () => {
     expect(store().openTabIds).toEqual([]);
   });
 
+  it('fast taps: the notebook tapped last wins, armed tools are reset', async () => {
+    const store = useAppStore.getState;
+    await store().openNotebook('nb_a');
+    useAppStore.setState({ eyedropperTarget: 'ballpoint' });
+    const first = store().openNotebook('nb_b');
+    const second = store().openNotebook('nb_c');
+    await Promise.all([first, second]);
+    expect(store().activeNotebookId).toBe('nb_c');
+    expect(Object.keys(store().pagesData)).toEqual(['c1']);
+    expect(store().eyedropperTarget).toBeNull();
+  });
+
+  it('going back to the library cancels a notebook that is still loading', async () => {
+    const store = useAppStore.getState;
+    await store().openNotebook('nb_a');
+    const pending = store().openNotebook('nb_b');
+    store().closeEditor();
+    await pending;
+    expect(store().activeNotebookId).toBeNull();
+  });
+
   it('trashing a notebook removes its tab and tabs survive a reload', async () => {
     const store = useAppStore.getState;
     await store().openNotebook('nb_a');
