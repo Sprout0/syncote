@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HabitManagerDialog, TrackerInsertDialog } from '../components/editor/TrackerDialogs.tsx';
 import { TrackerBlock } from '../components/editor/TrackerBlock.tsx';
 import { db } from '../db/storage.ts';
@@ -209,6 +209,25 @@ describe('tracker blocks and dialogs', () => {
     await act(() => new Promise((r) => setTimeout(r, 20)));
     expect(current().title).toBe('방금 바꾼 제목');
     expect(isHabitDone(getTracker(current()), '2026-12-21', 'h1')).toBe(true);
+  });
+
+  it('a tick that cannot be saved keeps the record and says so, without an unhandled error', async () => {
+    const spy = vi.spyOn(db, 'transaction').mockRejectedValueOnce(new Error('disk full'));
+    const toasts: string[] = [];
+    const showToast = useAppStore.getState().showToast;
+    useAppStore.setState({ showToast: (m: string) => { toasts.push(m); } });
+    try {
+      renderBlock(today);
+      await click(host.querySelector('.tracker-check'));
+      for (let i = 0; i < 50 && toasts.length === 0; i += 1) {
+        await act(() => new Promise((r) => setTimeout(r, 10)));
+      }
+      expect(toasts).toEqual(['트래커 기록을 저장하지 못했습니다.']);
+      expect(isHabitDone(getTracker(current()), '2026-12-21', 'h1')).toBe(true);
+    } finally {
+      spy.mockRestore();
+      useAppStore.setState({ showToast });
+    }
   });
 
   it('does nothing in read-only mode', async () => {
