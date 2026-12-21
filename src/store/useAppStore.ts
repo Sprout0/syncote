@@ -53,6 +53,7 @@ import { clampZoom } from '../engine/zoomAnchor.ts';
 import { normalizeToolbarLayout } from '../engine/toolbarLayout.ts';
 import { pushRecentColor as pushRecentColorToList } from '../engine/colorSampling.ts';
 import type { SearchRect } from '../engine/pageSearch.ts';
+import { getTracker, withEntry, withHabits } from '../engine/tracker.ts';
 import {
   SessionStash,
   addTab,
@@ -81,6 +82,8 @@ import {
 import { readStableGoogleEmail, readStableGoogleSetup } from '../sync/stableGoogleSetup.ts';
 import type {
   ActiveTool,
+  NotebookTracker,
+  TrackerHabit,
   AppSettings,
   ClipboardPayload,
   EraserMode,
@@ -248,6 +251,12 @@ export interface AppState {
   openTabIds: string[];
   closeNotebookTab: (notebookId: string) => Promise<void>;
   renameNotebook: (notebookId: string, title: string) => Promise<void>;
+  /** Habit / mood tracker: set one cell (habit done 1/0, mood 1–5 or 0 to clear) */
+  setTrackerEntry: (notebookId: string, key: string, value: number) => Promise<void>;
+  /** Tracker dialogs: choose a block to insert, or edit the habit list */
+  trackerDialog: 'insert' | 'habits' | null;
+  setTrackerDialog: (dialog: 'insert' | 'habits' | null) => void;
+  saveTrackerHabits: (notebookId: string, habits: TrackerHabit[]) => Promise<void>;
   /** Library cover preview (first page incl. handwriting) */
   setNotebookThumbnail: (notebookId: string, dataUrl: string) => Promise<void>;
   moveNotebookToFolder: (notebookId: string, folderId: string | null) => Promise<void>;
@@ -517,6 +526,31 @@ function schedulePageSave(
       .catch(() => null);
   }, 260);
   saveTimers.set(pageId, timer);
+}
+
+/** Optimistic tracker update (taps feel instant), then saved + queued for sync */
+async function persistTracker(
+  get: () => AppState,
+  set: (partial: Partial<AppState> | ((s: AppState) => Partial<AppState>)) => void,
+  notebookId: string,
+  tracker: NotebookTracker,
+): Promise<void> {
+  set((s) => ({
+    notebooks: s.notebooks.map((n) => (n.id === notebookId ? { ...n, tracker } : n)),
+  }));
+  const updated = await updateNotebookMeta(notebookId, { tracker: getTrackerFrom(get, notebookId) });
+  if (updated) {
+    // Keep the in-memory notebook (it may already hold a newer tap); only take the save time
+    set((s) => ({
+      notebooks: s.notebooks.map((n) => (n.id === notebookId ? { ...n, updatedAt: updated.updatedAt } : n)),
+    }));
+    scheduleAutoSync();
+  }
+}
+
+/** Latest in-memory tracker (a newer tap may have landed while saving) */
+function getTrackerFrom(get: () => AppState, notebookId: string): NotebookTracker {
+  return getTracker(get().notebooks.find((n) => n.id === notebookId));
 }
 
 /** Drops tabs of notebooks that were trashed or deleted */
@@ -1030,6 +1064,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       linkReturnStack: session?.linkReturnStack.filter((pid) => hasPage(pid)) ?? [],
       openTabIds,
       searchHighlight: null,
+      trackerDialog: null,
       pageDrawerOpen: false,
       calendarDrawerOpen: false,
       stickerDrawerOpen: false,
@@ -1064,6 +1099,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({
       eyedropperTarget: null,
       toastAction: null,
+      trackerDialog: null,
       activeNotebookId: null,
       currentPageId: null,
       pagesData: {},
@@ -1109,6 +1145,22 @@ export const useAppStore = create<AppState>((set, get) => ({
       }));
       scheduleAutoSync();
     }
+  },
+
+  trackerDialog: null,
+  setTrackerDialog: (trackerDialog) => set({ trackerDialog }),
+
+  setTrackerEntry: async (notebookId, key, value) => {
+    const nb = get().notebooks.find((n) => n.id === notebookId);
+    if (!nb) return;
+    const tracker = withEntry(getTracker(nb), key, value);
+    await persistTracker(get, set, notebookId, tracker);
+  },
+
+  saveTrackerHabits: async (notebookId, habits) => {
+    const nb = get().notebooks.find((n) => n.id === notebookId);
+    if (!nb) return;
+    await persistTracker(get, set, notebookId, withHabits(getTracker(nb), habits));
   },
 
   setNotebookThumbnail: async (notebookId, dataUrl) => {

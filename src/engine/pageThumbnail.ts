@@ -1,5 +1,6 @@
 import type { PDFDocumentProxy } from 'pdfjs-dist/types/src/display/api';
 import type { PageData, PageElement, PageRef, StickerElement } from '../types/schema.ts';
+import { drawTrackerBlock, type TrackerNotebook } from './trackerRender.ts';
 import { getEffectivePageDimensionsPt } from '../utils/pageOps.ts';
 import { getElementOpacity, splitElementsByLayer } from './elementOrder.ts';
 import { renderStrokeToCanvas } from './inkRenderer.ts';
@@ -16,8 +17,24 @@ import { renderPdfPageToCanvas } from './pdfLoader.ts';
 
 export const THUMB_WIDTH = 220;
 
+/** Tracker blocks show notebook-level records: their stamp changes when any record does */
+export function trackerStamp(data: PageData | undefined, nb: TrackerNotebook | undefined): string {
+  if (!nb || !data?.elements?.some((e) => e.kind === 'tracker')) return '';
+  const t = nb.tracker;
+  let latest = 0;
+  for (const e of Object.values(t?.entries ?? {})) latest = Math.max(latest, e.t);
+  for (const h of t?.habits ?? []) latest = Math.max(latest, h.updatedAt);
+  const dates = Object.keys(nb.dateMap).filter((d) => nb.dateMap[d] === data.pageId).sort();
+  return `tr${latest}:${t?.moodColors?.t ?? 0}:${dates[0] ?? ''}`;
+}
+
 /** Changes whenever anything that shows in the preview changes */
-export function thumbnailKey(page: PageRef, data: PageData | undefined, hasPdf: boolean): string {
+export function thumbnailKey(
+  page: PageRef,
+  data: PageData | undefined,
+  hasPdf: boolean,
+  nb?: TrackerNotebook,
+): string {
   return [
     page.sourceType,
     page.pdfPageNumber ?? '',
@@ -28,6 +45,7 @@ export function thumbnailKey(page: PageRef, data: PageData | undefined, hasPdf: 
     page.heightPt,
     hasPdf ? 'pdf' : 'nopdf',
     pageSignature(data),
+    trackerStamp(data, nb),
   ].join('/');
 }
 
@@ -75,8 +93,10 @@ async function drawElement(
   w: number,
   h: number,
   loadImage: ImageLoader,
+  tracker?: { nb: TrackerNotebook; pageId: string },
 ): Promise<void> {
   if (el.kind === 'link') return; // invisible tap area
+  if (el.kind === 'tracker' && !tracker) return;
   const bx = el.x * w;
   const by = el.y * h;
   const bw = el.w * w;
@@ -87,7 +107,9 @@ async function drawElement(
   if (el.rotation) ctx.rotate((el.rotation * Math.PI) / 180);
   ctx.translate(-bw / 2, -bh / 2);
 
-  if (el.kind === 'tape') {
+  if (el.kind === 'tracker') {
+    if (tracker) drawTrackerBlock(ctx, el, tracker.nb, tracker.pageId, bw, bh);
+  } else if (el.kind === 'tape') {
     ctx.globalAlpha *= el.revealed ? 0.22 : 0.9;
     ctx.fillStyle = el.color;
     ctx.fillRect(0, 0, bw, bh);
@@ -138,12 +160,14 @@ export async function drawPageContent(
   w: number,
   h: number,
   loadImage: ImageLoader = loadImageForThumbnail,
+  nb?: TrackerNotebook,
 ): Promise<void> {
   if (!data) return;
+  const tracker = nb ? { nb, pageId: data.pageId } : undefined;
   const { below, above } = splitElementsByLayer(data.elements ?? []);
-  for (const el of below) await drawElement(ctx, el, w, h, loadImage);
+  for (const el of below) await drawElement(ctx, el, w, h, loadImage, tracker);
   for (const stroke of data.strokes) renderStrokeToCanvas(ctx, stroke, w, h);
-  for (const el of above) await drawElement(ctx, el, w, h, loadImage);
+  for (const el of above) await drawElement(ctx, el, w, h, loadImage, tracker);
 }
 
 export async function renderPageThumbnail(
@@ -151,6 +175,7 @@ export async function renderPageThumbnail(
   data: PageData | undefined,
   pdfDoc: PDFDocumentProxy | null,
   width = THUMB_WIDTH,
+  nb?: TrackerNotebook,
 ): Promise<string | null> {
   const canvas = document.createElement('canvas');
   let { w, h } = thumbnailSize(page, width);
@@ -167,7 +192,7 @@ export async function renderPageThumbnail(
   if (!(page.sourceType === 'pdf' && pdfDoc)) {
     renderPaperTemplateToCanvas(ctx, page.template ?? 'blank', w, h, page.paperColor);
   }
-  await drawPageContent(ctx, data, w, h);
+  await drawPageContent(ctx, data, w, h, loadImageForThumbnail, nb);
   try {
     return canvas.toDataURL('image/jpeg', 0.82);
   } catch {
@@ -236,13 +261,14 @@ export function requestThumbnail(
   data: PageData | undefined,
   pdfDoc: PDFDocumentProxy | null,
   renderer: typeof renderPageThumbnail = renderPageThumbnail,
+  nb?: TrackerNotebook,
 ): void {
-  const key = thumbnailKey(page, data, Boolean(pdfDoc));
+  const key = thumbnailKey(page, data, Boolean(pdfDoc), nb);
   if (cache.get(page.pageId)?.key === key) return;
   const id = `${page.pageId}|${key}`;
   if (queued.has(id)) return;
   queued.add(id);
-  queue.push({ pageId: page.pageId, key, run: () => renderer(page, data, pdfDoc) });
+  queue.push({ pageId: page.pageId, key, run: () => renderer(page, data, pdfDoc, THUMB_WIDTH, nb) });
   pump();
 }
 

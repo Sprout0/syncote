@@ -9,6 +9,7 @@ import {
   thumbnailKey,
   thumbnailSize,
 } from '../../engine/pageThumbnail.ts';
+import type { TrackerNotebook } from '../../engine/trackerRender.ts';
 import type { NotebookMeta, PageData, PageRef } from '../../types/schema.ts';
 
 interface PageThumbnailGridProps {
@@ -34,6 +35,7 @@ function ThumbCell({
   index,
   data,
   pdfDoc,
+  nb,
   isCurrent,
   dateLabel,
   dragState,
@@ -43,6 +45,7 @@ function ThumbCell({
   index: number;
   data: PageData | undefined;
   pdfDoc: PDFDocumentProxy | null;
+  nb: TrackerNotebook;
   isCurrent: boolean;
   dateLabel: string | null;
   dragState: 'none' | 'source' | 'target';
@@ -50,7 +53,7 @@ function ThumbCell({
 }) {
   const ref = useRef<HTMLButtonElement>(null);
   const [visible, setVisible] = useState(false);
-  const key = thumbnailKey(page, data, Boolean(pdfDoc));
+  const key = thumbnailKey(page, data, Boolean(pdfDoc), nb);
   const url = useThumbnailUrl(page.pageId, key);
   const { w, h } = thumbnailSize(page, 100);
 
@@ -70,8 +73,8 @@ function ThumbCell({
   }, []);
 
   useEffect(() => {
-    if (visible) requestThumbnail(page, data, pdfDoc);
-  }, [visible, page, data, pdfDoc, key]);
+    if (visible) requestThumbnail(page, data, pdfDoc, undefined, nb);
+  }, [visible, page, data, pdfDoc, nb, key]);
 
   return (
     <button
@@ -271,7 +274,7 @@ export function PageThumbnailGrid({
 
   const dragged = drag ? notebook.pages[drag.from] : null;
   const draggedKey = dragged
-    ? thumbnailKey(dragged, pagesData[dragged.pageId], Boolean(pdfDoc))
+    ? thumbnailKey(dragged, pagesData[dragged.pageId], Boolean(pdfDoc), notebook)
     : '';
   const draggedUrl = dragged ? getCachedThumbnail(dragged.pageId, draggedKey).url : null;
 
@@ -301,6 +304,7 @@ export function PageThumbnailGrid({
           index={index}
           data={pagesData[page.pageId]}
           pdfDoc={pdfDoc}
+          nb={notebook}
           isCurrent={page.pageId === currentPageId}
           dateLabel={dateByPage[page.pageId]?.slice(5).replace('-', '/') ?? null}
           dragState={

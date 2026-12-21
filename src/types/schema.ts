@@ -59,8 +59,38 @@ export interface NotebookMeta {
   dateMap: Record<string, string>;
   lastOpenedPageId?: string;
   trashedAt?: number | null;
+  /** Habit & mood tracker of this notebook (diary) */
+  tracker?: NotebookTracker;
   createdAt: number;
   updatedAt: number;
+}
+
+/** 1 (worst) … 5 (best) */
+export type MoodLevel = 1 | 2 | 3 | 4 | 5;
+
+export interface TrackerHabit {
+  id: string;
+  name: string;
+  color: string;
+  order: number;
+  /** Hidden from blocks but its history is kept */
+  archived?: boolean;
+  updatedAt: number;
+}
+
+/** One tracker cell: habits use 1 (done) / 0 (not done), mood uses 1–5 or 0 (cleared) */
+export interface TrackerEntry {
+  v: number;
+  /** When it was set (ms) — the newer value wins when two devices merge */
+  t: number;
+}
+
+export interface NotebookTracker {
+  habits: TrackerHabit[];
+  /** `YYYY-MM-DD|h:<habitId>` or `YYYY-MM-DD|mood` → entry */
+  entries: Record<string, TrackerEntry>;
+  /** Custom mood colours (index 0 = level 1); `t` = when changed */
+  moodColors?: { colors: string[]; t: number };
 }
 
 export interface StrokePoint {
@@ -184,7 +214,25 @@ export interface LinkAreaElement extends ElementLayerOptions {
   updatedAt?: number;
 }
 
+/** Habit / mood block on a page; its data lives in the notebook's tracker */
+export interface TrackerElement extends ElementLayerOptions {
+  id: string;
+  kind: 'tracker';
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  rotation: number;
+  trackerType: 'today' | 'habit-month' | 'mood-month';
+  /** Fixed day for a 'today' block; otherwise the diary date mapped to the page */
+  dateKey?: string;
+  /** Fixed month (YYYY-MM) for month blocks; otherwise the page's mapped date's month */
+  month?: string;
+  updatedAt?: number;
+}
+
 export type PageElement =
+  | TrackerElement
   | TextElement
   | ImageElement
   | StickerElement
@@ -254,6 +302,7 @@ export type ToolbarItemId =
   | 'image'
   | 'sticker'
   | 'tape'
+  | 'tracker'
   | 'paste'
   | 'favorites'
   | 'viewMode'

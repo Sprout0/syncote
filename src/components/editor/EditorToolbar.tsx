@@ -43,6 +43,7 @@ import {
   Settings2,
   ShieldCheck,
   SidebarOpen,
+  Smile,
   Sticker,
   Sun,
   Type,
@@ -187,6 +188,7 @@ export function EditorToolbar({
   onExportPdf,
   onRequestImagePicker,
 }: EditorToolbarProps) {
+  const setTrackerDialog = useAppStore((s) => s.setTrackerDialog);
   const {
     currentPageId,
     activeTool,
@@ -469,6 +471,18 @@ export function EditorToolbar({
           active: stickerDrawerOpen,
           onActivate: () => {
             setStickerDrawerOpen(!stickerDrawerOpen);
+            setOpenPopover(null);
+          },
+        };
+      case 'tracker':
+        return {
+          domId: 'btn-insert-tracker',
+          icon: <Smile size={17} />,
+          label: '습관·기분 트래커',
+          title: '오늘 기록 · 월간 습관표 · 기분 달력 넣기',
+          active: false,
+          onActivate: () => {
+            setTrackerDialog('insert');
             setOpenPopover(null);
           },
         };

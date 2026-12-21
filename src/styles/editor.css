@@ -1941,3 +1941,359 @@
   font-weight: 700;
   white-space: nowrap;
 }
+
+/* ---- Habit & mood tracker blocks ---- */
+.page-el-tracker {
+  border-radius: 6px;
+}
+.page-el-tracker.is-selected {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.tracker-block {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45em;
+  padding: 0.6em 0.7em;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.82);
+  border: 1px solid rgba(30, 41, 59, 0.14);
+  color: #1e293b;
+  overflow: hidden;
+  line-height: 1.2;
+  font-family: var(--font-sans);
+}
+.tracker-hit {
+  pointer-events: auto;
+  touch-action: manipulation;
+  font: inherit;
+  color: inherit;
+}
+.tracker-hit:disabled {
+  cursor: default;
+}
+.tracker-head {
+  font-weight: 700;
+  font-size: 1.05em;
+  letter-spacing: -0.01em;
+}
+.tracker-moods {
+  display: flex;
+  gap: 0.3em;
+}
+.tracker-mood {
+  width: 2em;
+  height: 2em;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  font-size: 1em;
+  line-height: 1;
+  background: rgba(30, 41, 59, 0.05);
+  filter: grayscale(0.7);
+  opacity: 0.75;
+}
+.tracker-mood.is-on {
+  filter: none;
+  opacity: 1;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.9), 0 0 0 3.5px rgba(30, 41, 59, 0.35);
+}
+.tracker-mood:not(:disabled):hover {
+  filter: none;
+  opacity: 1;
+}
+.tracker-habit-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25em;
+  min-height: 0;
+  overflow: hidden;
+}
+.tracker-check {
+  display: flex;
+  align-items: center;
+  gap: 0.45em;
+  width: 100%;
+  padding: 0.15em 0;
+  text-align: left;
+}
+.tracker-box {
+  width: 1.15em;
+  height: 1.15em;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 0.25em;
+  border: 0.12em solid var(--habit-color, #2563eb);
+  color: #fff;
+}
+.tracker-check.is-done .tracker-box {
+  background: var(--habit-color, #2563eb);
+}
+.tracker-check.is-done .tracker-habit-name {
+  color: #64748b;
+}
+.tracker-habit-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tracker-streak {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.1em;
+  font-size: 0.82em;
+  font-weight: 700;
+  color: #ea580c;
+}
+.tracker-add-habit {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3em;
+  padding: 0.3em 0.7em;
+  border-radius: 999px;
+  border: 1px dashed rgba(30, 41, 59, 0.35);
+  font-size: 0.9em;
+}
+.tracker-nodate {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5em;
+  font-size: 0.9em;
+  color: #475569;
+}
+.tracker-date-input {
+  font-size: 0.95em;
+  padding: 0.2em 0.3em;
+  border: 1px solid rgba(30, 41, 59, 0.25);
+  border-radius: 4px;
+  background: #fff;
+  align-self: flex-start;
+}
+/* Monthly habit table */
+.hm-grid {
+  display: grid;
+  gap: 0.18em;
+  align-items: center;
+  min-height: 0;
+}
+.hm-day {
+  font-size: 0.75em;
+  min-width: 0;
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.04em;
+  text-align: center;
+  color: #64748b;
+}
+.hm-day.is-sun {
+  color: #dc2626;
+}
+.hm-day.is-sat {
+  color: #2563eb;
+}
+.hm-name {
+  font-weight: 650;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding-right: 0.3em;
+}
+.hm-cell {
+  aspect-ratio: 1;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  min-height: 0;
+  border-radius: 0.2em;
+  border: 1px solid rgba(30, 41, 59, 0.16);
+  background: rgba(255, 255, 255, 0.6);
+}
+.hm-count {
+  font-size: 0.8em;
+  font-weight: 650;
+  color: #475569;
+  padding-left: 0.3em;
+  white-space: nowrap;
+}
+/* Monthly mood calendar */
+.mm-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 0.22em;
+  flex: 1;
+  min-height: 0;
+  grid-auto-rows: 1fr;
+}
+.mm-dow {
+  font-size: 0.78em;
+  text-align: center;
+  color: #64748b;
+}
+.mm-dow.is-sun {
+  color: #dc2626;
+}
+.mm-dow.is-sat {
+  color: #2563eb;
+}
+.mm-cell {
+  position: relative;
+  min-height: 0;
+  min-width: 0;
+  padding: 0;
+  border-radius: 0.3em;
+  border: 1px solid rgba(30, 41, 59, 0.12);
+  background: rgba(255, 255, 255, 0.6);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.mm-num {
+  position: absolute;
+  top: 0.12em;
+  left: 0.25em;
+  font-size: 0.7em;
+  color: #64748b;
+}
+.mm-cell.has-mood .mm-num {
+  color: rgba(15, 23, 42, 0.75);
+}
+.mm-emoji {
+  font-size: 1.05em;
+  line-height: 1;
+  margin-top: 0.6em;
+}
+.mm-picker {
+  position: absolute;
+  left: 0.5em;
+  right: 0.5em;
+  bottom: 0.5em;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.3em;
+  padding: 0.45em 0.5em;
+  border-radius: 0.6em;
+  background: #fff;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
+  pointer-events: auto;
+}
+.mm-picker .tracker-mood {
+  filter: none;
+  opacity: 1;
+}
+.mm-picker-date {
+  font-weight: 700;
+  font-size: 0.85em;
+  margin-right: 0.2em;
+}
+.mm-picker-clear {
+  font-size: 0.8em;
+  padding: 0.2em 0.5em;
+  border-radius: 999px;
+  border: 1px solid rgba(30, 41, 59, 0.2);
+}
+.mm-picker-close {
+  margin-left: auto;
+  display: grid;
+  place-items: center;
+}
+/* Tracker dialogs */
+.tracker-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(440px, calc(100vw - 32px));
+  max-height: min(680px, calc(100vh - 48px));
+  overflow-y: auto;
+}
+.tracker-insert-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.tracker-insert-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  text-align: left;
+}
+.tracker-insert-item:hover,
+.tracker-insert-item:focus-visible {
+  background: var(--bg-active);
+  border-color: var(--accent);
+}
+.tracker-insert-item strong {
+  display: block;
+  font-size: 14px;
+}
+.tracker-insert-item small {
+  display: block;
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+.tracker-insert-icon {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  background: var(--bg-muted);
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.tracker-dialog-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.habit-edit-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.habit-edit-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.habit-color-dot {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.6);
+}
+.habit-name-input {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+}
+.habit-empty {
+  padding: 12px 4px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+.habit-add-row {
+  display: flex;
+  gap: 6px;
+}
+.habit-add-row .text-input {
+  flex: 1;
+  height: 36px;
+}

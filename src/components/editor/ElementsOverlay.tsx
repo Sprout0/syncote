@@ -19,6 +19,8 @@ import {
   Type,
 } from 'lucide-react';
 import { PEN_SWATCHES, TEXT_BG_SWATCHES } from '../../db/defaults.ts';
+import { useAppStore } from '../../store/useAppStore.ts';
+import { TrackerBlock } from './TrackerBlock.tsx';
 import { getStrokeSvgPath } from '../../engine/inkRenderer.ts';
 import { computeResizedElementBox } from '../../engine/lasso.ts';
 import {
@@ -182,6 +184,10 @@ export function ElementsOverlay({
   onFollowPageLink,
 }: ElementsOverlayProps) {
   const [checklistDraft, setChecklistDraft] = useState('');
+  const activeNotebook = useAppStore((s) =>
+    s.notebooks.find((n) => n.id === s.activeNotebookId),
+  );
+  const setTrackerDialog = useAppStore((s) => s.setTrackerDialog);
   const [internalLiveDrag, setInternalLiveDrag] = useState<ElementLiveDrag | null>(null);
   const liveDrag = liveDragProp !== undefined ? liveDragProp : internalLiveDrag;
   const setLiveDrag = (next: ElementLiveDrag | null) => {
@@ -872,6 +878,107 @@ export function ElementsOverlay({
                       onClick={() => onDeleteElement(pageId, el.id)}
                       title="링크 영역 삭제"
                       aria-label="링크 영역 삭제"
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    className="el-handle-resize"
+                    onPointerDown={(e) => startManipulation(e, el, 'resize')}
+                    onPointerMove={(e) => handleManipulationMove(e, el)}
+                    onPointerUp={(e) => finishManipulation(e, el, false)}
+                    onPointerCancel={(e) => finishManipulation(e, el, true)}
+                    onLostPointerCapture={(e) => finishManipulation(e, el, false)}
+                    aria-label="크기 조절"
+                  />
+                </>
+              )}
+            </div>
+          );
+        }
+
+        if (el.kind === 'tracker') {
+          return (
+            <div
+              key={el.id}
+              data-element-id={el.id}
+              className={`page-el-box page-el-tracker ${isSelected ? 'is-selected' : ''} ${ghostClass}`}
+              style={{ ...baseStyle, opacity: effOpacity < 1 ? effOpacity : undefined }}
+              onPointerDown={(e) => startManipulation(e, el, 'move')}
+              onPointerMove={(e) => handleManipulationMove(e, el)}
+              onPointerUp={(e) => finishManipulation(e, el, false)}
+              onPointerCancel={(e) => finishManipulation(e, el, true)}
+              onLostPointerCapture={(e) => finishManipulation(e, el, false)}
+            >
+              {!isGhost && activeNotebook && (
+                <TrackerBlock
+                  el={el}
+                  pageId={pageId}
+                  notebook={activeNotebook}
+                  widthPx={effW * cssWidth}
+                  readOnly={readOnlyMode}
+                  onSetDate={(dateKey) => onUpdateElement(pageId, el.id, { dateKey }, true)}
+                />
+              )}
+              {isSelected && (
+                <>
+                  <div
+                    className="element-floating-bar"
+                    onPointerDown={(e) => e.stopPropagation()}
+                  >
+                    <button
+                      type="button"
+                      className="el-bar-btn"
+                      id="btn-tracker-habits"
+                      onClick={() => setTrackerDialog('habits')}
+                      title="습관 목록 편집"
+                    >
+                      <ListTodo size={13} /> 습관
+                    </button>
+                    {el.trackerType === 'today' ? (
+                      <input
+                        type="date"
+                        className="el-bar-select"
+                        aria-label="기록 날짜"
+                        title="비워 두면 페이지에 연결된 날짜를 따라요"
+                        value={el.dateKey ?? ''}
+                        onChange={(e) =>
+                          onUpdateElement(
+                            pageId,
+                            el.id,
+                            { dateKey: e.target.value || undefined },
+                            true,
+                          )
+                        }
+                      />
+                    ) : (
+                      <input
+                        type="month"
+                        className="el-bar-select"
+                        aria-label="표시할 달"
+                        title="비워 두면 페이지에 연결된 날짜의 달을 따라요"
+                        value={el.month ?? ''}
+                        onChange={(e) =>
+                          onUpdateElement(pageId, el.id, { month: e.target.value || undefined }, true)
+                        }
+                      />
+                    )}
+                    <button
+                      type="button"
+                      className="el-bar-btn"
+                      onClick={() => onDuplicateElement(pageId, el)}
+                      title="블록 복제"
+                      aria-label="블록 복제"
+                    >
+                      <Copy size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      className="el-bar-btn is-danger"
+                      onClick={() => onDeleteElement(pageId, el.id)}
+                      title="블록 삭제 (기록은 남아요)"
+                      aria-label="블록 삭제"
                     >
                       <Trash2 size={13} />
                     </button>

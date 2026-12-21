@@ -7,6 +7,12 @@ import {
   type MonthKey,
 } from '../../utils/calendarGrid.ts';
 
+export interface CalendarMood {
+  emoji: string;
+  color: string;
+  label: string;
+}
+
 interface MonthCalendarGridProps {
   monthKey: MonthKey;
   selectedDate: string;
@@ -14,6 +20,8 @@ interface MonthCalendarGridProps {
   eventsByDate: Record<string, CalendarEventItem[]>;
   /** Dates that have a diary page linked (small page marker) */
   pageDates?: ReadonlySet<string>;
+  /** Mood recorded in the habit & mood tracker, per date */
+  moodByDate?: Readonly<Record<string, CalendarMood>>;
   /** compact: dots only (side drawer); full: event titles in each cell */
   variant?: 'compact' | 'full';
   loading?: boolean;
@@ -31,6 +39,7 @@ export function MonthCalendarGrid({
   todayKey,
   eventsByDate,
   pageDates,
+  moodByDate,
   variant = 'compact',
   loading = false,
   onSelectDate,
@@ -88,6 +97,7 @@ export function MonthCalendarGrid({
         {cells.map((cell) => {
           const events = eventsByDate[cell.dateKey] ?? [];
           const hasPage = pageDates?.has(cell.dateKey) ?? false;
+          const mood = moodByDate?.[cell.dateKey];
           const classes = [
             'month-cal-cell',
             cell.inMonth ? '' : 'is-outside',
@@ -99,7 +109,7 @@ export function MonthCalendarGrid({
             .join(' ');
           const label = `${cell.dateKey}${events.length ? `, 일정 ${events.length}개` : ''}${
             hasPage ? ', 다이어리 페이지 있음' : ''
-          }`;
+          }${mood ? `, 기분 ${mood.label}` : ''}`;
           return (
             <button
               key={cell.dateKey}
@@ -114,6 +124,16 @@ export function MonthCalendarGrid({
               <span className="month-cal-day-row">
                 <span className="month-cal-day">{cell.day}</span>
                 {hasPage && <span className="month-cal-page-mark" title="다이어리 페이지" />}
+                {mood && (
+                  <span
+                    className="month-cal-mood"
+                    style={{ background: mood.color }}
+                    title={`기분 ${mood.label}`}
+                    aria-hidden="true"
+                  >
+                    {mood.emoji}
+                  </span>
+                )}
               </span>
               {variant === 'full' ? (
                 <span className="month-cal-titles">
