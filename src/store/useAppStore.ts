@@ -53,6 +53,7 @@ import { clampZoom } from '../engine/zoomAnchor.ts';
 import { normalizeToolbarLayout } from '../engine/toolbarLayout.ts';
 import { pushRecentColor as pushRecentColorToList } from '../engine/colorSampling.ts';
 import type { SearchRect } from '../engine/pageSearch.ts';
+import type { DiaryOrientation } from '../engine/sampleDiary.ts';
 import { getTracker, withEntry, withHabits } from '../engine/tracker.ts';
 import {
   SessionStash,
@@ -243,7 +244,7 @@ export interface AppState {
     tags: string[];
   }) => Promise<NotebookMeta>;
   importPdfFile: (file: File, folderId: string | null, tags?: string[]) => Promise<NotebookMeta>;
-  createAndOpenSampleDiary: () => Promise<void>;
+  createAndOpenSampleDiary: (orientation?: DiaryOrientation) => Promise<void>;
   openNotebook: (notebookId: string, targetPageId?: string) => Promise<void>;
   openTodayDiaryPage: () => Promise<void>;
   closeEditor: () => void;
@@ -996,10 +997,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  createAndOpenSampleDiary: async () => {
+  createAndOpenSampleDiary: async (orientation = 'landscape') => {
     set({ loading: true });
     try {
-      const nb = await createSampleDiaryNotebook(get().selectedFolderId);
+      const nb = await createSampleDiaryNotebook(get().selectedFolderId, orientation);
       set((s) => ({ notebooks: [nb, ...s.notebooks], loading: false }));
       const todayKey = getTodayDateKey();
       const hasTodayPage = Boolean(nb.dateMap[todayKey]);

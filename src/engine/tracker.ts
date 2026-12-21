@@ -261,6 +261,12 @@ export function calendarMoods(
   return out;
 }
 
+/** Weekly block text size that fits its width (7 days) and its rows (mood + habits) */
+export function weekBlockFontSize(width: number, height: number, habitCount: number): number {
+  const rows = 1 + Math.max(1, habitCount);
+  return Math.min(width / 17, height / (4 + 1.85 * rows));
+}
+
 /** "12월 14일 – 20일" (or "12월 28일 – 1월 3일" across months) */
 export function formatTrackerWeek(days: string[]): string {
   const [a, b] = [days[0], days[days.length - 1]];

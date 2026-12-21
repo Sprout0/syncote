@@ -11,6 +11,7 @@ import {
   formatTrackerDate,
   formatTrackerMonth,
   formatTrackerWeek,
+  weekBlockFontSize,
   getMood,
   getTracker,
   habitKey,
@@ -32,6 +33,8 @@ interface TrackerBlockProps {
   notebook: NotebookMeta;
   /** Rendered width of the block in CSS px (text scales with it) */
   widthPx: number;
+  /** Rendered height in CSS px (the weekly block shrinks its text to fit its rows) */
+  heightPx?: number;
   readOnly: boolean;
   onSetDate: (dateKey: string) => void;
 }
@@ -39,7 +42,15 @@ interface TrackerBlockProps {
 /** Buttons inside a block take the tap (pen or finger) instead of starting a stroke */
 const stop = (e: React.PointerEvent) => e.stopPropagation();
 
-export function TrackerBlock({ el, pageId, notebook, widthPx, readOnly, onSetDate }: TrackerBlockProps) {
+export function TrackerBlock({
+  el,
+  pageId,
+  notebook,
+  widthPx,
+  heightPx,
+  readOnly,
+  onSetDate,
+}: TrackerBlockProps) {
   const setTrackerEntry = useAppStore((s) => s.setTrackerEntry);
   const openHabitManager = useAppStore((s) => s.setTrackerDialog);
   const tracker = getTracker(notebook);
@@ -106,7 +117,10 @@ export function TrackerBlock({ el, pageId, notebook, widthPx, readOnly, onSetDat
 
   if (el.trackerType === 'habit-week') {
     const days = resolveTrackerWeek(el, notebook, pageId);
-    const fontPx = Math.max(8, Math.min(15, widthPx / 17));
+    const fontPx = Math.max(
+      6,
+      Math.min(15, weekBlockFontSize(widthPx, heightPx ?? Infinity, habits.length)),
+    );
     return (
       <div className="tracker-block tracker-habit-week" style={{ fontSize: fontPx }}>
         <div className="tracker-head">{formatTrackerWeek(days)}</div>

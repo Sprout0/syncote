@@ -311,6 +311,50 @@ describe('weekly block', () => {
   });
 });
 
+describe('portrait default diary', () => {
+  it('makes 768×1024 pages with the same structure and links', async () => {
+    const { generateSampleDiaryPdf } = await import('../engine/sampleDiary.ts');
+    const { PDFDocument } = await import('pdf-lib');
+    const r = await generateSampleDiaryPdf(new Date('2027-02-07T12:00:00Z'), { orientation: 'portrait' });
+    expect(r.orientation).toBe('portrait');
+    expect(r.pageCount).toBe(86);
+    expect(r.dailyPageNumber).toBe(33);
+    const loaded = await PDFDocument.load(r.pdfBytes);
+    for (const p of loaded.getPages()) expect(p.getSize()).toEqual({ width: 768, height: 1024 });
+    // Weekly card is wide in portrait: the week block sits beside the checklist, full card height
+    const week = r.trackerBlocks.find((b) => b.trackerType === 'habit-week')!;
+    expect(week.x).toBeGreaterThan(0.2);
+    expect(week.h * 1024).toBeGreaterThan(150);
+  });
+
+  it('shrinks weekly block text to fit more habits', async () => {
+    const { weekBlockFontSize } = await import('../engine/tracker.ts');
+    expect(weekBlockFontSize(340, 1000, 2)).toBeCloseTo(20, 0); // width-bound
+    const few = weekBlockFontSize(340, 160, 2);
+    const many = weekBlockFontSize(340, 160, 8);
+    expect(many).toBeLessThan(few);
+    expect(4 + 1.85 * 9).toBeLessThanOrEqual(160 / many + 1e-9);
+  });
+
+  it('asks landscape or portrait before making the diary, suggesting the screen shape', async () => {
+    const { SampleDiaryModal } = await import('../components/library/SampleDiaryModal.tsx');
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    const made: string[] = [];
+    Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true });
+    Object.defineProperty(window, 'innerHeight', { value: 844, configurable: true });
+    act(() => root.render(<SampleDiaryModal onClose={() => {}} onCreate={(o) => made.push(o)} />));
+    expect(host.querySelector('#btn-sample-diary-portrait')?.getAttribute('aria-checked')).toBe('true');
+    act(() => (host.querySelector('#btn-sample-diary-create') as HTMLElement).click());
+    act(() => (host.querySelector('#btn-sample-diary-landscape') as HTMLElement).click());
+    act(() => (host.querySelector('#btn-sample-diary-create') as HTMLElement).click());
+    expect(made).toEqual(['portrait', 'landscape']);
+    act(() => root.unmount());
+    host.remove();
+  });
+});
+
 describe('tracker in previews, export and calendar', () => {
   it('lists calendar moods, main diary first', async () => {
     const { calendarMoods } = await import('../engine/tracker.ts');

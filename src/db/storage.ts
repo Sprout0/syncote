@@ -760,16 +760,19 @@ export async function importPdfNotebook(params: {
 
 export async function createSampleDiaryNotebook(
   folderId: string | null = null,
+  orientation: 'landscape' | 'portrait' = 'landscape',
 ): Promise<NotebookMeta> {
   const today = new Date();
   const { generateSampleDiaryPdf } = await import('../engine/sampleDiary.ts');
-  const { pdfBytes, dateMapByPdfPage, trackerBlocks } = await generateSampleDiaryPdf(today);
+  const { pdfBytes, dateMapByPdfPage, trackerBlocks } = await generateSampleDiaryPdf(today, {
+    orientation,
+  });
   const copy = new Uint8Array(pdfBytes.byteLength);
   copy.set(pdfBytes);
   const blob = new Blob([copy], { type: 'application/pdf' });
 
   const notebook = await importPdfNotebook({
-    fileName: '2027 기본 다이어리.pdf',
+    fileName: orientation === 'portrait' ? '2027 기본 다이어리 (세로).pdf' : '2027 기본 다이어리.pdf',
     blob,
     folderId,
     tags: ['다이어리', '2027'],

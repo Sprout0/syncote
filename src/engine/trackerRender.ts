@@ -9,6 +9,7 @@ import {
   formatTrackerDate,
   formatTrackerMonth,
   formatTrackerWeek,
+  weekBlockFontSize,
   getMood,
   getTracker,
   habitStreak,
@@ -82,7 +83,7 @@ export function drawTrackerBlock(
 
   if (el.trackerType === 'habit-week') {
     const days = resolveTrackerWeek(el, nb, pageId);
-    const fs = bw / 17;
+    const fs = weekBlockFontSize(bw, bh, habits.length);
     const pad = fs * 0.7;
     ctx.fillStyle = INK;
     font(ctx, fs * 1.05, 700);

@@ -56,6 +56,13 @@ export interface SampleDiaryTrackerBlock {
   h: number;
 }
 
+export type DiaryOrientation = 'landscape' | 'portrait';
+
+export interface SampleDiaryOptions {
+  /** landscape 1024×768 (tablet sideways) or portrait 768×1024 (phone, tablet upright) */
+  orientation?: DiaryOrientation;
+}
+
 export interface SampleDiaryPdfResult {
   pdfBytes: Uint8Array;
   /** 1-based page number recommended for initial open (matching weekly page if in range, else 1 Cover) */
@@ -66,6 +73,7 @@ export interface SampleDiaryPdfResult {
   pageCount: number;
   /** Tracker blocks laid out on the monthly tracker pages and weekly spreads */
   trackerBlocks: SampleDiaryTrackerBlock[];
+  orientation: DiaryOrientation;
 }
 
 const MONTH_FULL = [
@@ -188,7 +196,10 @@ function dayColor(weekdaySun0: number, holiday: boolean): RGB {
 
 export async function generateSampleDiaryPdf(
   referenceDate: Date = new Date(),
+  options: SampleDiaryOptions = {},
 ): Promise<SampleDiaryPdfResult> {
+  const orientation = options.orientation ?? 'landscape';
+  const portrait = orientation === 'portrait';
   const year = DIARY_YEAR;
   const holidays = KOREAN_HOLIDAYS_2027;
   const doc = await PDFDocument.create();
@@ -199,9 +210,9 @@ export async function generateSampleDiaryPdf(
   const fontRegular = await doc.embedFont(StandardFonts.Helvetica);
   const fontBold = await doc.embedFont(StandardFonts.HelveticaBold);
 
-  // Landscape 4:3
-  const W = 1024;
-  const H = 768;
+  // 4:3 either way
+  const W = portrait ? 768 : 1024;
+  const H = portrait ? 1024 : 768;
 
   // Frame: tab bar on top, white sheet below. All layout below uses top-left coordinates.
   const M = 14;
@@ -475,8 +486,8 @@ export async function generateSampleDiaryPdf(
       caption: 'GOALS & PLANS BY MONTH',
       nav: [{ label: '<  KEY DATES', target: pIndex }],
     });
-    const cols = 4;
-    const rows = 3;
+    const cols = portrait ? 3 : 4;
+    const rows = 12 / cols;
     const gap = 14;
     const cardW = (content.w - (cols - 1) * gap) / cols;
     const cardH = (content.bottom - bodyTop - (rows - 1) * gap) / rows;
@@ -596,9 +607,9 @@ export async function generateSampleDiaryPdf(
     const gap = 14;
     const { x, w, bottom } = content;
     // Top: mood calendar (left) + goals / review (right). Bottom: habit table.
-    const habitH = Math.round((bottom - bodyTop) * 0.38);
+    const habitH = Math.round((bottom - bodyTop) * (portrait ? 0.3 : 0.38));
     const topH = bottom - bodyTop - habitH - gap;
-    const moodW = Math.round(w * 0.47);
+    const moodW = Math.round(w * (portrait ? 0.56 : 0.47));
     placeBlock(page, { trackerType: 'mood-month', month: monthKey }, x, bodyTop, moodW, topH);
     const sideX = x + moodW + gap;
     const sideW = w - moodW - gap;
@@ -626,8 +637,8 @@ export async function generateSampleDiaryPdf(
       nav,
     });
 
-    const cols = 4;
-    const rows = 2;
+    const cols = portrait ? 2 : 4;
+    const rows = 8 / cols;
     const gapX = 14;
     const gapY = 14;
     const cardW = (content.w - (cols - 1) * gapX) / cols;
@@ -637,27 +648,25 @@ export async function generateSampleDiaryPdf(
       y: bodyTop + Math.floor(i / cols) * (cardH + gapY),
     });
 
-    // Slot 0: checklist (top) + this week's habit & mood block (bottom)
+    // Slot 0: checklist + this week's habit & mood block
+    // (stacked in a tall card, side by side in a wide one)
     {
       const { x, y } = slot(0);
+      const wide = cardW > cardH * 1.3;
+      const listW = wide ? Math.round(cardW * 0.44) : cardW;
+      const blockH = wide ? cardH - 8 : Math.round(cardH * 0.52);
+      const listBottom = wide ? y + cardH - 8 : y + cardH - blockH - 6;
       rect(page, x, y, cardW, cardH, C_SOFT, C_BORDER, 0.85);
-      text(page, spaced('CHECKLIST'), x + cardW / 2, y + 24, { size: 11, bold: true, align: 'center' });
-      hline(page, x + 12, x + cardW - 12, y + 36, 0.75, C_BORDER);
-      const blockH = Math.round(cardH * 0.52);
-      const listBottom = y + cardH - blockH - 6;
+      text(page, spaced('CHECKLIST'), x + listW / 2, y + 24, { size: 11, bold: true, align: 'center' });
+      hline(page, x + 12, x + listW - 12, y + 36, 0.75, C_BORDER);
       const pitch = 25;
       for (let ly = y + 36 + pitch; ly < listBottom; ly += pitch) {
         rect(page, x + 14, ly - 10.5, 9, 9, C_PAPER, C_MUTED, 0.85);
-        hline(page, x + 29, x + cardW - 14, ly, 0.55, C_BORDER);
+        hline(page, x + 29, x + listW - 14, ly, 0.55, C_BORDER);
       }
-      placeBlock(
-        page,
-        { trackerType: 'habit-week', dateKey: formatUtcDateKey(mondayMs) },
-        x + 4,
-        y + cardH - blockH - 4,
-        cardW - 8,
-        blockH,
-      );
+      const week = { trackerType: 'habit-week' as const, dateKey: formatUtcDateKey(mondayMs) };
+      if (wide) placeBlock(page, week, x + listW, y + 4, cardW - listW - 4, blockH);
+      else placeBlock(page, week, x + 4, y + cardH - blockH - 4, cardW - 8, blockH);
     }
 
     // Slots 1..7: Mon..Sun
@@ -710,5 +719,6 @@ export async function generateSampleDiaryPdf(
     dateMapByPdfPage,
     pageCount: doc.getPageCount(),
     trackerBlocks,
+    orientation,
   };
 }

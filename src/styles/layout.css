@@ -1102,3 +1102,66 @@ button:disabled {
   border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
 }
 
+
+/* ---------- Default diary: landscape / portrait choice ---------- */
+.sample-diary-card {
+  max-width: 440px;
+}
+.sample-diary-note {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+.sample-diary-options {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.sample-diary-option {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 16px 10px 12px;
+  border-radius: var(--radius-md, 10px);
+  border: 1.5px solid var(--border-subtle);
+  background: var(--bg-surface);
+  text-align: center;
+}
+.sample-diary-option strong {
+  font-size: 14px;
+}
+.sample-diary-option small {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  line-height: 1.35;
+}
+.sample-diary-option.is-selected {
+  border-color: var(--accent);
+  background: var(--bg-active);
+}
+.sample-diary-shape {
+  height: 64px;
+  display: grid;
+  place-items: center;
+  margin-bottom: 6px;
+}
+.sample-diary-shape > span {
+  display: block;
+  border: 2px solid currentColor;
+  border-top-width: 7px;
+  border-radius: 4px;
+  color: var(--text-muted);
+}
+.sample-diary-option.is-selected .sample-diary-shape > span {
+  color: var(--accent);
+}
+.sample-diary-shape.is-landscape > span {
+  width: 64px;
+  height: 48px;
+}
+.sample-diary-shape.is-portrait > span {
+  width: 45px;
+  height: 60px;
+}
