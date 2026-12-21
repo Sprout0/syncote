@@ -50,6 +50,7 @@ const mockStore = vi.hoisted(() => {
     palmRejection: true,
     pdfNightMode: false,
     shapeSnapEnabled: true,
+    scribbleEraseEnabled: true,
     straightLineHighlighter: false,
     tapeColor: '#fef08a',
     tapePattern: 'solid',

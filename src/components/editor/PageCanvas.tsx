@@ -39,6 +39,7 @@ import {
 } from '../../engine/colorSampling.ts';
 import type { SearchRect } from '../../engine/pageSearch.ts';
 import { recognizeShape } from '../../engine/shapeRecognition.ts';
+import { findScribbleVictims } from '../../engine/scribbleErase.ts';
 import type { ZoomBox } from '../../store/useAppStore.ts';
 import type {
   ActiveTool,
@@ -82,6 +83,9 @@ interface PageCanvasProps {
   onPickColor?: (color: string | null) => void;
   /** Search result marks for this page (cleared by the editor after a few seconds) */
   searchHighlight?: { rects: SearchRect[]; key: number } | null;
+  /** Zigzag over ink erases the covered strokes instead of adding the zigzag */
+  scribbleEraseEnabled?: boolean;
+  onScribbleErase?: (pageId: string, strokeIds: string[]) => void;
   readOnlyMode: boolean;
   activeTool: ActiveTool;
   penConfigs: Record<PenKind, PenPresetConfig>;
@@ -156,6 +160,8 @@ export function PageCanvas({
   eyedropperActive = false,
   onPickColor,
   searchHighlight = null,
+  scribbleEraseEnabled = false,
+  onScribbleErase,
   readOnlyMode,
   activeTool,
   penConfigs,
@@ -1596,6 +1602,23 @@ export function PageCanvas({
         ),
       };
       activeStrokeRef.current = null;
+      if (
+        scribbleEraseEnabled &&
+        onScribbleErase &&
+        finalized.tool !== 'highlighter' &&
+        !finalized.straightLine
+      ) {
+        const victims = findScribbleVictims(
+          finalized.points,
+          strokes,
+          cssWidth / Math.max(1, cssHeight),
+        );
+        if (victims.length > 0) {
+          drawLiveStroke(null);
+          onScribbleErase(pageRef.pageId, victims);
+          return;
+        }
+      }
       const inkCanvas = inkCanvasRef.current;
       const inkCtx = inkCanvas?.getContext('2d', { alpha: true });
       if (inkCtx) {

@@ -37,6 +37,7 @@ export default function App() {
     activeNotebookId,
     settingsOpen,
     toastMessage,
+    toastAction,
     initApp,
     clearToast,
   } = useAppStore();
@@ -138,6 +139,20 @@ export default function App() {
           title="클릭하여 닫기"
         >
           <span>{toastMessage}</span>
+          {toastAction && (
+            <button
+              type="button"
+              id="btn-toast-action"
+              className="toast-action"
+              onClick={(e) => {
+                e.stopPropagation();
+                toastAction.run();
+                clearToast();
+              }}
+            >
+              {toastAction.label}
+            </button>
+          )}
         </div>
       )}
     </>

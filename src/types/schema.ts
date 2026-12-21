@@ -268,6 +268,8 @@ export interface AppSettings {
   highlighterOnlyEraser: boolean;
   straightLineHighlighter: boolean;
   shapeSnapEnabled: boolean;
+  /** A quick zigzag over handwriting erases it instead of adding ink */
+  scribbleEraseEnabled: boolean;
   sPenButtonAction: SPenButtonAction;
   zoomWindowScale: number;
   tapeColor: string;

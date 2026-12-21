@@ -72,6 +72,7 @@ export function SettingsModal() {
     setPalmRejection,
     setPdfNightMode,
     setShapeSnapEnabled,
+    setScribbleEraseEnabled,
     setSPenButtonAction,
     setImageQualityPreset,
     setGoogleClientId,
@@ -336,6 +337,21 @@ export function SettingsModal() {
             type="checkbox"
             checked={settings.shapeSnapEnabled}
             onChange={(e) => setShapeSnapEnabled(e.target.checked)}
+          />
+        </label>
+
+        <label className="tool-popover-row" style={{ cursor: 'pointer' }}>
+          <div>
+            <div>문질러 지우기</div>
+            <div style={{ fontSize: 11.5, color: 'var(--text-muted)', fontWeight: 400 }}>
+              펜으로 글씨 위를 지그재그로 빠르게 문지르면 그 부분 필기가 지워집니다
+            </div>
+          </div>
+          <input
+            type="checkbox"
+            id="toggle-scribble-erase"
+            checked={settings.scribbleEraseEnabled}
+            onChange={(e) => setScribbleEraseEnabled(e.target.checked)}
           />
         </label>
 
