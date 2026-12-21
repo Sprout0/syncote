@@ -15,6 +15,7 @@ import type { PDFDocumentProxy } from 'pdfjs-dist/types/src/display/api';
 import { TEMPLATE_LABELS } from '../../db/defaults.ts';
 import { autoDetectPdfDates, buildSequentialDateMap } from '../../engine/dateDetect.ts';
 import { getPageSummaryLabel } from '../../utils/pageOps.ts';
+import { PageSearchPanel } from './PageSearchPanel.tsx';
 import { useAppStore } from '../../store/useAppStore.ts';
 import type { NotebookMeta, PaperTemplate, PdfOutlineItem } from '../../types/schema.ts';
 import { getTodayDateKey } from '../../utils/pageOps.ts';
@@ -50,7 +51,7 @@ export function PageDrawer({
     showToast,
   } = useAppStore();
 
-  const [tab, setTab] = useState<'pages' | 'bookmarks' | 'outline'>('pages');
+  const [tab, setTab] = useState<'pages' | 'bookmarks' | 'outline' | 'search'>('pages');
   const [selectedTemplate, setSelectedTemplate] = useState<PaperTemplate>('lined');
   const [seqStartDate, setSeqStartDate] = useState<string>(getTodayDateKey());
   const [detecting, setDetecting] = useState(false);
@@ -126,6 +127,14 @@ export function PageDrawer({
           onClick={() => setTab('outline')}
         >
           목차 ({outline.length})
+        </button>
+        <button
+          type="button"
+          id="tab-page-search"
+          className={`page-drawer-tab ${tab === 'search' ? 'is-active' : ''}`}
+          onClick={() => setTab('search')}
+        >
+          검색
         </button>
       </div>
 
@@ -296,6 +305,14 @@ export function PageDrawer({
               </button>
             ))
           ))}
+
+        {tab === 'search' && (
+          <PageSearchPanel
+            notebook={notebook}
+            pdfDoc={pdfDoc}
+            onJumpToPageId={onJumpToPageId}
+          />
+        )}
 
         {tab === 'outline' &&
           (outline.length === 0 ? (
