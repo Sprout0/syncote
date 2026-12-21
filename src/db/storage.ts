@@ -761,18 +761,23 @@ export async function importPdfNotebook(params: {
 export async function createSampleDiaryNotebook(
   folderId: string | null = null,
   orientation: 'landscape' | 'portrait' = 'landscape',
+  layout: 'weekly' | 'daily' = 'weekly',
 ): Promise<NotebookMeta> {
   const today = new Date();
   const { generateSampleDiaryPdf } = await import('../engine/sampleDiary.ts');
   const { pdfBytes, dateMapByPdfPage, trackerBlocks } = await generateSampleDiaryPdf(today, {
     orientation,
+    layout,
   });
+  const variant = [orientation === 'portrait' ? '세로' : '', layout === 'daily' ? '일간' : '']
+    .filter(Boolean)
+    .join('·');
   const copy = new Uint8Array(pdfBytes.byteLength);
   copy.set(pdfBytes);
   const blob = new Blob([copy], { type: 'application/pdf' });
 
   const notebook = await importPdfNotebook({
-    fileName: orientation === 'portrait' ? '2027 기본 다이어리 (세로).pdf' : '2027 기본 다이어리.pdf',
+    fileName: variant ? `2027 기본 다이어리 (${variant}).pdf` : '2027 기본 다이어리.pdf',
     blob,
     folderId,
     tags: ['다이어리', '2027'],
@@ -803,9 +808,31 @@ export async function createSampleDiaryNotebook(
     };
     byPage.set(pageId, [...(byPage.get(pageId) ?? []), el]);
   }
+  // One transaction for all pages (a daily diary has ~390 of them)
+  const pageRows: PageData[] = [];
   for (const [pageId, elements] of byPage) {
-    await savePageData(notebook.id, pageId, [], elements);
+    pageRows.push(
+      await dehydratePage(
+        {
+          schemaVersion: SYNCOTE_SCHEMA_VERSION,
+          pageId,
+          notebookId: notebook.id,
+          revision: 1,
+          updatedAt: now,
+          strokes: [],
+          elements,
+        },
+        localAssetStore,
+      ),
+    );
   }
+  await db.transaction('rw', db.pages, db.syncQueue, async () => {
+    await db.pages.bulkPut(pageRows);
+    await db.syncQueue.bulkPut([
+      ...pageRows.map((p) => pageQueueOp(notebook.id, p.pageId, now)),
+      indexQueueOp(now),
+    ]);
+  });
   return notebook;
 }
 

@@ -656,9 +656,9 @@ export function LibraryView() {
       {sampleDiaryOpen && (
         <SampleDiaryModal
           onClose={() => setSampleDiaryOpen(false)}
-          onCreate={(orientation) => {
+          onCreate={(orientation, layout) => {
             setSampleDiaryOpen(false);
-            void createAndOpenSampleDiary(orientation);
+            void createAndOpenSampleDiary(orientation, layout);
           }}
         />
       )}

@@ -45,10 +45,10 @@ export const KOREAN_HOLIDAYS_2027: Record<string, string> = {
 /** A habit / mood tracker block to put on a page when the diary is created (normalized box) */
 export interface SampleDiaryTrackerBlock {
   pageNumber: number;
-  trackerType: 'habit-week' | 'habit-month' | 'mood-month';
+  trackerType: 'today' | 'habit-week' | 'habit-month' | 'mood-month';
   /** YYYY-MM for month blocks */
   month?: string;
-  /** Any day of the week for 'habit-week' */
+  /** The day for 'today', any day of the week for 'habit-week' */
   dateKey?: string;
   x: number;
   y: number;
@@ -57,10 +57,13 @@ export interface SampleDiaryTrackerBlock {
 }
 
 export type DiaryOrientation = 'landscape' | 'portrait';
+/** weekly: 53 weekly spreads · daily: one page per day (365) */
+export type DiaryLayout = 'weekly' | 'daily';
 
 export interface SampleDiaryOptions {
   /** landscape 1024×768 (tablet sideways) or portrait 768×1024 (phone, tablet upright) */
   orientation?: DiaryOrientation;
+  layout?: DiaryLayout;
 }
 
 export interface SampleDiaryPdfResult {
@@ -74,6 +77,7 @@ export interface SampleDiaryPdfResult {
   /** Tracker blocks laid out on the monthly tracker pages and weekly spreads */
   trackerBlocks: SampleDiaryTrackerBlock[];
   orientation: DiaryOrientation;
+  layout: DiaryLayout;
 }
 
 const MONTH_FULL = [
@@ -200,6 +204,8 @@ export async function generateSampleDiaryPdf(
 ): Promise<SampleDiaryPdfResult> {
   const orientation = options.orientation ?? 'landscape';
   const portrait = orientation === 'portrait';
+  const layout = options.layout ?? 'weekly';
+  const daily = layout === 'daily';
   const year = DIARY_YEAR;
   const holidays = KOREAN_HOLIDAYS_2027;
   const doc = await PDFDocument.create();
@@ -304,7 +310,12 @@ export async function generateSampleDiaryPdf(
     trackerPages.push(add());
   }
   const weekMondays = buildWeeks(year);
-  const weeklyPages = weekMondays.map(() => add());
+  const weeklyPages = daily ? [] : weekMondays.map(() => add());
+  const dayKeys: string[] = [];
+  for (let ms = Date.UTC(year, 0, 1); new Date(ms).getUTCFullYear() === year; ms += DAY_MS) {
+    dayKeys.push(formatUtcDateKey(ms));
+  }
+  const dailyPages = daily ? dayKeys.map(() => add()) : [];
   const memoPages = Array.from({ length: MEMO_PAGES }, () => add());
 
   const allPages = doc.getPages();
@@ -321,14 +332,21 @@ export async function generateSampleDiaryPdf(
 
   const weekIndexByDate: Record<string, number> = {};
   const dateMapByPdfPage: Record<string, number> = {};
-  const weeklyPageFor = (dateKey: string) => weeklyPages[weekIndexByDate[dateKey] ?? 0];
   weekMondays.forEach((mondayMs, weekIdx) => {
     for (let d = 0; d < 7; d += 1) {
       const key = formatUtcDateKey(mondayMs + d * DAY_MS);
       weekIndexByDate[key] = weekIdx;
-      dateMapByPdfPage[key] = pageNumber(weeklyPages[weekIdx]);
+      if (!daily) dateMapByPdfPage[key] = pageNumber(weeklyPages[weekIdx]);
     }
   });
+  const dayIndexByDate: Record<string, number> = {};
+  dayKeys.forEach((key, i) => {
+    dayIndexByDate[key] = i;
+    if (daily) dateMapByPdfPage[key] = pageNumber(dailyPages[i]);
+  });
+  /** The page a date jumps to: its day page, or the weekly spread holding it */
+  const pageForDate = (dateKey: string) =>
+    daily ? dailyPages[dayIndexByDate[dateKey] ?? 0] : weeklyPages[weekIndexByDate[dateKey] ?? 0];
 
   // --- shared chrome ---------------------------------------------------------
   const topTabs: Array<{ label: string; target: PDFPage }> = [
@@ -363,12 +381,13 @@ export async function generateSampleDiaryPdf(
   /** Left: big number + spaced title + caption. Right: navigation buttons. Returns body top. */
   const drawHeader = (
     page: PDFPage,
-    h: { big: string; title: string; caption: string; nav?: NavItem[] },
+    h: { big: string; title: string; caption: string; nav?: NavItem[]; color?: RGB; holiday?: string },
   ): number => {
     const { x, y, w } = content;
-    const bigW = text(page, h.big, x, y + 33, { size: 36, bold: true });
-    text(page, spaced(h.title), x + bigW + 14, y + 16, { size: 14, bold: true });
-    text(page, h.caption, x + bigW + 14, y + 31, { size: 9, color: C_MUTED });
+    const bigW = text(page, h.big, x, y + 33, { size: 36, bold: true, color: h.color });
+    text(page, spaced(h.title), x + bigW + 14, y + 16, { size: 14, bold: true, color: h.color });
+    const capW = text(page, h.caption, x + bigW + 14, y + 31, { size: 9, color: C_MUTED });
+    if (h.holiday) korean(page, h.holiday, x + bigW + 14 + capW + 10, y + 31.3, { size: 9.5 });
     let right = x + w;
     const btnH = 24;
     for (const item of [...(h.nav ?? [])].reverse()) {
@@ -467,7 +486,7 @@ export async function generateSampleDiaryPdf(
         const holiday = holidays[formatUtcDateKey(dateMs)];
         const fill = holiday ? C_HOLIDAY_TINT : dow === 0 ? C_SUN_TINT : dow === 6 ? C_SAT_TINT : C_PAPER;
         rect(pIndex, mx, ry, colW, rowH, fill, C_BORDER, 0.45);
-        link(pIndex, weeklyPageFor(formatUtcDateKey(dateMs)), mx, ry, colW, rowH);
+        link(pIndex, pageForDate(formatUtcDateKey(dateMs)), mx, ry, colW, rowH);
         if (holiday) {
           korean(pIndex, holiday, mx + 4, ry + rowH / 2 + 2.5, { size: 7, maxWidth: colW - 8 });
         }
@@ -540,10 +559,12 @@ export async function generateSampleDiaryPdf(
       // The weekly spread (Mon–Sun) holding most of this Sun–Sat row: first in-month day after Sunday
       let repKey: string | null = null;
       let sundayKey: string | null = null;
+      let firstKey: string | null = null;
       for (let col = 0; col < 7; col += 1) {
         const dNum = row * 7 + col - firstDow + 1;
         if (dNum < 1 || dNum > daysInMonth) continue;
         const dk = formatUtcDateKey(Date.UTC(year, mIdx, dNum));
+        firstKey ??= dk;
         if (col === 0) sundayKey = dk;
         else if (!repKey) repKey = dk;
       }
@@ -557,7 +578,8 @@ export async function generateSampleDiaryPdf(
         color: C_MUTED,
         align: 'center',
       });
-      link(page, weeklyPages[weekIdx], content.x, ry, stripW, cellH);
+      // Weekly diary: that week's spread. Daily diary: the row's first day.
+      link(page, daily ? pageForDate(firstKey ?? dayKeys[0]) : weeklyPages[weekIdx], content.x, ry, stripW, cellH);
 
       for (let col = 0; col < 7; col += 1) {
         const cx = calX + col * cellW;
@@ -567,8 +589,8 @@ export async function generateSampleDiaryPdf(
         if (!inMonth) continue;
         const dateKey = formatUtcDateKey(Date.UTC(year, mIdx, dNum));
         const holiday = holidays[dateKey];
-        // Only the date number jumps to the week (the rest of the cell is for writing)
-        link(page, weeklyPageFor(dateKey), cx, ry, 34, 24);
+        // Only the date number jumps to its page (the rest of the cell is for writing)
+        link(page, pageForDate(dateKey), cx, ry, 34, 24);
         const numW = text(page, String(dNum), cx + 8, ry + 17, {
           size: 11.5,
           bold: true,
@@ -622,8 +644,8 @@ export async function generateSampleDiaryPdf(
   // =========================================================================
   // WEEKLY SPREADS (checklist + Mon–Sun cards)
   // =========================================================================
-  weekMondays.forEach((mondayMs, weekIdx) => {
-    const page = weeklyPages[weekIdx];
+  weeklyPages.forEach((page, weekIdx) => {
+    const mondayMs = weekMondays[weekIdx];
     const month = getPrimaryMonthForWeek(mondayMs, year);
     drawChrome(page, month);
     const nav: NavItem[] = [{ label: `${MONTH_ABBR[month - 1]}  CALENDAR`, target: monthlyPages[month - 1] }];
@@ -697,6 +719,55 @@ export async function generateSampleDiaryPdf(
   });
 
   // =========================================================================
+  // DAILY PAGES (today's mood & habits, to-do, notes)
+  // =========================================================================
+  const checkBox = (page: PDFPage, label: string, x: number, y: number, w: number, h: number) => {
+    rect(page, x, y, w, h, C_SOFT, C_BORDER, 0.8);
+    text(page, spaced(label), x + 14, y + 22, { size: 10, bold: true });
+    hline(page, x + 12, x + w - 12, y + 32, 0.75, C_BORDER);
+    for (let ly = y + 32 + 26; ly < y + h - 8; ly += 26) {
+      rect(page, x + 14, ly - 10.5, 9, 9, C_PAPER, C_MUTED, 0.85);
+      hline(page, x + 29, x + w - 14, ly, 0.55, C_BORDER);
+    }
+  };
+  const WEEKDAY_FULL = ['SUNDAY', 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY'];
+  dailyPages.forEach((page, i) => {
+    const dateKey = dayKeys[i];
+    const d = new Date(`${dateKey}T00:00:00Z`);
+    const mIdx = d.getUTCMonth();
+    const dow = d.getUTCDay();
+    const holiday = holidays[dateKey];
+    drawChrome(page, mIdx + 1);
+    const nav: NavItem[] = [{ label: `${MONTH_ABBR[mIdx]}  CALENDAR`, target: monthlyPages[mIdx] }];
+    if (i > 0) nav.push({ label: '<  PREV', target: dailyPages[i - 1] });
+    if (i < dailyPages.length - 1) nav.push({ label: 'NEXT  >', target: dailyPages[i + 1] });
+    const bodyTop = drawHeader(page, {
+      big: pad2(d.getUTCDate()),
+      title: WEEKDAY_FULL[dow],
+      caption: `${MONTH_FULL[mIdx]}  ${year}`,
+      nav,
+      color: dayColor(dow, Boolean(holiday)),
+      holiday,
+    });
+    const { x, w, bottom } = content;
+    const gap = 14;
+    const bodyH = bottom - bodyTop;
+    if (portrait) {
+      const topH = Math.round(bodyH * 0.34);
+      const half = (w - gap) / 2;
+      placeBlock(page, { trackerType: 'today', dateKey }, x, bodyTop, half, topH);
+      checkBox(page, 'TO DO', x + half + gap, bodyTop, half, topH);
+      linedBox(page, 'NOTES', x, bodyTop + topH + gap, w, bodyH - topH - gap);
+    } else {
+      const leftW = Math.round(w * 0.36);
+      const todayH = Math.round(bodyH * 0.46);
+      placeBlock(page, { trackerType: 'today', dateKey }, x, bodyTop, leftW, todayH);
+      checkBox(page, 'TO DO', x, bodyTop + todayH + gap, leftW, bodyH - todayH - gap);
+      linedBox(page, 'NOTES', x + leftW + gap, bodyTop, w - leftW - gap, bodyH);
+    }
+  });
+
+  // =========================================================================
   // MEMO (grid paper)
   // =========================================================================
   memoPages.forEach((page, mIdx) => {
@@ -720,5 +791,6 @@ export async function generateSampleDiaryPdf(
     pageCount: doc.getPageCount(),
     trackerBlocks,
     orientation,
+    layout,
   };
 }

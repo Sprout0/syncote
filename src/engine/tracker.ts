@@ -261,6 +261,11 @@ export function calendarMoods(
   return out;
 }
 
+/** Today block text size that fits its width (5 moods) and its rows (header, moods, habits) */
+export function todayBlockFontSize(width: number, height: number, habitCount: number): number {
+  return Math.min(width / 15, height / (5.5 + 1.7 * Math.max(1, habitCount)));
+}
+
 /** Weekly block text size that fits its width (7 days) and its rows (mood + habits) */
 export function weekBlockFontSize(width: number, height: number, habitCount: number): number {
   const rows = 1 + Math.max(1, habitCount);

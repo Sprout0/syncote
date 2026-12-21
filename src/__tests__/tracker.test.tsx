@@ -355,6 +355,58 @@ describe('portrait default diary', () => {
   });
 });
 
+describe('daily default diary', () => {
+  it('has one page per day with a today block, and every date links to its own page', async () => {
+    const { generateSampleDiaryPdf } = await import('../engine/sampleDiary.ts');
+    const { PDFArray, PDFDict, PDFDocument, PDFName } = await import('pdf-lib');
+    const r = await generateSampleDiaryPdf(new Date('2027-02-07T12:00:00Z'), { layout: 'daily' });
+    expect(r.layout).toBe('daily');
+    expect(r.pageCount).toBe(3 + 24 + 365 + 6);
+    // Daily pages start at 28: Jan 1 → 28, Feb 7 (day 38) → 65, Dec 31 → 392
+    expect(r.dateMapByPdfPage['2027-01-01']).toBe(28);
+    expect(r.dateMapByPdfPage['2027-02-07']).toBe(65);
+    expect(r.dateMapByPdfPage['2027-12-31']).toBe(392);
+    expect(Object.keys(r.dateMapByPdfPage)).toHaveLength(365);
+    expect(r.dailyPageNumber).toBe(65);
+    const todays = r.trackerBlocks.filter((b) => b.trackerType === 'today');
+    expect(todays).toHaveLength(365);
+    expect(todays.find((b) => b.pageNumber === 65)?.dateKey).toBe('2027-02-07');
+    expect(r.trackerBlocks.some((b) => b.trackerType === 'habit-week')).toBe(false);
+
+    // February calendar (page 6) date numbers jump straight to the day pages
+    const doc = await PDFDocument.load(r.pdfBytes);
+    const refs = doc.getPages().map((p) => p.ref.toString());
+    const annots = doc.getPages()[5].node.lookupMaybe(PDFName.of('Annots'), PDFArray)!;
+    const targets = new Set<number>();
+    for (let i = 0; i < annots.size(); i += 1) {
+      const dest = annots.lookupMaybe(i, PDFDict)?.lookupMaybe(PDFName.of('Dest'), PDFArray);
+      if (dest) targets.add(refs.indexOf(dest.get(0).toString()) + 1);
+    }
+    for (let day = 1; day <= 28; day += 1) expect(targets.has(27 + 31 + day)).toBe(true);
+  });
+
+  it('fits the today block text to its height', async () => {
+    const { todayBlockFontSize } = await import('../engine/tracker.ts');
+    expect(todayBlockFontSize(300, 2000, 3)).toBe(20);
+    expect(todayBlockFontSize(300, 150, 6)).toBeLessThan(todayBlockFontSize(300, 150, 2));
+  });
+
+  it('lets you pick daily in the diary dialog', async () => {
+    const { SampleDiaryModal } = await import('../components/library/SampleDiaryModal.tsx');
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    const made: string[] = [];
+    act(() => root.render(<SampleDiaryModal onClose={() => {}} onCreate={(o, l) => made.push(`${o}/${l}`)} />));
+    act(() => (host.querySelector('#btn-sample-diary-landscape') as HTMLElement).click());
+    act(() => (host.querySelector('#btn-sample-diary-daily') as HTMLElement).click());
+    act(() => (host.querySelector('#btn-sample-diary-create') as HTMLElement).click());
+    expect(made).toEqual(['landscape/daily']);
+    act(() => root.unmount());
+    host.remove();
+  });
+});
+
 describe('tracker in previews, export and calendar', () => {
   it('lists calendar moods, main diary first', async () => {
     const { calendarMoods } = await import('../engine/tracker.ts');

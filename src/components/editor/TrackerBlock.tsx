@@ -11,6 +11,7 @@ import {
   formatTrackerDate,
   formatTrackerMonth,
   formatTrackerWeek,
+  todayBlockFontSize,
   weekBlockFontSize,
   getMood,
   getTracker,
@@ -179,7 +180,10 @@ export function TrackerBlock({
 
   if (el.trackerType === 'today') {
     const dateKey = resolveTrackerDate(el, notebook, pageId);
-    const fontPx = Math.max(9, Math.min(20, widthPx / 15));
+    const fontPx = Math.max(
+      7,
+      Math.min(20, todayBlockFontSize(widthPx, heightPx ?? Infinity, habits.length)),
+    );
     return (
       <div className="tracker-block tracker-today" style={{ fontSize: fontPx }}>
         {!dateKey ? (

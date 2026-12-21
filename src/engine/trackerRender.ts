@@ -9,6 +9,7 @@ import {
   formatTrackerDate,
   formatTrackerMonth,
   formatTrackerWeek,
+  todayBlockFontSize,
   weekBlockFontSize,
   getMood,
   getTracker,
@@ -145,7 +146,7 @@ export function drawTrackerBlock(
   }
 
   if (el.trackerType === 'today') {
-    const fs = bw / 15;
+    const fs = todayBlockFontSize(bw, bh, habits.length);
     const pad = fs * 0.7;
     const dateKey = resolveTrackerDate(el, nb, pageId);
     let y = pad + fs * 0.6;
