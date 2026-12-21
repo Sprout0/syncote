@@ -259,3 +259,66 @@ describe('tracker blocks and dialogs', () => {
     expect(useAppStore.getState().trackerDialog).toBe('habits');
   });
 });
+
+describe('tracker in previews, export and calendar', () => {
+  it('lists calendar moods, main diary first', async () => {
+    const { calendarMoods } = await import('../engine/tracker.ts');
+    const a = { tracker: withEntry(getTracker(undefined), moodKey('2026-12-01'), 1) };
+    const b = { tracker: withEntry(withEntry(getTracker(undefined), moodKey('2026-12-01'), 5), moodKey('2026-12-02'), 3) };
+    const out = calendarMoods([b, a]);
+    expect(out['2026-12-01']).toMatchObject({ emoji: '😄', label: '아주 좋음' });
+    expect(out['2026-12-02'].label).toBe('보통');
+  });
+
+  it('redraws a page preview when tracker records change, only for pages with blocks', async () => {
+    const { thumbnailKey } = await import('../engine/pageThumbnail.ts');
+    const meta = nb({ tracker: { habits: [habit('h', 0)], entries: {} } });
+    const page = meta.pages[0];
+    const withBlock = {
+      schemaVersion: SYNCOTE_SCHEMA_VERSION,
+      pageId: 'p1',
+      notebookId: 'nb_t',
+      revision: 1,
+      updatedAt: 1,
+      strokes: [],
+      elements: [{ id: 'e', kind: 'tracker', trackerType: 'today', x: 0, y: 0, w: 0.4, h: 0.2, rotation: 0 } as TrackerElement],
+    };
+    const plain = { ...withBlock, elements: [] };
+    const ticked = { ...meta, tracker: withEntry(meta.tracker!, habitKey('2026-12-21', 'h'), 1, 99) };
+    expect(thumbnailKey(page, withBlock, false, meta)).not.toBe(thumbnailKey(page, withBlock, false, ticked));
+    expect(thumbnailKey(page, plain, false, meta)).toBe(thumbnailKey(page, plain, false, ticked));
+  });
+
+  it('draws every block type without throwing', async () => {
+    const { drawTrackerBlock } = await import('../engine/trackerRender.ts');
+    const calls: string[] = [];
+    const ctx = new Proxy({} as Record<string, unknown>, {
+      get: (target, prop: string) => {
+        if (prop in target) return target[prop];
+        return (...args: unknown[]) => {
+          if (prop === 'fillText') calls.push(String(args[0]));
+        };
+      },
+      set: (target, prop: string, v) => {
+        target[prop] = v;
+        return true;
+      },
+    }) as unknown as CanvasRenderingContext2D;
+    let t = getTracker(undefined);
+    t = { ...t, habits: [habit('h', 0, { name: '운동' })] };
+    t = withEntry(withEntry(t, habitKey('2026-12-20', 'h'), 1), habitKey('2026-12-21', 'h'), 1);
+    t = withEntry(t, moodKey('2026-12-21'), 4);
+    const meta = nb({ tracker: t });
+    const base = { id: 'e', kind: 'tracker' as const, x: 0, y: 0, w: 0.5, h: 0.3, rotation: 0 };
+    drawTrackerBlock(ctx, { ...base, trackerType: 'today' }, meta, 'p1', 300, 160);
+    expect(calls).toContain('12월 21일 (월)');
+    expect(calls).toContain('운동');
+    expect(calls).toContain('🔥2');
+    drawTrackerBlock(ctx, { ...base, trackerType: 'habit-month' }, meta, 'p1', 500, 90);
+    expect(calls).toContain('2026년 12월 습관');
+    expect(calls).toContain('2/31');
+    drawTrackerBlock(ctx, { ...base, trackerType: 'mood-month' }, meta, 'p1', 300, 220);
+    expect(calls).toContain('2026년 12월 기분');
+    expect(calls).toContain('🙂');
+  });
+});

@@ -449,7 +449,7 @@ export function EditorView({ notebook }: EditorViewProps) {
   const coverPage = notebook.pages[0];
   const coverData = coverPage ? pagesData[coverPage.pageId] : undefined;
   const coverReady = Boolean(coverPage) && (!notebook.hasSourcePdf || Boolean(pdfDoc));
-  const coverKey = coverReady && coverPage ? thumbnailKey(coverPage, coverData, Boolean(pdfDoc)) : '';
+  const coverKey = coverReady && coverPage ? thumbnailKey(coverPage, coverData, Boolean(pdfDoc), notebook) : '';
   const coverBaseKeyRef = useRef<string | null>(null);
   const coverPendingRef = useRef<(() => void) | null>(null);
   useEffect(() => {
@@ -463,7 +463,7 @@ export function EditorView({ notebook }: EditorViewProps) {
     const run = () => {
       coverPendingRef.current = null;
       coverBaseKeyRef.current = coverKey;
-      void renderPageThumbnail(coverPage, coverData, pdfDoc, 320)
+      void renderPageThumbnail(coverPage, coverData, pdfDoc, 320, notebook)
         .then((url) => {
           if (url) void useAppStore.getState().setNotebookThumbnail(notebookId, url);
         })
@@ -472,7 +472,7 @@ export function EditorView({ notebook }: EditorViewProps) {
     coverPendingRef.current = run;
     const timer = window.setTimeout(run, 2500);
     return () => window.clearTimeout(timer);
-  }, [coverKey, coverPage, coverData, pdfDoc, notebook.id]);
+  }, [coverKey, coverPage, coverData, pdfDoc, notebook]);
   // Leaving the notebook before the delay: still update the cover
   useEffect(() => () => coverPendingRef.current?.(), []);
 

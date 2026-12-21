@@ -225,3 +225,18 @@ export function formatTrackerMonth(month: string): string {
   return `${y}년 ${Number(m)}월`;
 }
 
+
+/** Calendar marks: the first notebook in the list that has a mood for a day wins */
+export function calendarMoods(
+  notebooks: readonly Pick<NotebookMeta, 'tracker'>[],
+): Record<string, { emoji: string; color: string; label: string }> {
+  const out: Record<string, { emoji: string; color: string; label: string }> = {};
+  for (const nb of notebooks) {
+    const tracker = getTracker(nb);
+    for (const [date, level] of Object.entries(moodsByDate(tracker))) {
+      if (out[date]) continue;
+      out[date] = { emoji: MOOD_EMOJI[level], color: moodColor(tracker, level), label: MOOD_LABELS[level] };
+    }
+  }
+  return out;
+}

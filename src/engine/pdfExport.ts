@@ -16,12 +16,14 @@ import type {
   StickerElement,
   Stroke,
   TextElement,
+  TrackerElement,
 } from '../types/schema.ts';
 import { getEffectivePageDimensionsPt } from '../utils/pageOps.ts';
 import { canvasHasTransparency } from './imageOptimize.ts';
 import { getStrokeSvgPath } from './inkRenderer.ts';
 import { drawPaperTemplateToPdfPage } from './paperTemplatesPdf.ts';
 import { getElementOpacity, splitElementsByLayer } from './elementOrder.ts';
+import { drawTrackerBlock, type TrackerNotebook } from './trackerRender.ts';
 
 function hexToPdfRgb(hex: string) {
   const clean = hex.replace('#', '');
@@ -434,11 +436,32 @@ function drawVectorStickerStrokesToPdfPage(
   }
 }
 
+async function renderTrackerElementToPngBytes(
+  el: TrackerElement,
+  nb: TrackerNotebook,
+  pageId: string,
+  pageWidthPt: number,
+  pageHeightPt: number,
+): Promise<Uint8Array | null> {
+  if (typeof document === 'undefined') return null;
+  const scale = 3;
+  const pxW = Math.max(24, Math.round(el.w * pageWidthPt * scale));
+  const pxH = Math.max(24, Math.round(el.h * pageHeightPt * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = pxW;
+  canvas.height = pxH;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  drawTrackerBlock(ctx, el, nb, pageId, pxW, pxH);
+  return dataUrlToBytes(canvas.toDataURL('image/png'))?.bytes ?? null;
+}
+
 async function renderElementsToPdfPage(
   outDoc: PDFDocument,
   page: PDFPage,
   elements: PageElement[],
   frame: PdfPageFrame,
+  tracker?: { nb: TrackerNotebook; pageId: string },
 ): Promise<void> {
   const W = frame.widthPt;
   const H = frame.heightPt;
@@ -459,6 +482,17 @@ async function renderElementsToPdfPage(
         rotate: p.rotateDeg ? degrees(p.rotateDeg) : undefined,
       };
     };
+
+    if (el.kind === 'tracker') {
+      const pngBytes = tracker
+        ? await renderTrackerElementToPngBytes(el, tracker.nb, tracker.pageId, W, H)
+        : null;
+      if (pngBytes) {
+        const img = await outDoc.embedPng(pngBytes);
+        page.drawImage(img, { ...place(boxW, boxH), opacity: elOpacity });
+      }
+      continue;
+    }
 
     if (el.kind === 'tape') {
       const tape = el as MaskingTapeElement;
@@ -526,6 +560,7 @@ export async function exportNotebookToPdf(
 
   for (const pageRef of notebook.pages) {
     const pageData = pagesById.get(pageRef.pageId);
+    const trackerCtx = { nb: notebook, pageId: pageRef.pageId };
     const strokes = pageData?.strokes ?? [];
     // Same paint order as the editor: below-ink elements → handwriting → above-ink elements
     const { below: belowElements, above: aboveElements } = splitElementsByLayer(
@@ -553,7 +588,7 @@ export async function exportNotebookToPdf(
           rotation: totalRot,
         };
         if (belowElements.length > 0) {
-          await renderElementsToPdfPage(outDoc, copied, belowElements, frame);
+          await renderElementsToPdfPage(outDoc, copied, belowElements, frame, trackerCtx);
         }
 
         if (strokes.length > 0) {
@@ -573,7 +608,7 @@ export async function exportNotebookToPdf(
           }
         }
         if (aboveElements.length > 0) {
-          await renderElementsToPdfPage(outDoc, copied, aboveElements, frame);
+          await renderElementsToPdfPage(outDoc, copied, aboveElements, frame, trackerCtx);
         }
         pdfPageById.set(pageRef.pageId, copied);
         exportedPages.push({ pdfPage: copied, frame, elements: pageData?.elements ?? [] });
@@ -599,7 +634,7 @@ export async function exportNotebookToPdf(
       rotation: 0,
     };
     if (belowElements.length > 0) {
-      await renderElementsToPdfPage(outDoc, added, belowElements, templateFrame);
+      await renderElementsToPdfPage(outDoc, added, belowElements, templateFrame, trackerCtx);
     }
 
     for (const stroke of strokes) {
@@ -615,7 +650,7 @@ export async function exportNotebookToPdf(
     }
 
     if (aboveElements.length > 0) {
-      await renderElementsToPdfPage(outDoc, added, aboveElements, templateFrame);
+      await renderElementsToPdfPage(outDoc, added, aboveElements, templateFrame, trackerCtx);
     }
     pdfPageById.set(pageRef.pageId, added);
     exportedPages.push({ pdfPage: added, frame: templateFrame, elements: pageData?.elements ?? [] });

@@ -595,6 +595,28 @@ button:disabled {
   flex-shrink: 0;
 }
 
+.month-cal-day-row:has(.month-cal-mood) {
+  justify-content: flex-start;
+}
+.month-cal-day-row:has(.month-cal-mood) .month-cal-day {
+  margin-right: auto;
+}
+.month-cal-mood {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 10px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+.month-cal.is-full .month-cal-mood {
+  width: 20px;
+  height: 20px;
+  font-size: 12px;
+}
+
 .month-cal-dots {
   display: flex;
   align-items: center;

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { calendarMoods } from '../../engine/tracker.ts';
 import {
   CalendarDays,
   CalendarPlus,
@@ -128,6 +129,7 @@ export function CalendarDrawer({
   const [monthRefreshTick, setMonthRefreshTick] = useState(0);
   const monthEvents = useMonthEvents(viewMonth, monthRefreshTick, viewMode === 'month');
   const pageDates = useMemo(() => new Set(Object.keys(notebook.dateMap)), [notebook.dateMap]);
+  const moodByDate = useMemo(() => calendarMoods([notebook]), [notebook]);
   const selectDate = (dateKey: string) => {
     setSelectedDate(dateKey);
     setMonthOverride(null);
@@ -370,6 +372,7 @@ export function CalendarDrawer({
             todayKey={getTodayDateKey()}
             eventsByDate={monthEvents.eventsByDate}
             pageDates={pageDates}
+            moodByDate={moodByDate}
             loading={monthEvents.loading}
             onSelectDate={selectDate}
             onChangeMonth={(mk, delta) => setMonthOverride(shiftMonthKey(mk, delta))}

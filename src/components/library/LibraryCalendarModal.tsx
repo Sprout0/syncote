@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { calendarMoods } from '../../engine/tracker.ts';
 import { BookOpen, CalendarDays, ExternalLink, MapPin, RefreshCw, X } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore.ts';
 import { formatEventTimeLabel } from '../../sync/calendarClient.ts';
@@ -46,6 +47,14 @@ export function LibraryCalendarModal({ notebooks, onClose }: LibraryCalendarModa
   }, [onClose]);
 
   const activeNotebooks = useMemo(() => notebooks.filter((n) => !n.trashedAt), [notebooks]);
+  // The main diary's mood wins when several notebooks recorded one for the same day
+  const moodByDate = useMemo(
+    () =>
+      calendarMoods(
+        [...activeNotebooks].sort((a, b) => Number(b.isPrimaryDiary) - Number(a.isPrimaryDiary)),
+      ),
+    [activeNotebooks],
+  );
   const pageDates = useMemo(() => {
     const set = new Set<string>();
     for (const nb of activeNotebooks) {
@@ -118,6 +127,7 @@ export function LibraryCalendarModal({ notebooks, onClose }: LibraryCalendarModa
             todayKey={todayKey}
             eventsByDate={eventsByDate}
             pageDates={pageDates}
+            moodByDate={moodByDate}
             loading={loading}
             onSelectDate={selectDate}
             onChangeMonth={(mk, delta) => setMonthKey(shiftMonthKey(mk, delta))}
