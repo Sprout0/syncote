@@ -248,6 +248,8 @@ export interface AppState {
   openTabIds: string[];
   closeNotebookTab: (notebookId: string) => Promise<void>;
   renameNotebook: (notebookId: string, title: string) => Promise<void>;
+  /** Library cover preview (first page incl. handwriting) */
+  setNotebookThumbnail: (notebookId: string, dataUrl: string) => Promise<void>;
   moveNotebookToFolder: (notebookId: string, folderId: string | null) => Promise<void>;
   toggleNotebookFavorite: (notebookId: string) => Promise<void>;
   pinPrimaryDiary: (notebookId: string) => Promise<void>;
@@ -1101,6 +1103,18 @@ export const useAppStore = create<AppState>((set, get) => ({
     const trimmed = title.trim();
     if (!trimmed) return;
     const updated = await updateNotebookMeta(notebookId, { title: trimmed });
+    if (updated) {
+      set((s) => ({
+        notebooks: s.notebooks.map((n) => (n.id === notebookId ? updated : n)),
+      }));
+      scheduleAutoSync();
+    }
+  },
+
+  setNotebookThumbnail: async (notebookId, dataUrl) => {
+    const nb = get().notebooks.find((n) => n.id === notebookId);
+    if (!nb || nb.thumbnailDataUrl === dataUrl) return;
+    const updated = await updateNotebookMeta(notebookId, { thumbnailDataUrl: dataUrl });
     if (updated) {
       set((s) => ({
         notebooks: s.notebooks.map((n) => (n.id === notebookId ? updated : n)),
