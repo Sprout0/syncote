@@ -334,3 +334,64 @@ describe('hand tool on a link area', () => {
     container.remove();
   });
 });
+
+describe('eyedropper next to page links', () => {
+  it('a 🔗 badge stays a button while the eyedropper is armed', () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const pick = vi.fn();
+    const follow = vi.fn();
+    act(() =>
+      renderPageCanvas(root, {
+        elements: [linkArea],
+        eyedropperActive: true,
+        onPickColor: pick,
+        onFollowPageLink: follow,
+      }),
+    );
+    const badge = container.querySelector<HTMLButtonElement>('.page-link-badge')!;
+    act(() => {
+      badge.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 4 }));
+      badge.click();
+    });
+    expect(pick).not.toHaveBeenCalled();
+    expect(follow).toHaveBeenCalledWith('pg_other', 'pg_links');
+
+    // A tap on the page itself is still taken by the eyedropper
+    const frame = container.querySelector<HTMLElement>('.page-frame')!;
+    act(() => {
+      frame
+        .querySelector('canvas')!
+        .dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 5 }));
+    });
+    expect(pick).toHaveBeenCalledTimes(1);
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  it('Escape closes the link picker', () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const close = vi.fn();
+    act(() =>
+      root.render(
+        <PageLinkPicker
+          notebook={{ pages: [PAGE_REF], dateMap: {} } as unknown as NotebookMeta}
+          fromPageId="x"
+          onPick={() => undefined}
+          onClose={close}
+        />,
+      ),
+    );
+    act(() => {
+      container
+        .querySelector('#input-page-link-filter')!
+        .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(close).toHaveBeenCalled();
+    act(() => root.unmount());
+    container.remove();
+  });
+});

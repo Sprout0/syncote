@@ -1773,6 +1773,8 @@ export function PageCanvas({
       style={{ width: cssWidth, height: cssHeight }}
       onPointerDownCapture={(e) => {
         if (!eyedropperActive) return;
+        // Buttons on the page (🔗 badges, element / lasso bars) keep working as buttons
+        if ((e.target as HTMLElement).closest('button, input, select, textarea, a')) return;
         // Eyedropper takes this tap: no stroke, no element selection, no panning
         e.preventDefault();
         e.stopPropagation();
