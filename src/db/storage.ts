@@ -214,6 +214,119 @@ export async function pruneUnusedAssets(minAgeMs = 24 * 60 * 60 * 1000): Promise
   return stale.length;
 }
 
+export interface StorageDiagnosticsSnapshot {
+  notebooks: NotebookMeta[];
+  folders: Folder[];
+  pages: PageData[];
+  pdfBlobs: Array<{ notebookId: string; size: number }>;
+  assets: AssetRecord[];
+  stickers: StickerItem[];
+}
+
+export async function readStorageSnapshotForDiagnostics(): Promise<StorageDiagnosticsSnapshot | null> {
+  if (typeof indexedDB === 'undefined') return null;
+  const [notebooks, folders, pages, rawPdfBlobs, assets, stickers] = await Promise.all([
+    db.notebooks.toArray(),
+    db.folders.toArray(),
+    db.pages.toArray(),
+    db.pdfBlobs.toArray(),
+    db.assets.toArray(),
+    db.stickers.toArray(),
+  ]);
+  return {
+    notebooks,
+    folders,
+    pages: pages.map((p) => ({ ...p, elements: Array.isArray(p.elements) ? p.elements : [] })),
+    pdfBlobs: rawPdfBlobs.map((rec) => ({
+      notebookId: rec.notebookId,
+      size: rec.blob?.size ?? 0,
+    })),
+    assets,
+    stickers,
+  };
+}
+
+/**
+ * Atomically replace old asset IDs on all pages, update recompressed custom stickers,
+ * enqueue sync operations, and prune replaced assets that are no longer referenced anywhere.
+ */
+export async function applyRecompressedAssetsInDb(params: {
+  replacements: Map<string, string>;
+  updatedStickers: StickerItem[];
+  now?: number;
+}): Promise<{ updatedPagesCount: number; updatedStickersCount: number; prunedAssetIds: string[] }> {
+  const { replacements, updatedStickers } = params;
+  const now = params.now ?? Date.now();
+  let updatedPagesCount = 0;
+  let updatedStickersCount = 0;
+  let prunedAssetIds: string[] = [];
+
+  await db.transaction(
+    'rw',
+    [db.pages, db.notebooks, db.stickers, db.assets, db.syncQueue],
+    async () => {
+      const touchedNotebookIds = new Set<string>();
+      if (replacements.size > 0) {
+        const allPages = await db.pages.toArray();
+        for (const page of allPages) {
+          const elements = Array.isArray(page.elements) ? page.elements : [];
+          let changed = false;
+          const nextElements = elements.map((el) => {
+            const isImgOrImgSticker =
+              el.kind === 'image' || (el.kind === 'sticker' && el.stickerKind === 'image');
+            if (!isImgOrImgSticker || !el.assetId) return el;
+            const nextId = replacements.get(el.assetId);
+            if (!nextId || nextId === el.assetId) return el;
+            changed = true;
+            return { ...el, assetId: nextId, dataUrl: '', updatedAt: now } as PageElement;
+          });
+          if (changed) {
+            await db.pages.put({
+              ...page,
+              revision: page.revision + 1,
+              updatedAt: now,
+              elements: nextElements,
+            });
+            touchedNotebookIds.add(page.notebookId);
+            await db.syncQueue.put(pageQueueOp(page.notebookId, page.pageId, now));
+            updatedPagesCount += 1;
+          }
+        }
+        for (const nbId of touchedNotebookIds) {
+          await db.notebooks.update(nbId, { updatedAt: now });
+        }
+      }
+
+      for (const stk of updatedStickers) {
+        await db.stickers.put(stk);
+        await db.syncQueue.put(stickerQueueOp(stk.id, now));
+        updatedStickersCount += 1;
+      }
+
+      if (updatedPagesCount > 0 || updatedStickersCount > 0) {
+        await db.syncQueue.put(indexQueueOp(now));
+      }
+
+      if (replacements.size > 0) {
+        const stillReferenced = new Set<string>();
+        await db.pages.each((page) => {
+          for (const id of collectAssetIds(page)) stillReferenced.add(id);
+        });
+        prunedAssetIds = [...replacements.keys()].filter((id) => !stillReferenced.has(id));
+        if (prunedAssetIds.length > 0) {
+          await db.assets.bulkDelete(prunedAssetIds);
+        }
+      }
+    },
+  );
+
+  if (prunedAssetIds.length > 0) {
+    forgetAssetIds(prunedAssetIds);
+  }
+
+  return { updatedPagesCount, updatedStickersCount, prunedAssetIds };
+}
+
 const SETTINGS_KEY = 'app_settings_v1';
 const TOMBSTONES_META_KEY = 'tombstones';
 

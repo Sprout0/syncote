@@ -11,6 +11,7 @@ import {
   formatBytes,
   formatMimeBadge,
   optimizeStickerFile,
+  recompressImageDataUrl,
   renderAndOptimizeCrop,
   resetWebpSupportCacheForTest,
 } from '../engine/imageOptimize.ts';
@@ -407,5 +408,63 @@ describe('imageOptimize', () => {
       getData: (type: string) => (type === 'text/plain' ? 'just normal clipboard text' : ''),
     } as unknown as DataTransfer;
     expect(extractClipboardImageFile(dtPlainText)).toBeNull();
+  });
+
+  it('recompressImageDataUrl downscales oversized images, skips tiny savings, and preserves small SVGs', async () => {
+    const svgUrl = `data:image/svg+xml;utf8,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg"></svg>')}`;
+    const svgRes = await recompressImageDataUrl(svgUrl, 'saving');
+    expect(svgRes.changed).toBe(false);
+    expect(svgRes.dataUrl).toBe(svgUrl);
+
+    const OrigImage = globalThis.Image;
+    let mockW = 2400;
+    let mockH = 1600;
+    class MockImage {
+      naturalWidth = mockW;
+      naturalHeight = mockH;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(_val: string) {
+        queueMicrotask(() => this.onload?.());
+      }
+    }
+    vi.stubGlobal('Image', MockImage as unknown as typeof Image);
+    try {
+      vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(
+        () =>
+          ({
+            drawImage: vi.fn(),
+            getImageData: (_x: number, _y: number, w: number, h: number) => ({
+              data: new Uint8ClampedArray(w * h * 4).fill(255),
+              width: w,
+              height: h,
+            }),
+          }) as unknown as CanvasRenderingContext2D,
+      );
+
+      let encodedBytes = 1200;
+      vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockImplementation((type?: string) => {
+        if (type === 'image/webp') return makeBase64DataUrl('image/webp', encodedBytes);
+        if (type === 'image/jpeg') return makeBase64DataUrl('image/jpeg', encodedBytes + 400);
+        return makeBase64DataUrl('image/png', encodedBytes + 900);
+      });
+
+      const bigUrl = makeBase64DataUrl('image/png', 10_000);
+      const shrunk = await recompressImageDataUrl(bigUrl, 'saving');
+      expect(shrunk.changed).toBe(true);
+      expect(shrunk.width).toBe(800);
+      expect(shrunk.height).toBe(533);
+      expect(shrunk.optimizedBytes).toBe(1200);
+
+      // Not downscaled and savings below 5%/1KB threshold -> skipped to avoid repeat quality loss
+      mockW = 600;
+      mockH = 400;
+      encodedBytes = 9700;
+      const skipped = await recompressImageDataUrl(bigUrl, 'standard');
+      expect(skipped.changed).toBe(false);
+      expect(skipped.dataUrl).toBe(bigUrl);
+    } finally {
+      vi.stubGlobal('Image', OrigImage);
+    }
   });
 });

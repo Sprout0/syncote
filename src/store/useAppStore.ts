@@ -26,6 +26,11 @@ import {
 } from '../db/storage.ts';
 import { DEFAULT_SETTINGS, DEFAULT_STICKERS } from '../db/defaults.ts';
 import { computeFittedNormalizedBox } from '../engine/imageOptimize.ts';
+import {
+  recompressStoredImages,
+  type BatchRecompressProgress,
+  type BatchRecompressReport,
+} from '../engine/storageDiagnostics.ts';
 import { stampPageChanges } from '../engine/pageChanges.ts';
 import {
   moveElementInStack,
@@ -333,6 +338,11 @@ export interface AppState {
   setScribbleEraseEnabled: (val: boolean) => void;
   setSPenButtonAction: (action: SPenButtonAction) => void;
   setImageQualityPreset: (preset: ImageQualityPreset) => void;
+  recompressExistingImages: (
+    preset: ImageQualityPreset,
+    onProgress?: (p: BatchRecompressProgress) => void,
+  ) => Promise<BatchRecompressReport>;
+  pruneOrphanAssetsNow: () => Promise<number>;
   setZoomWindowScale: (scale: number) => void;
   setTapeColor: (color: string) => void;
   setTapePattern: (pattern: TapePattern) => void;
@@ -1933,6 +1943,57 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   setImageQualityPreset: (imageQualityPreset) => {
     updateSettingsAndPersist(get, set, (prev) => ({ ...prev, imageQualityPreset }));
+  },
+
+  recompressExistingImages: async (preset, onProgress) => {
+    await flushPendingPageSaves();
+    const report = await recompressStoredImages({
+      preset,
+      includeStickers: true,
+      onProgress,
+    });
+    if (report.optimizedCount > 0) {
+      const [notebooks, stickers] = await Promise.all([
+        listNotebooks().catch(() => get().notebooks),
+        listStickers().catch(() => get().stickers),
+      ]);
+      const activeId = get().activeNotebookId;
+      if (activeId) {
+        const loadedPages = await loadNotebookPages(activeId).catch(() => null);
+        if (loadedPages) {
+          const nextPagesData = Object.fromEntries(loadedPages.entries());
+          const nextHistoryByPage = pruneStaleHistoryByPage(
+            get().pagesData,
+            nextPagesData,
+            get().historyByPage,
+          );
+          set({
+            notebooks,
+            stickers: stickers.length > 0 ? stickers : DEFAULT_STICKERS,
+            pagesData: nextPagesData,
+            historyByPage: nextHistoryByPage,
+          });
+        } else {
+          set({
+            notebooks,
+            stickers: stickers.length > 0 ? stickers : DEFAULT_STICKERS,
+          });
+        }
+      } else {
+        set({
+          notebooks,
+          stickers: stickers.length > 0 ? stickers : DEFAULT_STICKERS,
+        });
+      }
+      scheduleAutoSync();
+    }
+    await get().refreshPendingSyncCount();
+    return report;
+  },
+
+  pruneOrphanAssetsNow: async () => {
+    await flushPendingPageSaves();
+    return pruneUnusedAssets(0);
   },
 
   setZoomWindowScale: (zoomWindowScale) => {

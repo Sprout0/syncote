@@ -473,6 +473,128 @@ export async function optimizeStickerFile(file: File): Promise<OptimizedStickerR
   }
 }
 
+export interface RecompressImageOptions {
+  /** Override max edge (e.g. STICKER_MAX_EDGE for stickers) */
+  maxEdgeOverride?: number;
+  /** Override encoder quality (0..1) */
+  qualityOverride?: number;
+  /** Minimum relative savings (0..1) required when image is not downscaled (default 0.05 = 5%) */
+  minSavingsRatio?: number;
+  /** Minimum absolute byte savings required when image is not downscaled (default 1024 B) */
+  minSavingsBytes?: number;
+}
+
+export interface RecompressImageResult {
+  changed: boolean;
+  dataUrl: string;
+  originalBytes: number;
+  optimizedBytes: number;
+  width?: number;
+  height?: number;
+  mimeType: string;
+}
+
+/**
+ * Re-encode an existing data URL image at the target quality preset.
+ * Preserves small SVGs and skips re-encoding when savings are below the anti-churn threshold
+ * (so repeated batch runs don't degrade image quality unnecessarily).
+ */
+export async function recompressImageDataUrl(
+  dataUrl: string,
+  preset: ImageQualityPreset,
+  options: RecompressImageOptions = {},
+): Promise<RecompressImageResult> {
+  const mime = extractMimeFromDataUrl(dataUrl);
+  const originalBytes = estimateDataUrlBytes(dataUrl);
+  if (!dataUrl || originalBytes <= 0 || typeof document === 'undefined') {
+    return {
+      changed: false,
+      dataUrl,
+      originalBytes,
+      optimizedBytes: originalBytes,
+      mimeType: mime,
+    };
+  }
+
+  if (mime === 'image/svg+xml' && originalBytes <= STICKER_SVG_PASSTHROUGH_MAX_BYTES) {
+    return {
+      changed: false,
+      dataUrl,
+      originalBytes,
+      optimizedBytes: originalBytes,
+      mimeType: mime,
+    };
+  }
+
+  const img = await loadImageFromSrc(dataUrl);
+  const natW = img.naturalWidth;
+  const natH = img.naturalHeight;
+  if (natW <= 0 || natH <= 0) {
+    return {
+      changed: false,
+      dataUrl,
+      originalBytes,
+      optimizedBytes: originalBytes,
+      mimeType: mime,
+    };
+  }
+
+  const spec = IMAGE_QUALITY_PRESETS[preset];
+  const maxEdge = options.maxEdgeOverride ?? spec.maxEdge;
+  const quality = options.qualityOverride ?? spec.quality;
+  const scale = Math.min(1, maxEdge / Math.max(natW, natH));
+  const outW = Math.max(16, Math.round(natW * scale));
+  const outH = Math.max(16, Math.round(natH * scale));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = outW;
+  canvas.height = outH;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    return {
+      changed: false,
+      dataUrl,
+      originalBytes,
+      optimizedBytes: originalBytes,
+      width: natW,
+      height: natH,
+      mimeType: mime,
+    };
+  }
+
+  ctx.drawImage(img, 0, 0, outW, outH);
+  const encoded = encodeOptimizedCanvas(canvas, { quality });
+  const saved = originalBytes - encoded.byteSize;
+  const minRatio = options.minSavingsRatio ?? 0.05;
+  const minBytes = options.minSavingsBytes ?? 1024;
+  const shouldAccept =
+    encoded.byteSize > 0 &&
+    encoded.byteSize < originalBytes &&
+    (scale < 1 || (saved >= minBytes && saved / originalBytes >= minRatio));
+
+  if (!shouldAccept) {
+    return {
+      changed: false,
+      dataUrl,
+      originalBytes,
+      optimizedBytes: originalBytes,
+      width: natW,
+      height: natH,
+      mimeType: mime,
+    };
+  }
+
+  return {
+    changed: true,
+    dataUrl: encoded.dataUrl,
+    originalBytes,
+    optimizedBytes: encoded.byteSize,
+    width: encoded.width,
+    height: encoded.height,
+    mimeType: encoded.mimeType,
+  };
+}
+
 export interface FitNormalizedBoxParams {
   contentAspect: number;
   pageAspect: number;

@@ -854,3 +854,229 @@ button:disabled {
 .notebook-tab-add:hover {
   background: var(--bg-active);
 }
+
+/* Storage diagnostics & batch image optimization card */
+.storage-card {
+  padding: 12px 13px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface-elevated);
+  border: 1px solid var(--border-subtle);
+  gap: 10px;
+}
+
+.storage-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.storage-breakdown {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 9px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.storage-breakdown-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.storage-breakdown-head strong {
+  color: var(--text-primary);
+  font-size: 12.5px;
+}
+
+.storage-bar {
+  display: flex;
+  height: 8px;
+  width: 100%;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--bg-active);
+  gap: 1px;
+}
+
+.storage-bar-seg {
+  height: 100%;
+  display: block;
+}
+
+.storage-bar-seg.is-pdf,
+.storage-dot.is-pdf {
+  background: #2563eb;
+}
+
+.storage-bar-seg.is-image,
+.storage-dot.is-image {
+  background: #0d9488;
+}
+
+.storage-bar-seg.is-sticker,
+.storage-dot.is-sticker {
+  background: #d97706;
+}
+
+.storage-bar-seg.is-ink,
+.storage-dot.is-ink {
+  background: #64748b;
+}
+
+.storage-bar-seg.is-orphan,
+.storage-dot.is-orphan {
+  background: #dc2626;
+}
+
+.storage-legend {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.storage-legend-item {
+  display: grid;
+  grid-template-columns: 8px 1fr auto;
+  align-items: center;
+  gap: 7px;
+}
+
+.storage-legend-item strong {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.storage-legend-item.is-orphan-row {
+  color: var(--danger, #dc2626);
+}
+
+.storage-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.storage-prune-btn {
+  height: 30px;
+  font-size: 11.5px;
+  color: var(--danger, #dc2626);
+}
+
+.storage-nb-details summary {
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  user-select: none;
+  padding: 2px 0;
+}
+
+.storage-nb-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.storage-nb-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+}
+
+.storage-nb-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.storage-nb-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.storage-nb-trashed {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.storage-nb-meta {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.storage-nb-size {
+  font-size: 12px;
+  color: var(--text-primary);
+  flex-shrink: 0;
+}
+
+.storage-batch-box {
+  margin-top: 4px;
+  padding: 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.storage-batch-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--text-primary);
+}
+
+.storage-batch-desc {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
+.storage-progress-track {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--bg-active);
+  overflow: hidden;
+}
+
+.storage-progress-fill {
+  height: 100%;
+  background: var(--accent);
+  transition: width 120ms ease;
+}
+
+.storage-result-banner {
+  padding: 7px 9px;
+  border-radius: var(--radius-sm);
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
