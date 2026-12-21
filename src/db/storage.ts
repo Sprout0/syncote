@@ -7,6 +7,7 @@ import {
   type NotebookMeta,
   type PageData,
   type PageElement,
+  type DiaryTemplate,
   type PageRef,
   type PaperTemplate,
   type SPenButtonAction,
@@ -45,6 +46,8 @@ import {
   type AssetStore,
 } from './pageAssets.ts';
 import { LOCAL_DB_NAME } from '../utils/appChannel.ts';
+// Pure layout data only (no pdf-lib), so it stays in the main chunk cheaply
+import { DIARY_YEAR, templateElementsForPage } from '../engine/sampleDiaryLayout.ts';
 
 export interface PdfBlobRecord {
   notebookId: string;
@@ -686,6 +689,7 @@ export async function importPdfNotebook(params: {
   viewMode?: ViewMode;
   dateMapByPdfPage?: Record<string, number>;
   markPrimaryIfNone?: boolean;
+  diaryTemplate?: DiaryTemplate;
 }): Promise<NotebookMeta> {
   const { inspectPdfBlob } = await loadPdfLoader();
   const inspected = await inspectPdfBlob(params.blob);
@@ -735,6 +739,7 @@ export async function importPdfNotebook(params: {
     hasSourcePdf: true,
     pages,
     dateMap,
+    ...(params.diaryTemplate ? { diaryTemplate: params.diaryTemplate } : {}),
     lastOpenedPageId: pages[0]?.pageId,
     createdAt: now,
     updatedAt: now,
@@ -759,16 +764,24 @@ export async function importPdfNotebook(params: {
 
 export async function createSampleDiaryNotebook(
   folderId: string | null = null,
+  orientation: 'landscape' | 'portrait' = 'landscape',
+  layout: 'weekly' | 'daily' = 'weekly',
 ): Promise<NotebookMeta> {
   const today = new Date();
   const { generateSampleDiaryPdf } = await import('../engine/sampleDiary.ts');
-  const { pdfBytes, dateMapByPdfPage } = await generateSampleDiaryPdf(today);
+  const { pdfBytes, dateMapByPdfPage } = await generateSampleDiaryPdf(today, {
+    orientation,
+    layout,
+  });
+  const variant = [orientation === 'portrait' ? '세로' : '', layout === 'daily' ? '일간' : '']
+    .filter(Boolean)
+    .join('·');
   const copy = new Uint8Array(pdfBytes.byteLength);
   copy.set(pdfBytes);
   const blob = new Blob([copy], { type: 'application/pdf' });
 
   return importPdfNotebook({
-    fileName: '2027 기본 다이어리.pdf',
+    fileName: variant ? `2027 기본 다이어리 (${variant}).pdf` : '2027 기본 다이어리.pdf',
     blob,
     folderId,
     tags: ['다이어리', '2027'],
@@ -776,6 +789,8 @@ export async function createSampleDiaryNotebook(
     viewMode: 'single',
     dateMapByPdfPage,
     markPrimaryIfNone: true,
+    // Its habit & mood blocks are worked out per page (sampleDiaryLayout), not saved up front
+    diaryTemplate: { kind: 'sample-diary', year: DIARY_YEAR, orientation, layout },
   });
 }
 
@@ -788,6 +803,25 @@ export async function loadNotebookPages(notebookId: string): Promise<Map<string,
       localAssetStore,
     );
     map.set(row.pageId, page);
+  }
+  // Default diary: pages never saved yet show the diary's built-in habit & mood blocks.
+  // They stay in memory only until the page is edited (then saved like any other element).
+  const nb = await db.notebooks.get(notebookId);
+  if (nb?.diaryTemplate) {
+    for (const ref of nb.pages) {
+      if (map.has(ref.pageId)) continue;
+      const elements = templateElementsForPage(nb.diaryTemplate, ref);
+      if (elements.length === 0) continue;
+      map.set(ref.pageId, {
+        schemaVersion: SYNCOTE_SCHEMA_VERSION,
+        pageId: ref.pageId,
+        notebookId,
+        revision: 0,
+        updatedAt: 0,
+        strokes: [],
+        elements,
+      });
+    }
   }
   return map;
 }

@@ -3,10 +3,14 @@ import {
   MOOD_EMOJI,
   MOOD_LEVELS,
   TRACKER_WEEKDAYS,
+  TRACKER_WEEKDAYS_MON_FIRST,
   activeHabits,
   daysOfMonth,
   formatTrackerDate,
   formatTrackerMonth,
+  formatTrackerWeek,
+  todayBlockFontSize,
+  weekBlockFontSize,
   getMood,
   getTracker,
   habitStreak,
@@ -15,6 +19,7 @@ import {
   moodColor,
   resolveTrackerDate,
   resolveTrackerMonth,
+  resolveTrackerWeek,
 } from './tracker.ts';
 
 /**
@@ -77,8 +82,71 @@ export function drawTrackerBlock(
   ctx.clip();
   ctx.textBaseline = 'middle';
 
+  if (el.trackerType === 'habit-week') {
+    const days = resolveTrackerWeek(el, nb, pageId);
+    const fs = weekBlockFontSize(bw, bh, habits.length);
+    const pad = fs * 0.7;
+    ctx.fillStyle = INK;
+    font(ctx, fs * 1.05, 700);
+    ctx.fillText(formatTrackerWeek(days), pad, pad + fs * 0.6, bw - pad * 2);
+    const nameW = Math.min(fs * 5, Math.max(fs * 2.5, bw * 0.22));
+    const colW = (bw - pad * 2 - nameW) / 7;
+    const rowH = fs * 1.85;
+    const cellH = fs * 1.55;
+    let y = pad + fs * 2.1;
+    font(ctx, fs * 0.75, 500);
+    ctx.textAlign = 'center';
+    TRACKER_WEEKDAYS_MON_FIRST.forEach((w, i) => {
+      ctx.fillStyle = i === 6 ? '#dc2626' : i === 5 ? '#2563eb' : MUTED;
+      ctx.fillText(w, pad + nameW + (i + 0.5) * colW, y);
+    });
+    y += fs * 1.4;
+    const row = (label: string, color: string, cell: (d: string, x: number, top: number, w: number) => void) => {
+      if (y > bh) return;
+      ctx.textAlign = 'left';
+      ctx.fillStyle = color;
+      font(ctx, fs * 0.9, 650);
+      ctx.fillText(label, pad, y, nameW - fs * 0.3);
+      days.forEach((d, i) => cell(d, pad + nameW + i * colW + colW * 0.08, y - cellH / 2, colW * 0.84));
+      y += rowH;
+    };
+    row('기분', INK, (d, x, top, w) => {
+      const mood = getMood(tracker, d);
+      rrect(ctx, x, top, w, cellH, cellH * 0.28);
+      if (mood) {
+        ctx.fillStyle = moodColor(tracker, mood);
+        ctx.fill();
+        ctx.fillStyle = INK;
+        ctx.textAlign = 'center';
+        font(ctx, Math.min(fs, cellH * 0.75), 400);
+        ctx.fillText(MOOD_EMOJI[mood], x + w / 2, top + cellH / 2 + fs * 0.05);
+      } else {
+        ctx.setLineDash([fs * 0.2, fs * 0.2]);
+        ctx.strokeStyle = LINE;
+        ctx.lineWidth = Math.max(0.5, fs * 0.06);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    });
+    for (const h of habits) {
+      row(h.name, h.color, (d, x, top, w) => {
+        rrect(ctx, x, top, w, cellH, cellH * 0.2);
+        if (isHabitDone(tracker, d, h.id)) {
+          ctx.fillStyle = h.color;
+          ctx.fill();
+        } else {
+          ctx.strokeStyle = LINE;
+          ctx.lineWidth = Math.max(0.5, fs * 0.06);
+          ctx.stroke();
+        }
+      });
+    }
+    ctx.restore();
+    return;
+  }
+
   if (el.trackerType === 'today') {
-    const fs = bw / 15;
+    const fs = todayBlockFontSize(bw, bh, habits.length);
     const pad = fs * 0.7;
     const dateKey = resolveTrackerDate(el, nb, pageId);
     let y = pad + fs * 0.6;

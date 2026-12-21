@@ -1,7 +1,34 @@
-import { PDFArray, PDFDocument, PDFName, PDFPage, StandardFonts, degrees, rgb } from 'pdf-lib';
+import {
+  PDFArray,
+  PDFDocument,
+  PDFName,
+  StandardFonts,
+  rgb,
+  type PDFFont,
+  type PDFPage,
+  type RGB,
+} from 'pdf-lib';
 import { drawKoreanVectorText } from './koreanHolidayGlyphs.ts';
+import {
+  DAY_MS,
+  DIARY_YEAR,
+  HEADER_H,
+  MEMO_PAGES,
+  buildDays,
+  buildWeeks,
+  dailyRects,
+  diaryFrame,
+  formatUtcDateKey,
+  sampleDiaryTrackerBlocks,
+  trackerPageRects,
+  weeklyRects,
+  type DiaryLayout,
+  type DiaryOrientation,
+  type SampleDiaryTrackerBlock,
+} from './sampleDiaryLayout.ts';
 
-export const DIARY_YEAR = 2027;
+export { DIARY_YEAR };
+export type { DiaryLayout, DiaryOrientation, SampleDiaryTrackerBlock };
 
 /**
  * Verified 2027 South Korean public & substitute holidays (우주항공청 2027년 월력요항 기준).
@@ -33,61 +60,55 @@ export const KOREAN_HOLIDAYS_2027: Record<string, string> = {
   '2027-12-27': '대체공휴일',
 };
 
+export interface SampleDiaryOptions {
+  /** landscape 1024×768 (tablet sideways) or portrait 768×1024 (phone, tablet upright) */
+  orientation?: DiaryOrientation;
+  layout?: DiaryLayout;
+}
+
 export interface SampleDiaryPdfResult {
   pdfBytes: Uint8Array;
   /** 1-based page number recommended for initial open (matching weekly page if in range, else 1 Cover) */
   dailyPageNumber: number;
   /** YYYY-MM-DD -> 1-based PDF page number */
   dateMapByPdfPage: Record<string, number>;
-  /** Total page count (71) */
+  /** Total page count */
   pageCount: number;
+  /** Tracker blocks laid out on the monthly tracker pages and weekly spreads */
+  trackerBlocks: SampleDiaryTrackerBlock[];
+  orientation: DiaryOrientation;
+  layout: DiaryLayout;
 }
 
-const MONTH_FULL_SPACED = [
-  'J A N U A R Y',
-  'F E B R U A R Y',
-  'M A R C H',
-  'A P R I L',
-  'M A Y',
-  'J U N E',
-  'J U L Y',
-  'A U G U S T',
-  'S E P T E M B E R',
-  'O C T O B E R',
-  'N O V E M B E R',
-  'D E C E M B E R',
+const MONTH_FULL = [
+  'JANUARY',
+  'FEBRUARY',
+  'MARCH',
+  'APRIL',
+  'MAY',
+  'JUNE',
+  'JULY',
+  'AUGUST',
+  'SEPTEMBER',
+  'OCTOBER',
+  'NOVEMBER',
+  'DECEMBER',
 ];
-
-const MONTH_ABBR = [
-  'JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN',
-  'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC',
-];
-
+const MONTH_ABBR = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
 const WEEKDAY_SUN_FIRST = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
 const WEEKDAY_MON_FIRST = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
 
-const DAY_MS = 86_400_000;
 
-function formatUtcDateKey(ms: number): string {
-  const d = new Date(ms);
-  const y = d.getUTCFullYear();
-  const m = String(d.getUTCMonth() + 1).padStart(2, '0');
-  const day = String(d.getUTCDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
-}
+const pad2 = (n: number) => String(n).padStart(2, '0');
+const spaced = (s: string) => s.split('').join(' ');
 
 function formatUtcMonthDay(ms: number): string {
   const d = new Date(ms);
-  const m = String(d.getUTCMonth() + 1).padStart(2, '0');
-  const day = String(d.getUTCDate()).padStart(2, '0');
-  return `${m}.${day}`;
+  return `${pad2(d.getUTCMonth() + 1)}.${pad2(d.getUTCDate())}`;
 }
 
 function formatLocalDateKey(date: Date): string {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, '0');
-  const d = String(date.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
 }
 
 function getUtcDaysInMonth(year: number, month1To12: number): number {
@@ -98,23 +119,12 @@ function getUtcFirstDayOfMonth(year: number, month1To12: number): number {
   return new Date(Date.UTC(year, month1To12 - 1, 1)).getUTCDay();
 }
 
-function build2027Weeks(): number[] {
-  const jan1Ms = Date.UTC(DIARY_YEAR, 0, 1);
-  const jan1WeekdaySun0 = new Date(jan1Ms).getUTCDay();
-  const mondayOffset = (jan1WeekdaySun0 + 6) % 7; // 2027-01-01 is Fri(5) -> offset 4 -> 2026-12-28
-  const firstMondayMs = jan1Ms - mondayOffset * DAY_MS;
-  const weeks: number[] = [];
-  for (let i = 0; i < 53; i += 1) {
-    weeks.push(firstMondayMs + i * 7 * DAY_MS);
-  }
-  return weeks;
-}
-
-function getPrimaryMonthForWeek(weekMondayMs: number): number {
+/** The month a week mostly belongs to (its Thursday), clamped to the diary year */
+function getPrimaryMonthForWeek(weekMondayMs: number, year: number): number {
   const thursday = new Date(weekMondayMs + 3 * DAY_MS);
   const y = thursday.getUTCFullYear();
-  if (y < DIARY_YEAR) return 1;
-  if (y > DIARY_YEAR) return 12;
+  if (y < year) return 1;
+  if (y > year) return 12;
   return thursday.getUTCMonth() + 1;
 }
 
@@ -143,921 +153,566 @@ function addInternalLinkAnnotation(
   }
 }
 
+// ---------------------------------------------------------------------------
+// Palette
+
+const C_FRAME = rgb(0.955, 0.956, 0.962);
+const C_PAPER = rgb(1, 1, 1);
+const C_TAB = rgb(0.918, 0.922, 0.932);
+const C_BORDER = rgb(0.84, 0.85, 0.88);
+const C_GRID = rgb(0.9, 0.91, 0.93);
+const C_SOFT = rgb(0.968, 0.97, 0.977);
+const C_DISABLED = rgb(0.945, 0.947, 0.953);
+const C_INK = rgb(0.27, 0.28, 0.32);
+const C_MUTED = rgb(0.54, 0.56, 0.6);
+const C_RED = rgb(0.77, 0.27, 0.27);
+const C_BLUE = rgb(0.28, 0.45, 0.72);
+const C_SAT_TINT = rgb(0.945, 0.958, 0.985);
+const C_SUN_TINT = rgb(0.99, 0.955, 0.955);
+const C_HOLIDAY_TINT = rgb(0.996, 0.935, 0.935);
+
+/** Text colour for a date: Sunday / holiday red, Saturday blue */
+function dayColor(weekdaySun0: number, holiday: boolean): RGB {
+  if (weekdaySun0 === 0 || holiday) return C_RED;
+  if (weekdaySun0 === 6) return C_BLUE;
+  return C_INK;
+}
+
+// ---------------------------------------------------------------------------
+
 export async function generateSampleDiaryPdf(
   referenceDate: Date = new Date(),
+  options: SampleDiaryOptions = {},
 ): Promise<SampleDiaryPdfResult> {
+  const orientation = options.orientation ?? 'landscape';
+  const portrait = orientation === 'portrait';
+  const layout = options.layout ?? 'weekly';
+  const daily = layout === 'daily';
+  const year = DIARY_YEAR;
+  const holidays = KOREAN_HOLIDAYS_2027;
   const doc = await PDFDocument.create();
-  doc.setTitle(`Syncote ${DIARY_YEAR} Digital Diary`);
+  doc.setTitle(`Syncote ${year} Digital Diary`);
   doc.setAuthor('Syncote');
-  doc.setSubject('2027 Minimalist Hyperlinked Diary (Monthly, Weekly Diary, Weekly Checklist, Memo)');
+  doc.setSubject(`${year} Hyperlinked Diary (Monthly, Weekly, Checklist, Memo)`);
 
   const fontRegular = await doc.embedFont(StandardFonts.Helvetica);
   const fontBold = await doc.embedFont(StandardFonts.HelveticaBold);
 
-  // Landscape 4:3 (matching reference diary dimensions)
-  const W = 1024;
-  const H = 768;
+  const frame = diaryFrame(orientation);
+  const { W, H } = frame;
 
-  // Palette
-  const frameBg = rgb(0.955, 0.956, 0.962);
-  const paperWhite = rgb(1, 1, 1);
-  const tabInactiveBg = rgb(0.918, 0.922, 0.932);
-  const borderLight = rgb(0.84, 0.85, 0.88);
-  const gridLight = rgb(0.9, 0.91, 0.93);
-  const softFill = rgb(0.968, 0.97, 0.977);
-  const disabledFill = rgb(0.945, 0.947, 0.953);
-  const inkDark = rgb(0.27, 0.28, 0.32);
-  const inkMuted = rgb(0.54, 0.56, 0.6);
-  const watermarkGray = rgb(0.91, 0.915, 0.928);
-  const holidayRed = rgb(0.77, 0.27, 0.27);
-  const satBlue = rgb(0.28, 0.45, 0.72);
+  // Frame: tab bar on top, white sheet below. All layout below uses top-left coordinates.
+  const { M, TAB_H, SHEET_TOP, content } = frame;
 
-  // Sheet & tab bar geometry
-  const sheetX = 14;
-  const sheetY = 16;
-  const sheetW = W - sheetX * 2; // 996
-  const sheetH = 708; // top edge = 724
-  const tabY = sheetY + sheetH; // 724
-  const tabH = 32;
-  const tabCount = 14;
-  const tabW = sheetW / tabCount;
+  // --- drawing helpers (top-left origin) ----------------------------------
+  type TextOpts = {
+    size: number;
+    bold?: boolean;
+    color?: RGB;
+    align?: 'left' | 'center' | 'right';
+    maxWidth?: number;
+  };
+  const text = (page: PDFPage, s: string, x: number, baseline: number, o: TextOpts): number => {
+    const font: PDFFont = o.bold ? fontBold : fontRegular;
+    let size = o.size;
+    let w = font.widthOfTextAtSize(s, size);
+    if (o.maxWidth && w > o.maxWidth) {
+      size *= o.maxWidth / w;
+      w = o.maxWidth;
+    }
+    const dx = o.align === 'center' ? -w / 2 : o.align === 'right' ? -w : 0;
+    page.drawText(s, { x: x + dx, y: H - baseline, size, font, color: o.color ?? C_INK });
+    return w;
+  };
+  const textWidth = (s: string, size: number, bold = false) =>
+    (bold ? fontBold : fontRegular).widthOfTextAtSize(s, size);
+  const korean = (
+    page: PDFPage,
+    s: string,
+    x: number,
+    baseline: number,
+    o: { size: number; color?: RGB; align?: 'left' | 'right' | 'center'; maxWidth?: number },
+  ) =>
+    drawKoreanVectorText(page, s, {
+      x,
+      y: H - baseline,
+      size: o.size,
+      color: o.color ?? C_RED,
+      align: o.align,
+      maxWidth: o.maxWidth,
+    });
+  const rect = (
+    page: PDFPage,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    fill?: RGB,
+    border?: RGB,
+    borderWidth = 0.7,
+  ) =>
+    page.drawRectangle({
+      x,
+      y: H - y - h,
+      width: w,
+      height: h,
+      color: fill,
+      borderColor: border,
+      borderWidth: border ? borderWidth : 0,
+    });
+  const hline = (page: PDFPage, x1: number, x2: number, y: number, thickness = 0.5, color = C_GRID) =>
+    page.drawLine({ start: { x: x1, y: H - y }, end: { x: x2, y: H - y }, thickness, color });
+  const vline = (page: PDFPage, x: number, y1: number, y2: number, thickness = 0.5, color = C_GRID) =>
+    page.drawLine({ start: { x, y: H - y1 }, end: { x, y: H - y2 }, thickness, color });
+  const link = (page: PDFPage, target: PDFPage, x: number, y: number, w: number, h: number) =>
+    addInternalLinkAnnotation(doc, page, target, x, H - y - h, w, h);
+  const grid = (page: PDFPage, x: number, y: number, w: number, h: number, step: number, thickness = 0.4) => {
+    for (let gx = x + step; gx < x + w - 1; gx += step) vline(page, gx, y, y + h, thickness);
+    for (let gy = y + step; gy < y + h - 1; gy += step) hline(page, x, x + w, gy, thickness);
+  };
 
-  // 1. Pre-allocate all 71 pages so forward/backward hyperlinks can reference any PDFPage directly
-  const pCover = doc.addPage([W, H]); // Page 1
-  const pAnnualIndex = doc.addPage([W, H]); // Page 2
-  const pYearlyPlan = doc.addPage([W, H]); // Page 3
-
-  const monthlyPages: PDFPage[] = []; // Pages 4..15
+  // --- pages (allocated up front so links can point anywhere) ---------------
+  const add = () => doc.addPage([W, H]);
+  const pCover = add();
+  const pIndex = add();
+  const pYearly = add();
+  const monthlyPages: PDFPage[] = [];
+  const trackerPages: PDFPage[] = [];
   for (let m = 0; m < 12; m += 1) {
-    monthlyPages.push(doc.addPage([W, H]));
+    monthlyPages.push(add());
+    trackerPages.push(add());
   }
+  const weekMondays = buildWeeks(year);
+  const weeklyPages = daily ? [] : weekMondays.map(() => add());
+  const dayKeys = buildDays(year);
+  const dailyPages = daily ? dayKeys.map(() => add()) : [];
+  const memoPages = Array.from({ length: MEMO_PAGES }, () => add());
 
-  const weekMondays = build2027Weeks(); // 53 weeks
-  const weeklyPages: PDFPage[] = []; // Pages 16..68
-  for (let w = 0; w < weekMondays.length; w += 1) {
-    weeklyPages.push(doc.addPage([W, H]));
-  }
+  const allPages = doc.getPages();
+  const pageNumber = (p: PDFPage) => allPages.indexOf(p) + 1;
 
-  const memoPages: PDFPage[] = []; // Pages 69..71
-  for (let i = 0; i < 3; i += 1) {
-    memoPages.push(doc.addPage([W, H]));
-  }
-
-  // Date -> 1-based weekly PDF page number (16..68)
+  const weekIndexByDate: Record<string, number> = {};
   const dateMapByPdfPage: Record<string, number> = {};
   weekMondays.forEach((mondayMs, weekIdx) => {
-    const pdfPageNum = 16 + weekIdx;
     for (let d = 0; d < 7; d += 1) {
-      dateMapByPdfPage[formatUtcDateKey(mondayMs + d * DAY_MS)] = pdfPageNum;
+      const key = formatUtcDateKey(mondayMs + d * DAY_MS);
+      weekIndexByDate[key] = weekIdx;
+      if (!daily) dateMapByPdfPage[key] = pageNumber(weeklyPages[weekIdx]);
     }
   });
+  const dayIndexByDate: Record<string, number> = {};
+  dayKeys.forEach((key, i) => {
+    dayIndexByDate[key] = i;
+    if (daily) dateMapByPdfPage[key] = pageNumber(dailyPages[i]);
+  });
+  /** The page a date jumps to: its day page, or the weekly spread holding it */
+  const pageForDate = (dateKey: string) =>
+    daily ? dailyPages[dayIndexByDate[dateKey] ?? 0] : weeklyPages[weekIndexByDate[dateKey] ?? 0];
 
-  // Top 14 tabs definition: <, 1..12, memo
+  // --- shared chrome ---------------------------------------------------------
   const topTabs: Array<{ label: string; target: PDFPage }> = [
-    { label: '<', target: pCover },
+    { label: String(year), target: pCover },
     ...monthlyPages.map((pg, idx) => ({ label: String(idx + 1), target: pg })),
-    { label: 'memo', target: memoPages[0] },
+    { label: 'MEMO', target: memoPages[0] },
   ];
+  const TAB_MEMO = topTabs.length - 1;
 
   const drawChrome = (page: PDFPage, activeTabIdx: number) => {
-    page.drawRectangle({ x: 0, y: 0, width: W, height: H, color: frameBg });
-    page.drawRectangle({
-      x: sheetX,
-      y: sheetY,
-      width: sheetW,
-      height: sheetH,
-      color: paperWhite,
-      borderColor: borderLight,
-      borderWidth: 0.8,
-    });
-
+    rect(page, 0, 0, W, H, C_FRAME);
+    rect(page, M, SHEET_TOP, W - 2 * M, H - SHEET_TOP - M, C_PAPER, C_BORDER, 0.8);
+    const tabW = (W - 2 * M) / topTabs.length;
     topTabs.forEach((tab, idx) => {
-      const tx = sheetX + idx * tabW;
-      const isActive = idx === activeTabIdx;
-
-      page.drawRectangle({
-        x: tx,
-        y: tabY,
-        width: tabW,
-        height: isActive ? tabH + 2 : tabH,
-        color: isActive ? paperWhite : tabInactiveBg,
-        borderColor: borderLight,
-        borderWidth: 0.65,
+      const tx = M + idx * tabW;
+      const active = idx === activeTabIdx;
+      rect(page, tx, M, tabW, active ? TAB_H + 1 : TAB_H, active ? C_PAPER : C_TAB, C_BORDER, 0.65);
+      // Merge the active tab into the sheet
+      if (active) rect(page, tx + 0.8, SHEET_TOP - 1.5, tabW - 1.6, 3, C_PAPER);
+      text(page, tab.label, tx + tabW / 2, M + TAB_H / 2 + 3.4, {
+        size: 9,
+        bold: true,
+        color: active ? C_INK : C_MUTED,
+        align: 'center',
+        maxWidth: tabW - 8,
       });
-
-      if (isActive) {
-        // Erase bottom seam between active tab and sheet
-        page.drawRectangle({
-          x: tx + 0.8,
-          y: tabY - 1.2,
-          width: tabW - 1.6,
-          height: 2.6,
-          color: paperWhite,
-        });
-      }
-
-      const fontSize = tab.label === 'memo' ? 9 : 9.5;
-      const labelW = fontBold.widthOfTextAtSize(tab.label, fontSize);
-      page.drawText(tab.label, {
-        x: tx + (tabW - labelW) / 2,
-        y: tabY + 11,
-        size: fontSize,
-        font: fontBold,
-        color: isActive ? inkDark : inkMuted,
-      });
-
-      addInternalLinkAnnotation(doc, page, tab.target, tx, tabY, tabW, tabH);
+      link(page, tab.target, tx, M, tabW, TAB_H);
     });
   };
 
+  type NavItem = { label: string; target: PDFPage; active?: boolean };
+  /** Left: big number + spaced title + caption. Right: navigation buttons. Returns body top. */
+  const drawHeader = (
+    page: PDFPage,
+    h: { big: string; title: string; caption: string; nav?: NavItem[]; color?: RGB; holiday?: string },
+  ): number => {
+    const { x, y, w } = content;
+    const bigW = text(page, h.big, x, y + 33, { size: 36, bold: true, color: h.color });
+    text(page, spaced(h.title), x + bigW + 14, y + 16, { size: 14, bold: true, color: h.color });
+    const capW = text(page, h.caption, x + bigW + 14, y + 31, { size: 9, color: C_MUTED });
+    if (h.holiday) korean(page, h.holiday, x + bigW + 14 + capW + 10, y + 31.3, { size: 9.5 });
+    let right = x + w;
+    const btnH = 24;
+    for (const item of [...(h.nav ?? [])].reverse()) {
+      const bw = Math.max(btnH, textWidth(item.label, 8.5, true) + 20);
+      right -= bw;
+      rect(page, right, y + 6, bw, btnH, item.active ? C_INK : C_SOFT, C_BORDER, 0.65);
+      text(page, item.label, right + bw / 2, y + 6 + btnH / 2 + 3, {
+        size: 8.5,
+        bold: true,
+        color: item.active ? C_PAPER : C_INK,
+        align: 'center',
+      });
+      link(page, item.target, right, y + 6, bw, btnH);
+      right -= 6;
+    }
+    hline(page, x, x + w, y + 46, 0.8, C_BORDER);
+    return y + HEADER_H;
+  };
+
   // =========================================================================
-  // PAGE 1: COVER (20 / 27 DIARY)
+  // COVER
   // =========================================================================
   drawChrome(pCover, 0);
+  {
+    const cx = W / 2;
+    const b20 = H * 0.45;
+    text(pCover, String(year).slice(0, 2), cx, b20, { size: 124, bold: true, align: 'center' });
+    text(pCover, String(year).slice(2), cx, b20 + 110, { size: 124, bold: true, align: 'center' });
+    text(pCover, spaced('DIARY'), cx, b20 + 148, { size: 22, color: C_MUTED, align: 'center' });
 
-  const cov20W = fontBold.widthOfTextAtSize('20', 124);
-  const cov27W = fontBold.widthOfTextAtSize('27', 124);
-  const covDiaryLabel = 'D I A R Y';
-  const covDiaryW = fontRegular.widthOfTextAtSize(covDiaryLabel, 22);
-
-  pCover.drawText('20', {
-    x: (W - cov20W) / 2,
-    y: 422,
-    size: 124,
-    font: fontBold,
-    color: inkDark,
-  });
-  pCover.drawText('27', {
-    x: (W - cov27W) / 2,
-    y: 312,
-    size: 124,
-    font: fontBold,
-    color: inkDark,
-  });
-  pCover.drawText(covDiaryLabel, {
-    x: (W - covDiaryW) / 2,
-    y: 274,
-    size: 22,
-    font: fontRegular,
-    color: inkMuted,
-  });
-
-  // Minimalist quick-jump pills on cover
-  const coverPills: Array<{ label: string; target: PDFPage }> = [
-    { label: 'ANNUAL HOLIDAYS', target: pAnnualIndex },
-    { label: 'YEARLY PLAN', target: pYearlyPlan },
-    { label: 'JANUARY', target: monthlyPages[0] },
-    { label: 'MEMO', target: memoPages[0] },
-  ];
-  const pillW = 138;
-  const pillH = 28;
-  const pillGap = 14;
-  const totalPillsW = coverPills.length * pillW + (coverPills.length - 1) * pillGap;
-  const pillStartX = (W - totalPillsW) / 2;
-  const pillY = 178;
-
-  coverPills.forEach((pill, i) => {
-    const px = pillStartX + i * (pillW + pillGap);
-    pCover.drawRectangle({
-      x: px,
-      y: pillY,
-      width: pillW,
-      height: pillH,
-      color: softFill,
-      borderColor: borderLight,
-      borderWidth: 0.75,
+    const pills: NavItem[] = [
+      { label: 'KEY DATES', target: pIndex },
+      { label: 'YEARLY PLAN', target: pYearly },
+      { label: 'JANUARY', target: monthlyPages[0] },
+      { label: 'MEMO', target: memoPages[0] },
+    ];
+    const pillW = 138;
+    const pillH = 30;
+    const gap = 14;
+    const total = pills.length * pillW + (pills.length - 1) * gap;
+    const py = b20 + 216;
+    pills.forEach((pill, i) => {
+      const px = cx - total / 2 + i * (pillW + gap);
+      rect(pCover, px, py, pillW, pillH, C_SOFT, C_BORDER, 0.75);
+      text(pCover, pill.label, px + pillW / 2, py + pillH / 2 + 3, { size: 8.5, bold: true, align: 'center' });
+      link(pCover, pill.target, px, py, pillW, pillH);
     });
-    const tw = fontBold.widthOfTextAtSize(pill.label, 8.5);
-    pCover.drawText(pill.label, {
-      x: px + (pillW - tw) / 2,
-      y: pillY + 10.5,
-      size: 8.5,
-      font: fontBold,
-      color: inkDark,
-    });
-    addInternalLinkAnnotation(doc, pCover, pill.target, px, pillY, pillW, pillH);
-  });
-
-  const subMark = `SYNCOTE  •  ${DIARY_YEAR} PLANNER`;
-  const subMarkW = fontRegular.widthOfTextAtSize(subMark, 9);
-  pCover.drawText(subMark, {
-    x: (W - subMarkW) / 2,
-    y: 42,
-    size: 9,
-    font: fontRegular,
-    color: inkMuted,
-  });
-
-  // =========================================================================
-  // PAGE 2: ANNUAL KEY DATES & 2027 KOREAN HOLIDAY TRACKER
-  // =========================================================================
-  drawChrome(pAnnualIndex, 0);
-
-  pAnnualIndex.drawText(`${DIARY_YEAR} ANNUAL KEY DATES & HOLIDAYS`, {
-    x: 34,
-    y: 696,
-    size: 11,
-    font: fontBold,
-    color: inkDark,
-  });
-
-  const yearlyLinkLabel = 'YEARLY PLAN ->';
-  const yearlyLinkW = 104;
-  pAnnualIndex.drawRectangle({
-    x: 886,
-    y: 690,
-    width: yearlyLinkW,
-    height: 20,
-    color: softFill,
-    borderColor: borderLight,
-    borderWidth: 0.65,
-  });
-  pAnnualIndex.drawText(yearlyLinkLabel, {
-    x: 899,
-    y: 696.5,
-    size: 8,
-    font: fontBold,
-    color: inkDark,
-  });
-  addInternalLinkAnnotation(doc, pAnnualIndex, pYearlyPlan, 886, 690, yearlyLinkW, 20);
-
-  const idxLeft = 34;
-  const idxNumColW = 24;
-  const idxMonthColW = (990 - (idxLeft + idxNumColW)) / 12; // ~77.67
-  const idxHeaderY = 664;
-  const idxHeaderH = 20;
-  const idxRowH = 20;
-
-  // Corner box
-  pAnnualIndex.drawRectangle({
-    x: idxLeft,
-    y: idxHeaderY,
-    width: idxNumColW,
-    height: idxHeaderH,
-    color: softFill,
-    borderColor: borderLight,
-    borderWidth: 0.6,
-  });
-
-  for (let m = 1; m <= 12; m += 1) {
-    const mx = idxLeft + idxNumColW + (m - 1) * idxMonthColW;
-    pAnnualIndex.drawRectangle({
-      x: mx,
-      y: idxHeaderY,
-      width: idxMonthColW,
-      height: idxHeaderH,
-      color: softFill,
-      borderColor: borderLight,
-      borderWidth: 0.6,
-    });
-    const mTitle = `${String(m).padStart(2, '0')} ${MONTH_ABBR[m - 1]}`;
-    const mTitleW = fontBold.widthOfTextAtSize(mTitle, 7.5);
-    pAnnualIndex.drawText(mTitle, {
-      x: mx + (idxMonthColW - mTitleW) / 2,
-      y: idxHeaderY + 7,
-      size: 7.5,
-      font: fontBold,
-      color: inkDark,
-    });
-    addInternalLinkAnnotation(doc, pAnnualIndex, monthlyPages[m - 1], mx, idxHeaderY, idxMonthColW, idxHeaderH);
+    text(pCover, `SYNCOTE  -  ${year} PLANNER`, cx, H - M - 26, { size: 9, color: C_MUTED, align: 'center' });
   }
 
-  for (let day = 1; day <= 31; day += 1) {
-    const ry = idxHeaderY - day * idxRowH;
-    pAnnualIndex.drawRectangle({
-      x: idxLeft,
-      y: ry,
-      width: idxNumColW,
-      height: idxRowH,
-      color: softFill,
-      borderColor: borderLight,
-      borderWidth: 0.5,
+  // =========================================================================
+  // KEY DATES & HOLIDAYS (31 rows x 12 months)
+  // =========================================================================
+  drawChrome(pIndex, 0);
+  {
+    const bodyTop = drawHeader(pIndex, {
+      big: String(year),
+      title: 'KEY DATES',
+      caption: 'KOREAN PUBLIC HOLIDAYS',
+      nav: [{ label: 'YEARLY PLAN  >', target: pYearly }],
     });
-    const dStr = String(day);
-    const dStrW = fontBold.widthOfTextAtSize(dStr, 7.5);
-    pAnnualIndex.drawText(dStr, {
-      x: idxLeft + (idxNumColW - dStrW) / 2,
-      y: ry + 7,
-      size: 7.5,
-      font: fontBold,
-      color: inkMuted,
-    });
+    const { x, w, bottom } = content;
+    const dayColW = 24;
+    const colW = (w - dayColW) / 12;
+    const headH = 20;
+    const rowH = (bottom - bodyTop - headH) / 31;
 
+    rect(pIndex, x, bodyTop, dayColW, headH, C_SOFT, C_BORDER, 0.6);
     for (let m = 1; m <= 12; m += 1) {
-      const mx = idxLeft + idxNumColW + (m - 1) * idxMonthColW;
-      const daysInThisMonth = getUtcDaysInMonth(DIARY_YEAR, m);
-      if (day > daysInThisMonth) {
-        pAnnualIndex.drawRectangle({
-          x: mx,
-          y: ry,
-          width: idxMonthColW,
-          height: idxRowH,
-          color: disabledFill,
-          borderColor: borderLight,
-          borderWidth: 0.45,
-        });
-        continue;
-      }
-
-      const dateMs = Date.UTC(DIARY_YEAR, m - 1, day);
-      const dow = new Date(dateMs).getUTCDay(); // 0=Sun, 6=Sat
-      const dateKey = formatUtcDateKey(dateMs);
-      const holidayName = KOREAN_HOLIDAYS_2027[dateKey];
-      const isWeekend = dow === 0 || dow === 6;
-
-      pAnnualIndex.drawRectangle({
-        x: mx,
-        y: ry,
-        width: idxMonthColW,
-        height: idxRowH,
-        color: holidayName ? rgb(0.996, 0.965, 0.965) : isWeekend ? softFill : paperWhite,
-        borderColor: borderLight,
-        borderWidth: 0.45,
+      const mx = x + dayColW + (m - 1) * colW;
+      rect(pIndex, mx, bodyTop, colW, headH, C_SOFT, C_BORDER, 0.6);
+      text(pIndex, `${pad2(m)} ${MONTH_ABBR[m - 1]}`, mx + colW / 2, bodyTop + headH / 2 + 2.7, {
+        size: 7.5,
+        bold: true,
+        align: 'center',
       });
-
-      if (holidayName) {
-        drawKoreanVectorText(pAnnualIndex, holidayName, {
-          x: mx + 4,
-          y: ry + 7,
-          size: 7,
-          color: holidayRed,
-          maxWidth: idxMonthColW - 8,
-        });
-      } else if (dow === 0) {
-        pAnnualIndex.drawText('s', {
-          x: mx + idxMonthColW - 10,
-          y: ry + 7,
-          size: 7.5,
-          font: fontRegular,
-          color: holidayRed,
-        });
-      } else if (dow === 6) {
-        pAnnualIndex.drawText('s', {
-          x: mx + idxMonthColW - 10,
-          y: ry + 7,
-          size: 7.5,
-          font: fontRegular,
-          color: satBlue,
-        });
+      link(pIndex, monthlyPages[m - 1], mx, bodyTop, colW, headH);
+    }
+    for (let day = 1; day <= 31; day += 1) {
+      const ry = bodyTop + headH + (day - 1) * rowH;
+      rect(pIndex, x, ry, dayColW, rowH, C_SOFT, C_BORDER, 0.5);
+      text(pIndex, String(day), x + dayColW / 2, ry + rowH / 2 + 2.7, {
+        size: 7.5,
+        bold: true,
+        color: C_MUTED,
+        align: 'center',
+      });
+      for (let m = 1; m <= 12; m += 1) {
+        const mx = x + dayColW + (m - 1) * colW;
+        if (day > getUtcDaysInMonth(year, m)) {
+          rect(pIndex, mx, ry, colW, rowH, C_DISABLED, C_BORDER, 0.45);
+          continue;
+        }
+        const dateMs = Date.UTC(year, m - 1, day);
+        const dow = new Date(dateMs).getUTCDay();
+        const holiday = holidays[formatUtcDateKey(dateMs)];
+        const fill = holiday ? C_HOLIDAY_TINT : dow === 0 ? C_SUN_TINT : dow === 6 ? C_SAT_TINT : C_PAPER;
+        rect(pIndex, mx, ry, colW, rowH, fill, C_BORDER, 0.45);
+        link(pIndex, pageForDate(formatUtcDateKey(dateMs)), mx, ry, colW, rowH);
+        if (holiday) {
+          korean(pIndex, holiday, mx + 4, ry + rowH / 2 + 2.5, { size: 7, maxWidth: colW - 8 });
+        }
       }
     }
   }
 
   // =========================================================================
-  // PAGE 3: 2027 YEARLY PLAN GRID (4 x 3 MONTHS WITH FINE GRID)
+  // YEARLY PLAN (12 month cards)
   // =========================================================================
-  drawChrome(pYearlyPlan, 0);
-
-  pYearlyPlan.drawText(String(DIARY_YEAR), {
-    x: 34,
-    y: 632,
-    size: 82,
-    font: fontBold,
-    color: inkDark,
-  });
-  pYearlyPlan.drawText('Y E A R L Y   P L A N', {
-    x: 234,
-    y: 642,
-    size: 16,
-    font: fontRegular,
-    color: inkMuted,
-  });
-
-  const backHolidaysLabel = '<- ANNUAL HOLIDAYS';
-  pYearlyPlan.drawRectangle({
-    x: 866,
-    y: 640,
-    width: 124,
-    height: 22,
-    color: softFill,
-    borderColor: borderLight,
-    borderWidth: 0.65,
-  });
-  pYearlyPlan.drawText(backHolidaysLabel, {
-    x: 879,
-    y: 647.5,
-    size: 8,
-    font: fontBold,
-    color: inkDark,
-  });
-  addInternalLinkAnnotation(doc, pYearlyPlan, pAnnualIndex, 866, 640, 124, 22);
-
-  const ypLeft = 34;
-  const ypTop = 610;
-  const ypColGap = 14;
-  const ypRowGap = 14;
-  const ypBoxW = (956 - 3 * ypColGap) / 4; // 228.5
-  const ypBoxH = 180;
-
-  for (let m = 0; m < 12; m += 1) {
-    const col = m % 4;
-    const row = Math.floor(m / 4);
-    const bx = ypLeft + col * (ypBoxW + ypColGap);
-    const by = ypTop - (row + 1) * ypBoxH - row * ypRowGap;
-
-    pYearlyPlan.drawRectangle({
-      x: bx,
-      y: by,
-      width: ypBoxW,
-      height: ypBoxH,
-      color: paperWhite,
-      borderColor: borderLight,
-      borderWidth: 0.8,
+  drawChrome(pYearly, 0);
+  {
+    const bodyTop = drawHeader(pYearly, {
+      big: String(year),
+      title: 'YEARLY PLAN',
+      caption: 'GOALS & PLANS BY MONTH',
+      nav: [{ label: '<  KEY DATES', target: pIndex }],
     });
-
-    // Header bar
-    const hdrH = 26;
-    pYearlyPlan.drawRectangle({
-      x: bx,
-      y: by + ypBoxH - hdrH,
-      width: ypBoxW,
-      height: hdrH,
-      color: softFill,
-      borderColor: borderLight,
-      borderWidth: 0.8,
-    });
-    const mNum = String(m + 1).padStart(2, '0');
-    pYearlyPlan.drawText(`${mNum}  ${MONTH_ABBR[m]}`, {
-      x: bx + 10,
-      y: by + ypBoxH - 18,
-      size: 11,
-      font: fontBold,
-      color: inkDark,
-    });
-    addInternalLinkAnnotation(doc, pYearlyPlan, monthlyPages[m], bx, by + ypBoxH - hdrH, ypBoxW, hdrH);
-
-    // Subtle internal grid lines inside yearly month card
-    const bodyTop = by + ypBoxH - hdrH;
-    const step = 14;
-    for (let gx = bx + step; gx < bx + ypBoxW - 1; gx += step) {
-      pYearlyPlan.drawLine({
-        start: { x: gx, y: by + 2 },
-        end: { x: gx, y: bodyTop - 2 },
-        thickness: 0.35,
-        color: gridLight,
-      });
-    }
-    for (let gy = by + step; gy < bodyTop - 1; gy += step) {
-      pYearlyPlan.drawLine({
-        start: { x: bx + 2, y: gy },
-        end: { x: bx + ypBoxW - 2, y: gy },
-        thickness: 0.35,
-        color: gridLight,
-      });
+    const cols = portrait ? 3 : 4;
+    const rows = 12 / cols;
+    const gap = 14;
+    const cardW = (content.w - (cols - 1) * gap) / cols;
+    const cardH = (content.bottom - bodyTop - (rows - 1) * gap) / rows;
+    for (let m = 0; m < 12; m += 1) {
+      const bx = content.x + (m % cols) * (cardW + gap);
+      const by = bodyTop + Math.floor(m / cols) * (cardH + gap);
+      const hdrH = 26;
+      rect(pYearly, bx, by, cardW, cardH, C_PAPER, C_BORDER, 0.8);
+      rect(pYearly, bx, by, cardW, hdrH, C_SOFT, C_BORDER, 0.8);
+      text(pYearly, `${pad2(m + 1)}  ${MONTH_ABBR[m]}`, bx + 10, by + hdrH / 2 + 4, { size: 11, bold: true });
+      text(pYearly, '>', bx + cardW - 10, by + hdrH / 2 + 4, { size: 10, bold: true, color: C_MUTED, align: 'right' });
+      link(pYearly, monthlyPages[m], bx, by, cardW, hdrH);
+      grid(pYearly, bx, by + hdrH, cardW, cardH - hdrH, 14, 0.35);
     }
   }
 
   // =========================================================================
-  // PAGES 4-15: 12 MONTHLY CALENDAR PAGES (SUN - SAT + LEFT 1week..6week TABS)
+  // MONTHLY CALENDARS (Sun–Sat rows, week tabs on the left)
   // =========================================================================
-  for (let mIdx = 0; mIdx < 12; mIdx += 1) {
-    const monthNum = mIdx + 1;
-    const page = monthlyPages[mIdx];
-    drawChrome(page, monthNum);
+  monthlyPages.forEach((page, mIdx) => {
+    const month = mIdx + 1;
+    drawChrome(page, month);
+    const nav: NavItem[] = [];
+    if (mIdx > 0) nav.push({ label: `<  ${MONTH_ABBR[mIdx - 1]}`, target: monthlyPages[mIdx - 1] });
+    nav.push({ label: 'HABIT & MOOD', target: trackerPages[mIdx] });
+    if (mIdx < 11) nav.push({ label: `${MONTH_ABBR[mIdx + 1]}  >`, target: monthlyPages[mIdx + 1] });
+    const bodyTop = drawHeader(page, { big: pad2(month), title: MONTH_FULL[mIdx], caption: String(year), nav });
 
-    const monthWatermark = String(monthNum).padStart(2, '0');
-    const wmW = fontBold.widthOfTextAtSize(monthWatermark, 62);
-    page.drawText(monthWatermark, {
-      x: (W - wmW) / 2,
-      y: 650,
-      size: 62,
-      font: fontBold,
-      color: watermarkGray,
-    });
-
-    const mSpaced = MONTH_FULL_SPACED[mIdx];
-    const mSpacedW = fontBold.widthOfTextAtSize(mSpaced, 20);
-    page.drawText(mSpaced, {
-      x: (W - mSpacedW) / 2,
-      y: 668,
-      size: 20,
-      font: fontBold,
-      color: inkDark,
-    });
-
-    const yearLabel = String(DIARY_YEAR);
-    const yearW = fontRegular.widthOfTextAtSize(yearLabel, 9.5);
-    page.drawText(yearLabel, {
-      x: (W - yearW) / 2,
-      y: 646,
-      size: 9.5,
-      font: fontRegular,
-      color: inkMuted,
-    });
-
-    // Prev / Next Month subtle nav links
-    if (mIdx > 0) {
-      const prevTxt = `< ${MONTH_ABBR[mIdx - 1]}`;
-      page.drawText(prevTxt, { x: 42, y: 662, size: 9, font: fontBold, color: inkMuted });
-      addInternalLinkAnnotation(doc, page, monthlyPages[mIdx - 1], 36, 650, 64, 30);
-    }
-    if (mIdx < 11) {
-      const nextTxt = `${MONTH_ABBR[mIdx + 1]} >`;
-      const nw = fontBold.widthOfTextAtSize(nextTxt, 9);
-      page.drawText(nextTxt, { x: 982 - nw, y: 662, size: 9, font: fontBold, color: inkMuted });
-      addInternalLinkAnnotation(doc, page, monthlyPages[mIdx + 1], 922, 650, 64, 30);
-    }
-
-    const calLeft = 74;
-    const calRight = 986;
-    const calW = calRight - calLeft; // 912
-    const cellW = calW / 7;
-    const weekStripLeft = 36;
-    const weekStripW = calLeft - weekStripLeft; // 38
-
-    const dowHeaderY = 610;
+    const stripW = 40;
+    const calX = content.x + stripW;
+    const cellW = (content.w - stripW) / 7;
+    const dowH = 22;
     WEEKDAY_SUN_FIRST.forEach((wd, col) => {
-      const wdW = fontBold.widthOfTextAtSize(wd, 11);
-      const color = col === 0 ? holidayRed : col === 6 ? satBlue : inkDark;
-      page.drawText(wd, {
-        x: calLeft + col * cellW + (cellW - wdW) / 2,
-        y: dowHeaderY,
-        size: 11,
-        font: fontBold,
-        color,
+      text(page, wd, calX + col * cellW + cellW / 2, bodyTop + 14, {
+        size: 10,
+        bold: true,
+        color: dayColor(col, false),
+        align: 'center',
       });
     });
 
-    const firstDow = getUtcFirstDayOfMonth(DIARY_YEAR, monthNum); // Sun=0..Sat=6
-    const daysInMonth = getUtcDaysInMonth(DIARY_YEAR, monthNum);
-    const numRows = Math.ceil((firstDow + daysInMonth) / 7); // 5 or 6
-
-    const calTop = 598;
-    const calBottom = 36;
-    const cellH = (calTop - calBottom) / numRows;
+    const firstDow = getUtcFirstDayOfMonth(year, month);
+    const daysInMonth = getUtcDaysInMonth(year, month);
+    const numRows = Math.ceil((firstDow + daysInMonth) / 7);
+    const gridTop = bodyTop + dowH;
+    const cellH = (content.bottom - gridTop) / numRows;
 
     for (let row = 0; row < numRows; row += 1) {
-      const ry = calTop - (row + 1) * cellH;
-
-      // Determine target weekly page for this Sun..Sat calendar row
-      let repDateKey: string | null = null;
-      let fallbackSunKey: string | null = null;
+      const ry = gridTop + row * cellH;
+      // The weekly spread (Mon–Sun) holding most of this Sun–Sat row: first in-month day after Sunday
+      let repKey: string | null = null;
+      let sundayKey: string | null = null;
+      let firstKey: string | null = null;
       for (let col = 0; col < 7; col += 1) {
         const dNum = row * 7 + col - firstDow + 1;
-        if (dNum >= 1 && dNum <= daysInMonth) {
-          const dk = formatUtcDateKey(Date.UTC(DIARY_YEAR, monthNum - 1, dNum));
-          if (col === 0) {
-            fallbackSunKey = dk;
-          } else if (!repDateKey) {
-            repDateKey = dk;
-          }
-        }
+        if (dNum < 1 || dNum > daysInMonth) continue;
+        const dk = formatUtcDateKey(Date.UTC(year, mIdx, dNum));
+        firstKey ??= dk;
+        if (col === 0) sundayKey = dk;
+        else if (!repKey) repKey = dk;
       }
-      const weekTargetKey = repDateKey ?? fallbackSunKey;
-      const targetWeeklyPdfPage = weekTargetKey ? dateMapByPdfPage[weekTargetKey] : 16;
-      const targetWeeklyPage = weeklyPages[Math.max(0, targetWeeklyPdfPage - 16)];
+      const weekKey = repKey ?? sundayKey;
+      const weekIdx = weekKey ? (weekIndexByDate[weekKey] ?? 0) : 0;
 
-      // Left vertical week tab (`1week`..`6week`)
-      page.drawRectangle({
-        x: weekStripLeft,
-        y: ry,
-        width: weekStripW,
-        height: cellH,
-        color: softFill,
-        borderColor: borderLight,
-        borderWidth: 0.7,
+      rect(page, content.x, ry, stripW, cellH, C_SOFT, C_BORDER, 0.7);
+      text(page, `W${pad2(weekIdx + 1)}`, content.x + stripW / 2, ry + cellH / 2 + 3, {
+        size: 9,
+        bold: true,
+        color: C_MUTED,
+        align: 'center',
       });
-      const wkLabel = `${row + 1}week`;
-      const wkLabelW = fontBold.widthOfTextAtSize(wkLabel, 11);
-      page.drawText(wkLabel, {
-        x: weekStripLeft + weekStripW / 2 + 4,
-        y: ry + (cellH - wkLabelW) / 2,
-        size: 11,
-        font: fontBold,
-        color: inkMuted,
-        rotate: degrees(90),
-      });
-      addInternalLinkAnnotation(doc, page, targetWeeklyPage, weekStripLeft, ry, weekStripW, cellH);
+      // Weekly diary: that week's spread. Daily diary: the row's first day.
+      link(page, daily ? pageForDate(firstKey ?? dayKeys[0]) : weeklyPages[weekIdx], content.x, ry, stripW, cellH);
 
-      // 7 Day cells (SUN..SAT)
       for (let col = 0; col < 7; col += 1) {
-        const cx = calLeft + col * cellW;
+        const cx = calX + col * cellW;
         const dNum = row * 7 + col - firstDow + 1;
         const inMonth = dNum >= 1 && dNum <= daysInMonth;
-
-        page.drawRectangle({
-          x: cx,
-          y: ry,
-          width: cellW,
-          height: cellH,
-          color: inMonth ? paperWhite : rgb(0.985, 0.986, 0.99),
-          borderColor: borderLight,
-          borderWidth: 0.65,
-        });
-
+        rect(page, cx, ry, cellW, cellH, inMonth ? C_PAPER : rgb(0.985, 0.986, 0.99), C_BORDER, 0.65);
         if (!inMonth) continue;
-
-        const dateKey = formatUtcDateKey(Date.UTC(DIARY_YEAR, monthNum - 1, dNum));
-        const holidayName = KOREAN_HOLIDAYS_2027[dateKey];
-        const numColor =
-          col === 0 || holidayName ? holidayRed : col === 6 ? satBlue : inkDark;
-
-        const numStr = String(dNum);
-        const numX = cx + 8;
-        const numY = ry + cellH - 18;
-        page.drawText(numStr, {
-          x: numX,
-          y: numY,
+        const dateKey = formatUtcDateKey(Date.UTC(year, mIdx, dNum));
+        const holiday = holidays[dateKey];
+        // Only the date number jumps to its page (the rest of the cell is for writing)
+        link(page, pageForDate(dateKey), cx, ry, 34, 24);
+        const numW = text(page, String(dNum), cx + 8, ry + 17, {
           size: 11.5,
-          font: fontBold,
-          color: numColor,
+          bold: true,
+          color: dayColor(col, Boolean(holiday)),
         });
-
-        if (holidayName) {
-          const numWidth = fontBold.widthOfTextAtSize(numStr, 11.5);
-          drawKoreanVectorText(page, holidayName, {
-            x: numX + numWidth + 5,
-            y: numY + 0.3,
-            size: 8.5,
-            color: holidayRed,
-            maxWidth: cellW - numWidth - 18,
-          });
+        if (holiday) {
+          korean(page, holiday, cx + 8 + numW + 5, ry + 16.7, { size: 8.5, maxWidth: cellW - numW - 18 });
         }
-      }
-    }
-  }
-
-  // =========================================================================
-  // PAGES 16-68: 53 WEEKLY DIARY PAGES (CHECKLIST + MON-SUN)
-  // =========================================================================
-  const gridLeft = 40;
-  const gridRight = 984;
-  const colGap = 14;
-  const rowGap = 16;
-  const cardW = (gridRight - gridLeft - colGap * 3) / 4; // 225.5
-  const row1Top = 636;
-  const gridBottom = 34;
-  const cardH = (row1Top - gridBottom - rowGap) / 2; // 293
-  const row2Top = row1Top - cardH - rowGap;
-
-  weekMondays.forEach((mondayMs, weekIdx) => {
-    const page = weeklyPages[weekIdx];
-    const primaryMonth = getPrimaryMonthForWeek(mondayMs);
-    drawChrome(page, primaryMonth);
-
-    const monthWatermark = String(primaryMonth).padStart(2, '0');
-    const wmW = fontBold.widthOfTextAtSize(monthWatermark, 58);
-    page.drawText(monthWatermark, {
-      x: (W - wmW) / 2,
-      y: 652,
-      size: 58,
-      font: fontBold,
-      color: watermarkGray,
-    });
-
-    const weeklyTitle = 'W E E K L Y';
-    const weeklyTitleW = fontBold.widthOfTextAtSize(weeklyTitle, 21);
-    page.drawText(weeklyTitle, {
-      x: (W - weeklyTitleW) / 2,
-      y: 672,
-      size: 21,
-      font: fontBold,
-      color: inkDark,
-    });
-
-    const sundayMs = mondayMs + 6 * DAY_MS;
-    const rangeLabel = `${formatUtcMonthDay(mondayMs)} - ${formatUtcMonthDay(sundayMs)}`;
-    const rangeW = fontRegular.widthOfTextAtSize(rangeLabel, 9.5);
-    page.drawText(rangeLabel, {
-      x: (W - rangeW) / 2,
-      y: 651,
-      size: 9.5,
-      font: fontRegular,
-      color: inkMuted,
-    });
-
-    // Header link returning to corresponding Monthly page
-    addInternalLinkAnnotation(doc, page, monthlyPages[primaryMonth - 1], 418, 646, 188, 66);
-
-    // Subtle PREV / NEXT week nav
-    if (weekIdx > 0) {
-      const prevLbl = '< PREV WEEK';
-      page.drawText(prevLbl, { x: 40, y: 664, size: 8.5, font: fontBold, color: inkMuted });
-      addInternalLinkAnnotation(doc, page, weeklyPages[weekIdx - 1], 36, 652, 86, 28);
-    }
-    if (weekIdx < weekMondays.length - 1) {
-      const nextLbl = 'NEXT WEEK >';
-      const nw = fontBold.widthOfTextAtSize(nextLbl, 8.5);
-      page.drawText(nextLbl, { x: 984 - nw, y: 664, size: 8.5, font: fontBold, color: inkMuted });
-      addInternalLinkAnnotation(doc, page, weeklyPages[weekIdx + 1], 898, 652, 90, 28);
-    }
-
-    // Slot 0 (Row 0, Col 0): WEEKLY CHECKLIST (replacing open MEMO box)
-    const chkX = gridLeft;
-    const chkY = row1Top - cardH;
-    page.drawRectangle({
-      x: chkX,
-      y: chkY,
-      width: cardW,
-      height: cardH,
-      color: softFill,
-      borderColor: borderLight,
-      borderWidth: 0.85,
-    });
-
-    const chkHeader = 'C H E C K L I S T';
-    const chkHeaderW = fontBold.widthOfTextAtSize(chkHeader, 12);
-    page.drawText(chkHeader, {
-      x: chkX + (cardW - chkHeaderW) / 2,
-      y: chkY + cardH - 25,
-      size: 12,
-      font: fontBold,
-      color: inkDark,
-    });
-    page.drawLine({
-      start: { x: chkX + 12, y: chkY + cardH - 36 },
-      end: { x: chkX + cardW - 12, y: chkY + cardH - 36 },
-      thickness: 0.75,
-      color: borderLight,
-    });
-
-    // 9 Checklist items with crisp vector checkboxes + ruled writing lines
-    const checkCount = 9;
-    const firstCheckY = chkY + cardH - 61;
-    const checkPitch = 25.5;
-    for (let c = 0; c < checkCount; c += 1) {
-      const lineY = firstCheckY - c * checkPitch;
-      page.drawRectangle({
-        x: chkX + 14,
-        y: lineY + 1.5,
-        width: 9,
-        height: 9,
-        color: paperWhite,
-        borderColor: inkMuted,
-        borderWidth: 0.85,
-      });
-      page.drawLine({
-        start: { x: chkX + 29, y: lineY },
-        end: { x: chkX + cardW - 14, y: lineY },
-        thickness: 0.55,
-        color: borderLight,
-      });
-    }
-
-    // Slots 1..7: MON, TUE, WED (top row cols 1..3), THU, FRI, SAT, SUN (bottom row cols 0..3)
-    for (let dayIdx = 0; dayIdx < 7; dayIdx += 1) {
-      const slotIdx = dayIdx + 1;
-      const col = slotIdx % 4;
-      const row = Math.floor(slotIdx / 4);
-      const bx = gridLeft + col * (cardW + colGap);
-      const by = (row === 0 ? row1Top : row2Top) - cardH;
-
-      const dayMs = mondayMs + dayIdx * DAY_MS;
-      const dateKey = formatUtcDateKey(dayMs);
-      const mdStr = formatUtcMonthDay(dayMs);
-      const wdName = WEEKDAY_MON_FIRST[dayIdx];
-      const holidayName = KOREAN_HOLIDAYS_2027[dateKey];
-
-      const isSunday = dayIdx === 6;
-      const isSaturday = dayIdx === 5;
-      const hdrColor =
-        isSunday || holidayName ? holidayRed : isSaturday ? satBlue : inkDark;
-
-      page.drawRectangle({
-        x: bx,
-        y: by,
-        width: cardW,
-        height: cardH,
-        color: paperWhite,
-        borderColor: borderLight,
-        borderWidth: 0.8,
-      });
-
-      const dayHdrText = `${mdStr} / ${wdName}`;
-      const dayHdrSize = 12.5;
-      const dayHdrY = by + cardH - 25;
-
-      if (holidayName) {
-        page.drawText(dayHdrText, {
-          x: bx + 14,
-          y: dayHdrY,
-          size: dayHdrSize,
-          font: fontBold,
-          color: hdrColor,
-        });
-        const hdrTextW = fontBold.widthOfTextAtSize(dayHdrText, dayHdrSize);
-        drawKoreanVectorText(page, holidayName, {
-          x: bx + cardW - 14,
-          y: dayHdrY + 0.5,
-          size: 8.5,
-          color: holidayRed,
-          align: 'right',
-          maxWidth: Math.max(40, cardW - 28 - hdrTextW - 8),
-        });
-      } else {
-        const dayHdrW = fontBold.widthOfTextAtSize(dayHdrText, dayHdrSize);
-        page.drawText(dayHdrText, {
-          x: bx + (cardW - dayHdrW) / 2,
-          y: dayHdrY,
-          size: dayHdrSize,
-          font: fontBold,
-          color: hdrColor,
-        });
-      }
-
-      page.drawLine({
-        start: { x: bx + 12, y: by + cardH - 36 },
-        end: { x: bx + cardW - 12, y: by + cardH - 36 },
-        thickness: 0.75,
-        color: borderLight,
-      });
-
-      // 8 daily writing lines
-      const lineCount = 8;
-      const firstLineY = by + cardH - 64;
-      const linePitch = 28.5;
-      for (let l = 0; l < lineCount; l += 1) {
-        const ly = firstLineY - l * linePitch;
-        page.drawLine({
-          start: { x: bx + 12, y: ly },
-          end: { x: bx + cardW - 12, y: ly },
-          thickness: 0.5,
-          color: gridLight,
-        });
       }
     }
   });
 
   // =========================================================================
-  // PAGES 69-71: 3 GRID MEMO PAGES
+  // MONTHLY HABIT & MOOD (mood calendar + habit table blocks, goals / review)
+  // =========================================================================
+  const linedBox = (page: PDFPage, label: string, x: number, y: number, w: number, h: number) => {
+    rect(page, x, y, w, h, C_PAPER, C_BORDER, 0.8);
+    text(page, spaced(label), x + 14, y + 22, { size: 10, bold: true });
+    hline(page, x + 12, x + w - 12, y + 32, 0.75, C_BORDER);
+    for (let ly = y + 32 + 26; ly < y + h - 8; ly += 26) hline(page, x + 12, x + w - 12, ly);
+  };
+  trackerPages.forEach((page, mIdx) => {
+    const month = mIdx + 1;
+    drawChrome(page, month);
+    const nav: NavItem[] = [];
+    if (mIdx > 0) nav.push({ label: `<  ${MONTH_ABBR[mIdx - 1]}`, target: trackerPages[mIdx - 1] });
+    nav.push({ label: 'CALENDAR', target: monthlyPages[mIdx] });
+    if (mIdx < 11) nav.push({ label: `${MONTH_ABBR[mIdx + 1]}  >`, target: trackerPages[mIdx + 1] });
+    drawHeader(page, {
+      big: pad2(month),
+      title: 'HABIT & MOOD',
+      caption: `${MONTH_FULL[mIdx]}  ${year}`,
+      nav,
+    });
+    // Mood calendar and habit table are tracker blocks (see sampleDiaryLayout); goals / review are paper
+    const { goals, review } = trackerPageRects(frame);
+    linedBox(page, 'GOALS', goals.x, goals.y, goals.w, goals.h);
+    linedBox(page, 'REVIEW', review.x, review.y, review.w, review.h);
+  });
+
+  // =========================================================================
+  // WEEKLY SPREADS (checklist + Mon–Sun cards)
+  // =========================================================================
+  weeklyPages.forEach((page, weekIdx) => {
+    const mondayMs = weekMondays[weekIdx];
+    const month = getPrimaryMonthForWeek(mondayMs, year);
+    drawChrome(page, month);
+    const nav: NavItem[] = [{ label: `${MONTH_ABBR[month - 1]}  CALENDAR`, target: monthlyPages[month - 1] }];
+    if (weekIdx > 0) nav.push({ label: '<  PREV', target: weeklyPages[weekIdx - 1] });
+    if (weekIdx < weeklyPages.length - 1) nav.push({ label: 'NEXT  >', target: weeklyPages[weekIdx + 1] });
+    const sundayMs = mondayMs + 6 * DAY_MS;
+    drawHeader(page, {
+      big: pad2(weekIdx + 1),
+      title: 'WEEK',
+      caption: `${formatUtcMonthDay(mondayMs)} - ${formatUtcMonthDay(sundayMs)}  ·  ${year}`,
+      nav,
+    });
+
+    const { cardW, cardH, slot, listW, listBottom } = weeklyRects(frame);
+
+    // Slot 0: checklist; this week's habit & mood block goes in the rest of the card
+    {
+      const { x, y } = slot(0);
+      rect(page, x, y, cardW, cardH, C_SOFT, C_BORDER, 0.85);
+      text(page, spaced('CHECKLIST'), x + listW / 2, y + 24, { size: 11, bold: true, align: 'center' });
+      hline(page, x + 12, x + listW - 12, y + 36, 0.75, C_BORDER);
+      const pitch = 25;
+      for (let ly = y + 36 + pitch; ly < listBottom; ly += pitch) {
+        rect(page, x + 14, ly - 10.5, 9, 9, C_PAPER, C_MUTED, 0.85);
+        hline(page, x + 29, x + listW - 14, ly, 0.55, C_BORDER);
+      }
+    }
+
+    // Slots 1..7: Mon..Sun
+    for (let d = 0; d < 7; d += 1) {
+      const { x, y } = slot(d + 1);
+      const dayMs = mondayMs + d * DAY_MS;
+      const dateKey = formatUtcDateKey(dayMs);
+      const holiday = holidays[dateKey];
+      const inYear = new Date(dayMs).getUTCFullYear() === year;
+      rect(page, x, y, cardW, cardH, inYear ? C_PAPER : rgb(0.985, 0.986, 0.99), C_BORDER, 0.8);
+      const color = dayColor((d + 1) % 7, Boolean(holiday));
+      const dateW = text(page, formatUtcMonthDay(dayMs), x + 14, y + 24, { size: 12.5, bold: true, color });
+      const wdW = text(page, WEEKDAY_MON_FIRST[d], x + 14 + dateW + 7, y + 24, { size: 9, bold: true, color });
+      if (inYear) {
+        link(page, monthlyPages[new Date(dayMs).getUTCMonth()], x + 8, y + 6, dateW + wdW + 19, 26);
+      }
+      if (holiday) {
+        korean(page, holiday, x + cardW - 14, y + 23.5, {
+          size: 8.5,
+          align: 'right',
+          maxWidth: Math.max(30, cardW - 28 - dateW - 40),
+        });
+      }
+      hline(page, x + 12, x + cardW - 12, y + 36, 0.75, C_BORDER);
+      const pitch = 27;
+      for (let ly = y + 36 + pitch; ly < y + cardH - 8; ly += pitch) hline(page, x + 12, x + cardW - 12, ly);
+    }
+  });
+
+  // =========================================================================
+  // DAILY PAGES (today's mood & habits, to-do, notes)
+  // =========================================================================
+  const checkBox = (page: PDFPage, label: string, x: number, y: number, w: number, h: number) => {
+    rect(page, x, y, w, h, C_SOFT, C_BORDER, 0.8);
+    text(page, spaced(label), x + 14, y + 22, { size: 10, bold: true });
+    hline(page, x + 12, x + w - 12, y + 32, 0.75, C_BORDER);
+    for (let ly = y + 32 + 26; ly < y + h - 8; ly += 26) {
+      rect(page, x + 14, ly - 10.5, 9, 9, C_PAPER, C_MUTED, 0.85);
+      hline(page, x + 29, x + w - 14, ly, 0.55, C_BORDER);
+    }
+  };
+  const WEEKDAY_FULL = ['SUNDAY', 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY'];
+  dailyPages.forEach((page, i) => {
+    const dateKey = dayKeys[i];
+    const d = new Date(`${dateKey}T00:00:00Z`);
+    const mIdx = d.getUTCMonth();
+    const dow = d.getUTCDay();
+    const holiday = holidays[dateKey];
+    drawChrome(page, mIdx + 1);
+    const nav: NavItem[] = [{ label: `${MONTH_ABBR[mIdx]}  CALENDAR`, target: monthlyPages[mIdx] }];
+    if (i > 0) nav.push({ label: '<  PREV', target: dailyPages[i - 1] });
+    if (i < dailyPages.length - 1) nav.push({ label: 'NEXT  >', target: dailyPages[i + 1] });
+    drawHeader(page, {
+      big: pad2(d.getUTCDate()),
+      title: WEEKDAY_FULL[dow],
+      caption: `${MONTH_FULL[mIdx]}  ${year}`,
+      nav,
+      color: dayColor(dow, Boolean(holiday)),
+      holiday,
+    });
+    // Today's mood & habits is a tracker block (see sampleDiaryLayout)
+    const { todo, notes } = dailyRects(frame);
+    checkBox(page, 'TO DO', todo.x, todo.y, todo.w, todo.h);
+    linedBox(page, 'NOTES', notes.x, notes.y, notes.w, notes.h);
+  });
+
+  // =========================================================================
+  // MEMO (grid paper)
   // =========================================================================
   memoPages.forEach((page, mIdx) => {
-    drawChrome(page, 13);
-
-    const memoTitle = `M E M O  0${mIdx + 1}`;
-    page.drawText(memoTitle, {
-      x: 40,
-      y: 690,
-      size: 13,
-      font: fontBold,
-      color: inkDark,
+    drawChrome(page, TAB_MEMO);
+    const bodyTop = drawHeader(page, {
+      big: pad2(mIdx + 1),
+      title: 'MEMO',
+      caption: String(year),
+      nav: memoPages.map((target, j) => ({ label: String(j + 1), target, active: j === mIdx })),
     });
-
-    // Sub-page quick pills (1, 2, 3)
-    for (let j = 0; j < memoPages.length; j += 1) {
-      const px = 918 + j * 24;
-      const py = 685;
-      const active = j === mIdx;
-      page.drawRectangle({
-        x: px,
-        y: py,
-        width: 20,
-        height: 20,
-        color: active ? inkDark : softFill,
-        borderColor: borderLight,
-        borderWidth: 0.65,
-      });
-      page.drawText(String(j + 1), {
-        x: px + 7.5,
-        y: py + 6.5,
-        size: 8.5,
-        font: fontBold,
-        color: active ? paperWhite : inkMuted,
-      });
-      addInternalLinkAnnotation(doc, page, memoPages[j], px, py, 20, 20);
-    }
-
-    const boxLeft = 40;
-    const boxBottom = 34;
-    const boxW = 944;
-    const boxH = 640; // top = 674
-    page.drawRectangle({
-      x: boxLeft,
-      y: boxBottom,
-      width: boxW,
-      height: boxH,
-      color: paperWhite,
-      borderColor: borderLight,
-      borderWidth: 0.85,
-    });
-
-    const step = 18;
-    for (let gx = boxLeft + step; gx < boxLeft + boxW; gx += step) {
-      page.drawLine({
-        start: { x: gx, y: boxBottom },
-        end: { x: gx, y: boxBottom + boxH },
-        thickness: 0.4,
-        color: gridLight,
-      });
-    }
-    for (let gy = boxBottom + step; gy < boxBottom + boxH; gy += step) {
-      page.drawLine({
-        start: { x: boxLeft, y: gy },
-        end: { x: boxLeft + boxW, y: gy },
-        thickness: 0.4,
-        color: gridLight,
-      });
-    }
+    const h = content.bottom - bodyTop;
+    rect(page, content.x, bodyTop, content.w, h, C_PAPER, C_BORDER, 0.85);
+    grid(page, content.x, bodyTop, content.w, h, 18);
   });
 
   const pdfBytes = await doc.save();
-  const refKey = formatLocalDateKey(referenceDate);
-  const dailyPageNumber = dateMapByPdfPage[refKey] ?? 1;
-
   return {
     pdfBytes,
-    dailyPageNumber,
+    dailyPageNumber: dateMapByPdfPage[formatLocalDateKey(referenceDate)] ?? 1,
     dateMapByPdfPage,
     pageCount: doc.getPageCount(),
+    trackerBlocks: sampleDiaryTrackerBlocks(orientation, layout, year),
+    orientation,
+    layout,
   };
 }

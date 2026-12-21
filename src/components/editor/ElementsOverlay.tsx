@@ -917,6 +917,7 @@ export function ElementsOverlay({
                   pageId={pageId}
                   notebook={activeNotebook}
                   widthPx={effW * cssWidth}
+                  heightPx={effH * cssHeight}
                   readOnly={readOnlyMode}
                   onSetDate={(dateKey) => onUpdateElement(pageId, el.id, { dateKey }, true)}
                 />
@@ -936,7 +937,7 @@ export function ElementsOverlay({
                     >
                       <ListTodo size={13} /> 습관
                     </button>
-                    {el.trackerType === 'today' ? (
+                    {el.trackerType === 'today' || el.trackerType === 'habit-week' ? (
                       <input
                         type="date"
                         className="el-bar-select"

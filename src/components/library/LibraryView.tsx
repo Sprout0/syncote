@@ -22,6 +22,7 @@ import {
 import { useAppStore } from '../../store/useAppStore.ts';
 import { getTodayDateKey } from '../../utils/pageOps.ts';
 import { NewNotebookModal } from './NewNotebookModal.tsx';
+import { SampleDiaryModal } from './SampleDiaryModal.tsx';
 import { NotebookCard } from './NotebookCard.tsx';
 
 const LibraryCalendarModal = lazy(() =>
@@ -68,6 +69,7 @@ export function LibraryView() {
   } = useAppStore();
 
   const [newModalOpen, setNewModalOpen] = useState(false);
+  const [sampleDiaryOpen, setSampleDiaryOpen] = useState(false);
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
@@ -226,7 +228,7 @@ export function LibraryView() {
                 className="btn"
                 onClick={() => {
                   setSidebarOpen(false);
-                  void createAndOpenSampleDiary();
+                  setSampleDiaryOpen(true);
                 }}
               >
                 <Sparkles size={14} /> 2027 기본 다이어리로 시작
@@ -451,7 +453,7 @@ export function LibraryView() {
               id="btn-sample-diary"
               className="btn"
               disabled={loading}
-              onClick={() => void createAndOpenSampleDiary()}
+              onClick={() => setSampleDiaryOpen(true)}
             >
               <Sparkles size={15} /> 2027 기본 다이어리
             </button>
@@ -601,7 +603,7 @@ export function LibraryView() {
                   <button
                     type="button"
                     className="btn btn-primary"
-                    onClick={() => void createAndOpenSampleDiary()}
+                    onClick={() => setSampleDiaryOpen(true)}
                   >
                     <Sparkles size={15} /> 2027 기본 다이어리 만들기
                   </button>
@@ -649,6 +651,16 @@ export function LibraryView() {
         <Suspense fallback={null}>
           <LibraryCalendarModal notebooks={notebooks} onClose={() => setCalendarOpen(false)} />
         </Suspense>
+      )}
+
+      {sampleDiaryOpen && (
+        <SampleDiaryModal
+          onClose={() => setSampleDiaryOpen(false)}
+          onCreate={(orientation, layout) => {
+            setSampleDiaryOpen(false);
+            void createAndOpenSampleDiary(orientation, layout);
+          }}
+        />
       )}
 
       {newModalOpen && (

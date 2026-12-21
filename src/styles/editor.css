@@ -2131,6 +2131,7 @@
   gap: 0.22em;
   flex: 1;
   min-height: 0;
+  grid-template-rows: auto;
   grid-auto-rows: 1fr;
 }
 .mm-dow {
@@ -2296,4 +2297,29 @@
 .habit-add-row .text-input {
   flex: 1;
   height: 36px;
+}
+/* Weekly habit & mood block */
+.hw-grid {
+  row-gap: 0.3em;
+}
+.hw-grid .hm-cell,
+.hw-mood {
+  aspect-ratio: auto;
+  height: 1.55em;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+}
+.hw-mood {
+  border-radius: 0.4em;
+  border: 1px dashed rgba(30, 41, 59, 0.25);
+  background: transparent;
+  display: grid;
+  place-items: center;
+  font-size: 1em;
+  line-height: 1;
+}
+.hw-mood.has-mood {
+  border-style: solid;
+  border-color: transparent;
 }

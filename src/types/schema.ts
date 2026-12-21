@@ -61,6 +61,8 @@ export interface NotebookMeta {
   trashedAt?: number | null;
   /** Habit & mood tracker of this notebook (diary) */
   tracker?: NotebookTracker;
+  /** Made from the built-in default diary: its tracker blocks are worked out per page, not stored */
+  diaryTemplate?: DiaryTemplate;
   createdAt: number;
   updatedAt: number;
 }
@@ -215,6 +217,13 @@ export interface LinkAreaElement extends ElementLayerOptions {
 }
 
 /** Habit / mood block on a page; its data lives in the notebook's tracker */
+export interface DiaryTemplate {
+  kind: 'sample-diary';
+  year: number;
+  orientation: 'landscape' | 'portrait';
+  layout: 'weekly' | 'daily';
+}
+
 export interface TrackerElement extends ElementLayerOptions {
   id: string;
   kind: 'tracker';
@@ -223,8 +232,8 @@ export interface TrackerElement extends ElementLayerOptions {
   w: number;
   h: number;
   rotation: number;
-  trackerType: 'today' | 'habit-month' | 'mood-month';
-  /** Fixed day for a 'today' block; otherwise the diary date mapped to the page */
+  trackerType: 'today' | 'habit-week' | 'habit-month' | 'mood-month';
+  /** Fixed day for a 'today' block (any day of the week for 'habit-week'); otherwise the diary date mapped to the page */
   dateKey?: string;
   /** Fixed month (YYYY-MM) for month blocks; otherwise the page's mapped date's month */
   month?: string;

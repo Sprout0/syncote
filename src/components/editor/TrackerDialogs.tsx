@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowDown, ArrowUp, CalendarDays, CheckSquare, Smile, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, CalendarDays, CheckSquare, ListChecks, Smile, Trash2, X } from 'lucide-react';
 import { HABIT_COLORS, MAX_HABITS, activeHabits, getTracker, toDateKey } from '../../engine/tracker.ts';
 import { useAppStore } from '../../store/useAppStore.ts';
 import type { NotebookMeta, TrackerElement, TrackerHabit } from '../../types/schema.ts';
@@ -18,6 +18,13 @@ const BLOCKS: {
     desc: '그날 기분과 습관 체크 (페이지에 연결된 날짜)',
     icon: <CheckSquare size={18} />,
     size: { w: 0.42, h: 0.22 },
+  },
+  {
+    type: 'habit-week',
+    title: '주간 습관·기분',
+    desc: '한 주 7일의 기분과 습관을 한 칸에',
+    icon: <ListChecks size={18} />,
+    size: { w: 0.42, h: 0.24 },
   },
   {
     type: 'habit-month',
@@ -74,7 +81,7 @@ export function TrackerInsertDialog({
       x: (1 - b.size.w) / 2,
       y: below + b.size.h <= 0.98 ? below : Math.max(0.02, 0.98 - b.size.h),
       // A page that covers several days (weekly spread): record today if it's one of them
-      ...(b.type === 'today' ? pinnedDate(notebook, pageId) : {}),
+      ...(b.type === 'today' || b.type === 'habit-week' ? pinnedDate(notebook, pageId) : {}),
       w: b.size.w,
       h: b.size.h,
       rotation: 0,
