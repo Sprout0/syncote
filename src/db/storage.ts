@@ -395,6 +395,11 @@ export async function loadAppSettings(): Promise<AppSettings> {
         : DEFAULT_SETTINGS.penFavorites,
     pageFitMode: saved.pageFitMode === 'width' ? 'width' : 'page',
     toolbarLayout: normalizeToolbarLayout(saved.toolbarLayout),
+    recentColors: Array.isArray(saved.recentColors)
+      ? saved.recentColors
+          .filter((c): c is string => typeof c === 'string' && /^#[0-9a-fA-F]{6}$/.test(c))
+          .slice(0, 8)
+      : [],
   };
 }
 

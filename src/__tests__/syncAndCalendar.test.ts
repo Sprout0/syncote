@@ -71,6 +71,7 @@ const mockStore = vi.hoisted(() => {
     autoSyncEnabled: true,
     pageFitMode: 'page',
     toolbarLayout: [],
+    recentColors: [],
   });
 
   const db: MockDbState = {

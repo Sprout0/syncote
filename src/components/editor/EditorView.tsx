@@ -6,6 +6,7 @@ import {
   CornerUpLeft,
   Maximize2,
   MoveHorizontal,
+  Pipette,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -115,7 +116,20 @@ export function EditorView({ notebook }: EditorViewProps) {
     setSPenOneShotArmed,
     setImageQualityPreset,
     showToast,
+    eyedropperTarget,
+    setEyedropperTarget,
+    applyEyedropperColor,
   } = useAppStore();
+
+  // Escape cancels an armed eyedropper
+  useEffect(() => {
+    if (!eyedropperTarget) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setEyedropperTarget(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [eyedropperTarget, setEyedropperTarget]);
 
   const viewportRef = useRef<HTMLDivElement>(null);
   const frameRefsMap = useRef<Map<string, HTMLDivElement>>(new Map());
@@ -963,6 +977,20 @@ export function EditorView({ notebook }: EditorViewProps) {
           </button>
         )}
 
+        {eyedropperTarget && !readOnlyMode && (
+          <button
+            type="button"
+            id="eyedropper-pill"
+            className="spen-oneshot-pill eyedropper-pill"
+            onClick={() => setEyedropperTarget(null)}
+            title="탭하여 스포이드 취소"
+          >
+            <Pipette size={14} aria-hidden="true" />
+            <span>스포이드: 페이지를 탭해 색 고르기</span>
+            <span className="spen-oneshot-cancel">취소</span>
+          </button>
+        )}
+
         {sPenOneShotArmed &&
           !readOnlyMode &&
           activeTool !== 'hand' &&
@@ -1016,6 +1044,14 @@ export function EditorView({ notebook }: EditorViewProps) {
                   shapeSnapEnabled={settings.shapeSnapEnabled}
                   sPenButtonAction={settings.sPenButtonAction}
                   sPenOneShotArmed={sPenOneShotArmed}
+                  eyedropperActive={!!eyedropperTarget && !readOnlyMode}
+                  onPickColor={(color) => {
+                    if (color) applyEyedropperColor(color);
+                    else {
+                      setEyedropperTarget(null);
+                      showToast('이 위치에서 색을 읽지 못했습니다.');
+                    }
+                  }}
                   tapeColor={settings.tapeColor}
                   tapePattern={settings.tapePattern}
                   textDefaults={settings.textDefaults}

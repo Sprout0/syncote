@@ -46,6 +46,14 @@ import {
 } from '../sync/googleAuth.ts';
 import { clampZoom } from '../engine/zoomAnchor.ts';
 import { normalizeToolbarLayout } from '../engine/toolbarLayout.ts';
+import { pushRecentColor as pushRecentColorToList } from '../engine/colorSampling.ts';
+
+const PEN_KIND_LABELS: Record<PenKind, string> = {
+  fountain: '만년필',
+  ballpoint: '볼펜',
+  brush: '브러시',
+  highlighter: '형광펜',
+};
 
 export type SettingsTab = 'general' | 'toolbar';
 import {
@@ -308,6 +316,11 @@ export interface AppState {
   setPalmRejection: (val: boolean) => void;
   setPdfNightMode: (val: boolean) => void;
   setPageFitMode: (mode: PageFitMode) => void;
+  pushRecentColor: (color: string) => void;
+  /** Pen waiting for the next tap on a page to take its colour (eyedropper) */
+  eyedropperTarget: PenKind | null;
+  setEyedropperTarget: (pen: PenKind | null) => void;
+  applyEyedropperColor: (color: string) => void;
   setToolbarLayout: (layout: ToolbarLayoutEntry[]) => void;
 
   calendarDrawerOpen: boolean;
@@ -1166,6 +1179,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       editingTextId: null,
       selectedElementId: null,
       sPenOneShotArmed: readOnlyMode ? false : s.sPenOneShotArmed,
+      eyedropperTarget: readOnlyMode ? null : s.eyedropperTarget,
     })),
 
   setPageDrawerOpen: (pageDrawerOpen) =>
@@ -1893,6 +1907,25 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   setPageFitMode: (pageFitMode) => {
     updateSettingsAndPersist(get, set, (prev) => ({ ...prev, pageFitMode }));
+  },
+
+  pushRecentColor: (color) => {
+    updateSettingsAndPersist(get, set, (prev) => ({
+      ...prev,
+      recentColors: pushRecentColorToList(prev.recentColors ?? [], color),
+    }));
+  },
+
+  eyedropperTarget: null,
+  setEyedropperTarget: (eyedropperTarget) => set({ eyedropperTarget }),
+  applyEyedropperColor: (color) => {
+    const target = get().eyedropperTarget;
+    set({ eyedropperTarget: null });
+    if (!target) return;
+    get().updatePenConfig(target, { color });
+    get().pushRecentColor(color);
+    if (get().activeTool !== target) get().setActiveTool(target);
+    get().showToast(`스포이드: ${color.toUpperCase()} 색을 ${PEN_KIND_LABELS[target]}에 적용했습니다.`);
   },
 
   setToolbarLayout: (layout) => {

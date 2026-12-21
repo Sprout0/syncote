@@ -28,6 +28,15 @@ import {
 import { renderPaperTemplateToCanvas } from '../../engine/paperTemplates.ts';
 import { extractPdfLinks, renderPdfPageToCanvas } from '../../engine/pdfLoader.ts';
 import { getCanvasDpr } from '../../engine/zoomAnchor.ts';
+import {
+  MIN_SAMPLE_ALPHA,
+  boxPointToContainedImagePixel,
+  pickTopColor,
+  pointInRotatedBox,
+  readCanvasAtFraction,
+  readSourcePixel,
+  type Rgba,
+} from '../../engine/colorSampling.ts';
 import { recognizeShape } from '../../engine/shapeRecognition.ts';
 import type { ZoomBox } from '../../store/useAppStore.ts';
 import type {
@@ -51,10 +60,12 @@ import type {
 import { createId, normalizePointToPage } from '../../utils/pageOps.ts';
 import { ElementsOverlay, type ElementLiveDrag } from './ElementsOverlay.tsx';
 import {
+  getElementOpacity,
   isBelowInk,
   moveElementsToEdge,
   setElementsBelowInk,
   setElementsOpacity,
+  splitElementsByLayer,
   type ElementOrderAction,
 } from '../../engine/elementOrder.ts';
 import { LassoSelectionOverlay } from './LassoSelectionOverlay.tsx';
@@ -65,6 +76,9 @@ interface PageCanvasProps {
   cssWidth: number;
   cssHeight: number;
   zoom: number;
+  /** Eyedropper armed: the next tap on this page picks a colour instead of drawing */
+  eyedropperActive?: boolean;
+  onPickColor?: (color: string | null) => void;
   readOnlyMode: boolean;
   activeTool: ActiveTool;
   penConfigs: Record<PenKind, PenPresetConfig>;
@@ -136,6 +150,8 @@ export function PageCanvas({
   cssWidth,
   cssHeight,
   zoom,
+  eyedropperActive = false,
+  onPickColor,
   readOnlyMode,
   activeTool,
   penConfigs,
@@ -1634,6 +1650,58 @@ export function PageCanvas({
     onSelectElement(cloned.id);
   };
 
+  /** Visible colour at a client point: above-ink images → ink → below-ink images → page */
+  const sampleColorAt = (clientX: number, clientY: number): string | null => {
+    const frame = frameRef.current;
+    if (!frame) return null;
+    const r = frame.getBoundingClientRect();
+    const fx = (clientX - r.left) / Math.max(1, r.width);
+    const fy = (clientY - r.top) / Math.max(1, r.height);
+    const x = fx * cssWidth;
+    const y = fy * cssHeight;
+    const sampleImages = (list: PageElement[]): Rgba | null => {
+      for (const el of [...list].reverse()) {
+        const isImage = el.kind === 'image' || (el.kind === 'sticker' && el.stickerKind === 'image');
+        if (!isImage) continue;
+        const box = {
+          left: el.x * cssWidth,
+          top: el.y * cssHeight,
+          width: el.w * cssWidth,
+          height: el.h * cssHeight,
+          rotation: el.rotation ?? 0,
+        };
+        const uv = pointInRotatedBox(x, y, box);
+        if (!uv) continue;
+        const img = frame.querySelector<HTMLImageElement>(
+          `[data-element-id="${el.id}"] img.page-el-media`,
+        );
+        if (!img || !img.naturalWidth) continue;
+        const px = boxPointToContainedImagePixel(
+          uv.u,
+          uv.v,
+          box.width,
+          box.height,
+          img.naturalWidth,
+          img.naturalHeight,
+        );
+        if (!px) continue;
+        const sample = readSourcePixel(img, px.x, px.y);
+        if (sample) {
+          const a = sample.a * getElementOpacity(el);
+          if (a >= MIN_SAMPLE_ALPHA) return { ...sample, a };
+        }
+      }
+      return null;
+    };
+    const { below, above } = splitElementsByLayer(elements);
+    return pickTopColor([
+      sampleImages(above),
+      readCanvasAtFraction(inkCanvasRef.current, fx, fy),
+      sampleImages(below),
+      readCanvasAtFraction(bgCanvasRef.current, fx, fy),
+    ]);
+  };
+
   const activeLayerClass = [
     'page-layer-canvas',
     'page-layer-active',
@@ -1651,8 +1719,17 @@ export function PageCanvas({
         registerFrameRef?.(pageRef.pageId, el);
       }}
       data-page-id={pageRef.pageId}
-      className={`page-frame ${isNightInverted ? 'is-night-inverted' : ''}`}
+      className={`page-frame ${isNightInverted ? 'is-night-inverted' : ''} ${
+        eyedropperActive ? 'is-eyedropper' : ''
+      }`}
       style={{ width: cssWidth, height: cssHeight }}
+      onPointerDownCapture={(e) => {
+        if (!eyedropperActive) return;
+        // Eyedropper takes this tap: no stroke, no element selection, no panning
+        e.preventDefault();
+        e.stopPropagation();
+        onPickColor?.(sampleColorAt(e.clientX, e.clientY));
+      }}
     >
       <div className="page-visual-stack">
         <canvas ref={bgCanvasRef} className="page-layer-canvas" />

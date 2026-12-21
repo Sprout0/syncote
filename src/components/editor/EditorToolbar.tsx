@@ -34,6 +34,7 @@ import {
   PanelTop,
   Pencil,
   PenTool,
+  Pipette,
   Plus,
   Redo2,
   RefreshCw,
@@ -233,6 +234,9 @@ export function EditorToolbar({
     setSettingsOpen,
     openSettingsTab,
     syncNow,
+    pushRecentColor,
+    eyedropperTarget,
+    setEyedropperTarget,
   } = useAppStore();
 
   const [openPopover, setOpenPopover] = useState<
@@ -1138,10 +1142,17 @@ export function EditorToolbar({
                   ))}
                   <input
                     type="color"
+                    id="input-pen-custom-color"
                     value={settings.penConfigs[activePenKind].color}
                     onChange={(e) =>
                       updatePenConfig(activePenKind, { color: e.target.value })
                     }
+                    ref={(el) => {
+                      // Native 'change' fires once the picker is closed: remember that colour
+                      if (!el || el.dataset.recentBound) return;
+                      el.dataset.recentBound = '1';
+                      el.addEventListener('change', () => pushRecentColor(el.value));
+                    }}
                     title="커스텀 색상 선택"
                     style={{
                       width: 28,
@@ -1153,7 +1164,39 @@ export function EditorToolbar({
                       cursor: 'pointer',
                     }}
                   />
+                  <button
+                    type="button"
+                    id="btn-eyedropper"
+                    className={`icon-btn eyedropper-btn ${eyedropperTarget ? 'is-active' : ''}`}
+                    onClick={() => {
+                      setEyedropperTarget(eyedropperTarget ? null : activePenKind);
+                      setOpenPopover(null);
+                    }}
+                    title="스포이드: 페이지에서 색 가져오기"
+                    aria-label="스포이드"
+                  >
+                    <Pipette size={15} />
+                  </button>
                 </div>
+                {settings.recentColors.length > 0 && (
+                  <div className="recent-color-row" aria-label="최근 색">
+                    <span className="recent-color-label">최근</span>
+                    {settings.recentColors.map((c) => (
+                      <button
+                        key={c}
+                        type="button"
+                        className={`swatch-dot is-small ${
+                          settings.penConfigs[activePenKind].color.toLowerCase() === c
+                            ? 'is-selected'
+                            : ''
+                        }`}
+                        style={{ backgroundColor: c }}
+                        onClick={() => updatePenConfig(activePenKind, { color: c })}
+                        aria-label={`최근 색 ${c}`}
+                      />
+                    ))}
+                  </div>
+                )}
               </div>
             </>
           ) : (
