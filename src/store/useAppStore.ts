@@ -540,10 +540,9 @@ async function persistTracker(
   }));
   const updated = await updateNotebookMeta(notebookId, { tracker: getTrackerFrom(get, notebookId) });
   if (updated) {
+    // Keep the in-memory notebook (it may already hold a newer tap); only take the save time
     set((s) => ({
-      notebooks: s.notebooks.map((n) =>
-        n.id === notebookId ? { ...updated, tracker: getTrackerFrom(get, notebookId) } : n,
-      ),
+      notebooks: s.notebooks.map((n) => (n.id === notebookId ? { ...n, updatedAt: updated.updatedAt } : n)),
     }));
     scheduleAutoSync();
   }
