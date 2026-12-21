@@ -258,6 +258,18 @@ describe('tracker blocks and dialogs', () => {
     expect(useAppStore.getState().selectedElementId).toBe(els[0].id);
     expect(useAppStore.getState().trackerDialog).toBe('habits');
   });
+
+  it('pins a today block on a weekly page to one of its dates', async () => {
+    const meta = nb({ dateMap: { '2026-12-14': 'p1', '2026-12-15': 'p1', '2026-12-16': 'p1' } });
+    useAppStore.setState({ notebooks: [meta], pagesData: { p1: { schemaVersion: SYNCOTE_SCHEMA_VERSION, pageId: 'p1', notebookId: 'nb_t', revision: 1, updatedAt: 1, strokes: [] } } });
+    act(() => root.render(<TrackerInsertDialog notebook={meta} pageId="p1" onClose={() => {}} />));
+    await click(host.querySelectorAll('.tracker-insert-item')[0]);
+    // today (2026-12-21 or whatever the clock says) is outside this week → first day
+    const el = useAppStore.getState().pagesData.p1.elements?.[0] as TrackerElement;
+    const today = new Date();
+    const todayKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+    expect(el.dateKey).toBe(meta.dateMap[todayKey] ? todayKey : '2026-12-14');
+  });
 });
 
 describe('tracker in previews, export and calendar', () => {

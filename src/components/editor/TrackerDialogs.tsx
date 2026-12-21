@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ArrowDown, ArrowUp, CalendarDays, CheckSquare, Smile, Trash2, X } from 'lucide-react';
-import { HABIT_COLORS, MAX_HABITS, activeHabits, getTracker } from '../../engine/tracker.ts';
+import { HABIT_COLORS, MAX_HABITS, activeHabits, getTracker, toDateKey } from '../../engine/tracker.ts';
 import { useAppStore } from '../../store/useAppStore.ts';
 import type { NotebookMeta, TrackerElement, TrackerHabit } from '../../types/schema.ts';
 import { createId } from '../../utils/pageOps.ts';
@@ -36,6 +36,16 @@ const BLOCKS: {
 ];
 
 /** Choose a tracker block to put on the current page */
+/** For a page mapped to several dates, pin the block to today (or the first date) */
+function pinnedDate(notebook: NotebookMeta, pageId: string): { dateKey?: string } {
+  const dates = Object.keys(notebook.dateMap)
+    .filter((d) => notebook.dateMap[d] === pageId)
+    .sort();
+  if (dates.length < 2) return {};
+  const today = toDateKey(new Date());
+  return { dateKey: dates.includes(today) ? today : dates[0] };
+}
+
 export function TrackerInsertDialog({
   notebook,
   pageId,
@@ -63,6 +73,8 @@ export function TrackerInsertDialog({
       trackerType: b.type,
       x: (1 - b.size.w) / 2,
       y: below + b.size.h <= 0.98 ? below : Math.max(0.02, 0.98 - b.size.h),
+      // A page that covers several days (weekly spread): record today if it's one of them
+      ...(b.type === 'today' ? pinnedDate(notebook, pageId) : {}),
       w: b.size.w,
       h: b.size.h,
       rotation: 0,
