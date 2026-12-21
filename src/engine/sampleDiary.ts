@@ -71,7 +71,7 @@ const WEEKDAY_SUN_FIRST = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
 const WEEKDAY_MON_FIRST = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
 
 const DAY_MS = 86_400_000;
-const MEMO_PAGES = 3;
+const MEMO_PAGES = 6;
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
 const spaced = (s: string) => s.split('').join(' ');
@@ -280,6 +280,7 @@ export async function generateSampleDiaryPdf(
 
   const weekIndexByDate: Record<string, number> = {};
   const dateMapByPdfPage: Record<string, number> = {};
+  const weeklyPageFor = (dateKey: string) => weeklyPages[weekIndexByDate[dateKey] ?? 0];
   weekMondays.forEach((mondayMs, weekIdx) => {
     for (let d = 0; d < 7; d += 1) {
       const key = formatUtcDateKey(mondayMs + d * DAY_MS);
@@ -425,6 +426,7 @@ export async function generateSampleDiaryPdf(
         const holiday = holidays[formatUtcDateKey(dateMs)];
         const fill = holiday ? C_HOLIDAY_TINT : dow === 0 ? C_SUN_TINT : dow === 6 ? C_SAT_TINT : C_PAPER;
         rect(pIndex, mx, ry, colW, rowH, fill, C_BORDER, 0.45);
+        link(pIndex, weeklyPageFor(formatUtcDateKey(dateMs)), mx, ry, colW, rowH);
         if (holiday) {
           korean(pIndex, holiday, mx + 4, ry + rowH / 2 + 2.5, { size: 7, maxWidth: colW - 8 });
         }
@@ -521,7 +523,10 @@ export async function generateSampleDiaryPdf(
         const inMonth = dNum >= 1 && dNum <= daysInMonth;
         rect(page, cx, ry, cellW, cellH, inMonth ? C_PAPER : rgb(0.985, 0.986, 0.99), C_BORDER, 0.65);
         if (!inMonth) continue;
-        const holiday = holidays[formatUtcDateKey(Date.UTC(year, mIdx, dNum))];
+        const dateKey = formatUtcDateKey(Date.UTC(year, mIdx, dNum));
+        const holiday = holidays[dateKey];
+        // Only the date number jumps to the week (the rest of the cell is for writing)
+        link(page, weeklyPageFor(dateKey), cx, ry, 34, 24);
         const numW = text(page, String(dNum), cx + 8, ry + 17, {
           size: 11.5,
           bold: true,
@@ -586,7 +591,10 @@ export async function generateSampleDiaryPdf(
       rect(page, x, y, cardW, cardH, inYear ? C_PAPER : rgb(0.985, 0.986, 0.99), C_BORDER, 0.8);
       const color = dayColor((d + 1) % 7, Boolean(holiday));
       const dateW = text(page, formatUtcMonthDay(dayMs), x + 14, y + 24, { size: 12.5, bold: true, color });
-      text(page, WEEKDAY_MON_FIRST[d], x + 14 + dateW + 7, y + 24, { size: 9, bold: true, color });
+      const wdW = text(page, WEEKDAY_MON_FIRST[d], x + 14 + dateW + 7, y + 24, { size: 9, bold: true, color });
+      if (inYear) {
+        link(page, monthlyPages[new Date(dayMs).getUTCMonth()], x + 8, y + 6, dateW + wdW + 19, 26);
+      }
       if (holiday) {
         korean(page, holiday, x + cardW - 14, y + 23.5, {
           size: 8.5,
