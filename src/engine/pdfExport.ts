@@ -1,4 +1,13 @@
-import { BlendMode, PDFDocument, degrees, rgb, type PDFImage, type PDFPage } from 'pdf-lib';
+import {
+  BlendMode,
+  PDFArray,
+  PDFDocument,
+  PDFName,
+  degrees,
+  rgb,
+  type PDFImage,
+  type PDFPage,
+} from 'pdf-lib';
 import type {
   MaskingTapeElement,
   NotebookMeta,
@@ -327,6 +336,64 @@ function rotateAround(
   return { x: cx + dx * cos - dy * sin, y: cy + dx * sin + dy * cos };
 }
 
+/**
+ * Compute an element's PDF annotation /Rect [llx, lly, urx, ury] in unrotated PDF user space,
+ * accounting for page /Rotate, CropBox offset, and CSS element rotation around center.
+ */
+export function computeElementPdfRect(
+  frame: PdfPageFrame,
+  el: Pick<PageElement, 'x' | 'y' | 'w' | 'h' | 'rotation'>,
+): [number, number, number, number] {
+  const W = frame.widthPt;
+  const H = frame.heightPt;
+  const u0 = el.x * W;
+  const v0 = el.y * H;
+  const u1 = (el.x + el.w) * W;
+  const v1 = (el.y + el.h) * H;
+  const cu = (u0 + u1) / 2;
+  const cv = (v0 + v1) / 2;
+  const deg = el.rotation ?? 0;
+
+  const corners = [
+    rotateAround(u0, v0, cu, cv, deg),
+    rotateAround(u1, v0, cu, cv, deg),
+    rotateAround(u1, v1, cu, cv, deg),
+    rotateAround(u0, v1, cu, cv, deg),
+  ].map((pt) => mapDisplayedPointToPdf(frame, pt.x, pt.y));
+
+  const xs = corners.map((c) => c.x);
+  const ys = corners.map((c) => c.y);
+  const { box } = frame;
+  const minX = Math.max(box.x, Math.min(box.x + box.width, Math.min(...xs)));
+  const maxX = Math.max(box.x, Math.min(box.x + box.width, Math.max(...xs)));
+  const minY = Math.max(box.y, Math.min(box.y + box.height, Math.min(...ys)));
+  const maxY = Math.max(box.y, Math.min(box.y + box.height, Math.max(...ys)));
+  return [minX, minY, maxX, maxY];
+}
+
+function addInternalPageLinkAnnotation(
+  doc: PDFDocument,
+  sourcePage: PDFPage,
+  targetPage: PDFPage,
+  rect: [number, number, number, number],
+): void {
+  if (rect[2] - rect[0] <= 0.5 || rect[3] - rect[1] <= 0.5) return;
+  const linkAnnot = doc.context.obj({
+    Type: 'Annot',
+    Subtype: 'Link',
+    Rect: rect,
+    Border: [0, 0, 0],
+    Dest: [targetPage.ref, PDFName.of('XYZ'), null, null, null],
+  });
+  const linkRef = doc.context.register(linkAnnot);
+  const existingAnnots = sourcePage.node.lookupMaybe(PDFName.of('Annots'), PDFArray);
+  if (existingAnnots) {
+    existingAnnots.push(linkRef);
+  } else {
+    sourcePage.node.set(PDFName.of('Annots'), doc.context.obj([linkRef]));
+  }
+}
+
 function drawVectorStickerStrokesToPdfPage(
   page: PDFPage,
   sticker: StickerElement,
@@ -450,6 +517,13 @@ export async function exportNotebookToPdf(
     srcDoc = await PDFDocument.load(sourcePdfBytes, { ignoreEncryption: true });
   }
 
+  const pdfPageById = new Map<string, PDFPage>();
+  const exportedPages: Array<{
+    pdfPage: PDFPage;
+    frame: PdfPageFrame;
+    elements: PageElement[];
+  }> = [];
+
   for (const pageRef of notebook.pages) {
     const pageData = pagesById.get(pageRef.pageId);
     const strokes = pageData?.strokes ?? [];
@@ -501,6 +575,8 @@ export async function exportNotebookToPdf(
         if (aboveElements.length > 0) {
           await renderElementsToPdfPage(outDoc, copied, aboveElements, frame);
         }
+        pdfPageById.set(pageRef.pageId, copied);
+        exportedPages.push({ pdfPage: copied, frame, elements: pageData?.elements ?? [] });
         continue;
       }
     }
@@ -540,6 +616,18 @@ export async function exportNotebookToPdf(
 
     if (aboveElements.length > 0) {
       await renderElementsToPdfPage(outDoc, added, aboveElements, templateFrame);
+    }
+    pdfPageById.set(pageRef.pageId, added);
+    exportedPages.push({ pdfPage: added, frame: templateFrame, elements: pageData?.elements ?? [] });
+  }
+
+  for (const entry of exportedPages) {
+    for (const el of entry.elements) {
+      if (!el.linkPageId) continue;
+      const targetPdfPage = pdfPageById.get(el.linkPageId);
+      if (!targetPdfPage || targetPdfPage === entry.pdfPage) continue;
+      const rect = computeElementPdfRect(entry.frame, el);
+      addInternalPageLinkAnnotation(outDoc, entry.pdfPage, targetPdfPage, rect);
     }
   }
 

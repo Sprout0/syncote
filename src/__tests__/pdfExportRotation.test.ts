@@ -1,6 +1,7 @@
-import { PDFDocument, PDFPage } from 'pdf-lib';
+import { PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFPage } from 'pdf-lib';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  computeElementPdfRect,
   exportNotebookToPdf,
   getSvgOriginAndRotation,
   mapDisplayedPointToPdf,
@@ -163,5 +164,136 @@ describe('pdfExport rotation-aware element placement', () => {
     expect(rects[0].y).toBeCloseTo(0, 4);
     expect(rects[0].width).toBeCloseTo(300, 4);
     expect(rects[0].height).toBeCloseTo(40, 4);
+  });
+
+  for (const rotation of [0, 90, 180, 270]) {
+    it(`computeElementPdfRect maps displayed box (incl. rotation) into CropBox space at /Rotate ${rotation}`, () => {
+      const frame = frameFor(rotation);
+      const el = { x: 0.1, y: 0.2, w: 0.3, h: 0.15, rotation: 30 };
+      const rect = computeElementPdfRect(frame, el);
+      expect(rect[0]).toBeGreaterThanOrEqual(BOX.x);
+      expect(rect[1]).toBeGreaterThanOrEqual(BOX.y);
+      expect(rect[2]).toBeLessThanOrEqual(BOX.x + BOX.width);
+      expect(rect[3]).toBeLessThanOrEqual(BOX.y + BOX.height);
+      expect(rect[2]).toBeGreaterThan(rect[0]);
+      expect(rect[3]).toBeGreaterThan(rect[1]);
+
+      // Axis-aligned round-trip back to displayed coordinates matches exactly
+      const axisEl = { x: 0.1, y: 0.2, w: 0.3, h: 0.15, rotation: 0 };
+      const axisRect = computeElementPdfRect(frame, axisEl);
+      const c1 = pdfToDisplayed(frame, axisRect[0], axisRect[1]);
+      const c2 = pdfToDisplayed(frame, axisRect[2], axisRect[3]);
+      expect(Math.min(c1.u, c2.u)).toBeCloseTo(axisEl.x * frame.widthPt, 5);
+      expect(Math.max(c1.u, c2.u)).toBeCloseTo((axisEl.x + axisEl.w) * frame.widthPt, 5);
+      expect(Math.min(c1.v, c2.v)).toBeCloseTo(axisEl.y * frame.heightPt, 5);
+      expect(Math.max(c1.v, c2.v)).toBeCloseTo((axisEl.y + axisEl.h) * frame.heightPt, 5);
+    });
+  }
+
+  it('exports user LinkAreaElement and linkPageId as /Link annotations while preserving existing links', async () => {
+    const src = await PDFDocument.create();
+    const srcPage = src.addPage([400, 600]);
+    const existingAnnot = src.context.register(
+      src.context.obj({
+        Type: 'Annot',
+        Subtype: 'Link',
+        Rect: [10, 10, 50, 30],
+        Border: [0, 0, 0],
+        Dest: [srcPage.ref, PDFName.of('XYZ'), null, null, null],
+      }),
+    );
+    srcPage.node.set(PDFName.of('Annots'), src.context.obj([existingAnnot]));
+    const srcBytes = await src.save();
+
+    const notebook: NotebookMeta = {
+      schemaVersion: SYNCOTE_SCHEMA_VERSION,
+      id: 'nb_links',
+      title: 'links',
+      folderId: null,
+      tags: [],
+      favorite: false,
+      isPrimaryDiary: false,
+      coverColor: '#000000',
+      viewMode: 'single',
+      hasSourcePdf: true,
+      pages: [
+        { pageId: 'p1', sourceType: 'pdf', pdfPageNumber: 1, widthPt: 400, heightPt: 600, rotation: 90 },
+        { pageId: 'p2', sourceType: 'template', template: 'blank', widthPt: 500, heightPt: 700, rotation: 0 },
+      ],
+      dateMap: {},
+      createdAt: 1,
+      updatedAt: 1,
+    };
+
+    const pages = new Map<string, PageData>([
+      [
+        'p1',
+        {
+          schemaVersion: SYNCOTE_SCHEMA_VERSION,
+          pageId: 'p1',
+          notebookId: 'nb_links',
+          revision: 1,
+          updatedAt: 1,
+          strokes: [],
+          elements: [
+            { id: 'lnk_ok', kind: 'link', x: 0.1, y: 0.2, w: 0.25, h: 0.1, rotation: 0, linkPageId: 'p2' },
+            { id: 'lnk_broken', kind: 'link', x: 0.5, y: 0.5, w: 0.2, h: 0.1, rotation: 0, linkPageId: 'deleted_pg' },
+            { id: 'lnk_self', kind: 'link', x: 0.1, y: 0.5, w: 0.2, h: 0.1, rotation: 0, linkPageId: 'p1' },
+          ],
+        },
+      ],
+      [
+        'p2',
+        {
+          schemaVersion: SYNCOTE_SCHEMA_VERSION,
+          pageId: 'p2',
+          notebookId: 'nb_links',
+          revision: 1,
+          updatedAt: 1,
+          strokes: [],
+          elements: [
+            {
+              id: 'tape_back',
+              kind: 'tape',
+              x: 0.2,
+              y: 0.1,
+              w: 0.3,
+              h: 0.08,
+              rotation: 0,
+              color: '#336699',
+              pattern: 'solid',
+              revealed: false,
+              linkPageId: 'p1',
+            },
+          ],
+        },
+      ],
+    ]);
+
+    const out = await exportNotebookToPdf(notebook, srcBytes, pages);
+    const doc = await PDFDocument.load(out);
+    const [p1, p2] = doc.getPages();
+
+    const p1Annots = p1.node.lookupMaybe(PDFName.of('Annots'), PDFArray)!;
+    expect(p1Annots.size()).toBe(2); // existing + forward link (broken & self skipped)
+    const addedP1 = p1Annots.lookupMaybe(1, PDFDict)!;
+    expect(addedP1.lookup(PDFName.of('Subtype'))).toBe(PDFName.of('Link'));
+    const p1Dest = addedP1.lookupMaybe(PDFName.of('Dest'), PDFArray)!;
+    expect(p1Dest.get(0)).toEqual(p2.ref);
+    const p1Rect = addedP1.lookupMaybe(PDFName.of('Rect'), PDFArray)!;
+    const expectedP1Rect = computeElementPdfRect(
+      { widthPt: 600, heightPt: 400, box: { x: 0, y: 0, width: 400, height: 600 }, rotation: 90 },
+      { x: 0.1, y: 0.2, w: 0.25, h: 0.1, rotation: 0 },
+    );
+    expectedP1Rect.forEach((v, i) => {
+      expect((p1Rect.lookup(i) as PDFNumber).asNumber()).toBeCloseTo(v, 4);
+    });
+
+    const p2Annots = p2.node.lookupMaybe(PDFName.of('Annots'), PDFArray)!;
+    expect(p2Annots.size()).toBe(1);
+    const addedP2 = p2Annots.lookupMaybe(0, PDFDict)!;
+    expect(addedP2.lookup(PDFName.of('Subtype'))).toBe(PDFName.of('Link'));
+    const p2Dest = addedP2.lookupMaybe(PDFName.of('Dest'), PDFArray)!;
+    expect(p2Dest.get(0)).toEqual(p1.ref);
   });
 });

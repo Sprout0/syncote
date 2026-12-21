@@ -1,7 +1,9 @@
+import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { PDFArray, PDFDict, PDFDocument, PDFName } from 'pdf-lib';
 import { describe, expect, it } from 'vitest';
 import { computeStrokeBBox } from '../engine/inkRenderer.ts';
 import { exportNotebookToPdf } from '../engine/pdfExport.ts';
+import { extractPdfLinks } from '../engine/pdfLoader.ts';
 import { KOREAN_HOLIDAYS_2027, generateSampleDiaryPdf } from '../engine/sampleDiary.ts';
 import { SYNCOTE_SCHEMA_VERSION, type NotebookMeta, type PageData } from '../types/schema.ts';
 import { insertTemplatePageAfter } from '../utils/pageOps.ts';
@@ -214,5 +216,96 @@ describe('sampleDiary & pdfExport', () => {
     };
     expect(checkHasXObject(4)).toBe(true); // pg_21 moved to index 4 after cornell template inserted after idx 2
     expect(checkHasXObject(3)).toBe(true); // cornell template page at index 3
+  });
+
+  it('round-trips exported user page links through pdf.js extractPdfLinks', async () => {
+    const notebook: NotebookMeta = {
+      schemaVersion: SYNCOTE_SCHEMA_VERSION,
+      id: 'nb_link_rt',
+      title: 'Link Roundtrip',
+      folderId: null,
+      tags: [],
+      favorite: false,
+      isPrimaryDiary: false,
+      coverColor: '#334155',
+      viewMode: 'single',
+      hasSourcePdf: false,
+      pages: [
+        { pageId: 'pg_1', sourceType: 'template', template: 'blank', widthPt: 600, heightPt: 800, rotation: 0 },
+        { pageId: 'pg_2', sourceType: 'template', template: 'lined', widthPt: 600, heightPt: 800, rotation: 0 },
+      ],
+      dateMap: {},
+      createdAt: 1,
+      updatedAt: 1,
+    };
+
+    const pagesMap = new Map<string, PageData>([
+      [
+        'pg_1',
+        {
+          schemaVersion: SYNCOTE_SCHEMA_VERSION,
+          pageId: 'pg_1',
+          notebookId: notebook.id,
+          revision: 1,
+          updatedAt: 1,
+          strokes: [],
+          elements: [
+            { id: 'area_to_2', kind: 'link', x: 0.15, y: 0.25, w: 0.3, h: 0.1, rotation: 0, linkPageId: 'pg_2' },
+          ],
+        },
+      ],
+      [
+        'pg_2',
+        {
+          schemaVersion: SYNCOTE_SCHEMA_VERSION,
+          pageId: 'pg_2',
+          notebookId: notebook.id,
+          revision: 1,
+          updatedAt: 1,
+          strokes: [],
+          elements: [
+            {
+              id: 'el_to_1',
+              kind: 'tape',
+              x: 0.5,
+              y: 0.6,
+              w: 0.25,
+              h: 0.08,
+              rotation: 0,
+              color: '#0f766e',
+              pattern: 'solid',
+              revealed: false,
+              linkPageId: 'pg_1',
+            },
+          ],
+        },
+      ],
+    ]);
+
+    const bytes = await exportNotebookToPdf(notebook, null, pagesMap);
+    const prevWorkerSrc = pdfjsLib.GlobalWorkerOptions.workerSrc;
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'pdfjs-dist/legacy/build/pdf.worker.mjs';
+    const task = pdfjsLib.getDocument({ data: bytes, useSystemFonts: true });
+    try {
+      const doc = await task.promise;
+      const p1Links = await extractPdfLinks(doc, 1, 0);
+      expect(p1Links).toHaveLength(1);
+      expect(p1Links[0].targetPdfPageNumber).toBe(2);
+      expect(p1Links[0].x).toBeCloseTo(0.15, 3);
+      expect(p1Links[0].y).toBeCloseTo(0.25, 3);
+      expect(p1Links[0].w).toBeCloseTo(0.3, 3);
+      expect(p1Links[0].h).toBeCloseTo(0.1, 3);
+
+      const p2Links = await extractPdfLinks(doc, 2, 0);
+      expect(p2Links).toHaveLength(1);
+      expect(p2Links[0].targetPdfPageNumber).toBe(1);
+      expect(p2Links[0].x).toBeCloseTo(0.5, 3);
+      expect(p2Links[0].y).toBeCloseTo(0.6, 3);
+      expect(p2Links[0].w).toBeCloseTo(0.25, 3);
+      expect(p2Links[0].h).toBeCloseTo(0.08, 3);
+    } finally {
+      await task.destroy();
+      pdfjsLib.GlobalWorkerOptions.workerSrc = prevWorkerSrc;
+    }
   });
 });
