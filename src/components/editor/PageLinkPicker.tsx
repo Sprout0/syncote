@@ -52,6 +52,12 @@ export function PageLinkPicker({
         id="page-link-picker"
         className="modal-card page-link-picker"
         onClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            e.stopPropagation();
+            onClose();
+          }
+        }}
         role="dialog"
         aria-modal="true"
         aria-labelledby="page-link-picker-title"
