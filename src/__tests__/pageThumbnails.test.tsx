@@ -1,3 +1,4 @@
+import 'fake-indexeddb/auto';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -264,7 +265,6 @@ describe('page preview grid', () => {
 
 describe('library cover update', () => {
   it('saves the cover without undoing a newer in-memory change', async () => {
-    await import('fake-indexeddb/auto');
     const { db } = await import('../db/storage.ts');
     const { useAppStore } = await import('../store/useAppStore.ts');
     const nb = {
