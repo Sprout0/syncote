@@ -48,6 +48,16 @@ import { clampZoom } from '../engine/zoomAnchor.ts';
 import { normalizeToolbarLayout } from '../engine/toolbarLayout.ts';
 import { pushRecentColor as pushRecentColorToList } from '../engine/colorSampling.ts';
 import type { SearchRect } from '../engine/pageSearch.ts';
+import {
+  SessionStash,
+  addTab,
+  filterValidTabs,
+  loadStoredTabs,
+  pageSignature,
+  removeTab,
+  restorableHistory,
+  storeTabs,
+} from '../engine/notebookTabs.ts';
 
 const PEN_KIND_LABELS: Record<PenKind, string> = {
   fountain: '만년필',
@@ -228,6 +238,9 @@ export interface AppState {
   openNotebook: (notebookId: string, targetPageId?: string) => Promise<void>;
   openTodayDiaryPage: () => Promise<void>;
   closeEditor: () => void;
+  /** Notebooks shown as tabs above the editor (left → right) */
+  openTabIds: string[];
+  closeNotebookTab: (notebookId: string) => Promise<void>;
   renameNotebook: (notebookId: string, title: string) => Promise<void>;
   moveNotebookToFolder: (notebookId: string, folderId: string | null) => Promise<void>;
   toggleNotebookFavorite: (notebookId: string) => Promise<void>;
@@ -371,6 +384,39 @@ interface PendingSaveEntry {
 }
 
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** Position / zoom / undo history of notebooks you switched away from (see notebookTabs.ts) */
+const sessionStash = new SessionStash<PageHistory, string>();
+/** Latest openNotebook call; an older call that finishes later must not win (fast tab taps) */
+let openNotebookSeq = 0;
+
+function stashActiveSession(state: {
+  activeNotebookId: string | null;
+  currentPageId: string | null;
+  zoom: number;
+  historyByPage: Record<string, PageHistory>;
+  linkReturnStack: string[];
+  pagesData: Record<string, PageData>;
+}): void {
+  const id = state.activeNotebookId;
+  if (!id) return;
+  const signatures: Record<string, string> = {};
+  for (const pageId of Object.keys(state.historyByPage)) {
+    signatures[pageId] = pageSignature(state.pagesData[pageId]);
+  }
+  sessionStash.put(id, {
+    currentPageId: state.currentPageId,
+    zoom: state.zoom,
+    historyByPage: state.historyByPage,
+    linkReturnStack: state.linkReturnStack,
+    signatures,
+  });
+}
+
+/** Test hook: forget stashed notebook sessions */
+export function resetNotebookSessionsForTests(): void {
+  sessionStash.clear();
+}
 const saveTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const pendingSavePayloads = new Map<string, PendingSaveEntry>();
 let autoSyncTimer: ReturnType<typeof setTimeout> | null = null;
@@ -458,6 +504,16 @@ function schedulePageSave(
       .catch(() => null);
   }, 260);
   saveTimers.set(pageId, timer);
+}
+
+/** Drops tabs of notebooks that were trashed or deleted */
+function pruneTabs(get: () => AppState, set: (partial: Partial<AppState>) => void): void {
+  const tabs = filterValidTabs(get().openTabIds, get().notebooks);
+  if (tabs.length !== get().openTabIds.length) {
+    storeTabs(tabs);
+    set({ openTabIds: tabs });
+  }
+  for (const nb of get().notebooks) if (nb.trashedAt) sessionStash.drop(nb.id);
 }
 
 function updateSettingsAndPersist(
@@ -674,6 +730,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   loading: false,
   toastMessage: null,
   toastAction: null,
+  openTabIds: [],
 
   folders: [],
   notebooks: [],
@@ -775,6 +832,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         googleConnected: hasSession,
         googleSessionExpired: hasSession ? !sessionValid : false,
         syncStatus: online ? 'idle' : 'offline',
+        openTabIds: filterValidTabs(loadStoredTabs(), activeOrValidNotebooks),
         initialized: true,
         loading: false,
       });
@@ -909,26 +967,44 @@ export const useAppStore = create<AppState>((set, get) => ({
       return;
     }
 
+    // Keep where we were in the notebook we leave (tabs), and make sure its edits are
+    // on disk before any notebook is (re)loaded from storage
+    const seq = ++openNotebookSeq;
+    const leaving = get();
+    stashActiveSession(leaving);
+    // Tools armed for the notebook we leave don't carry over (eyedropper, a toast's 되돌리기)
+    set({ eyedropperTarget: null, ...(leaving.toastAction ? { toastAction: null } : {}) });
+    await flushPendingPageSaves();
+
     const loadedPages = await loadNotebookPages(notebookId);
+    if (seq !== openNotebookSeq) return;
     const pagesRecord: Record<string, PageData> = {};
     for (const [k, v] of loadedPages.entries()) {
       pagesRecord[k] = v;
     }
+    const session = sessionStash.take(notebookId);
+    const hasPage = (pid: string | null | undefined): pid is string =>
+      Boolean(pid && nb.pages.some((p) => p.pageId === pid));
 
-    const resolvedPageId =
-      targetPageId && nb.pages.some((p) => p.pageId === targetPageId)
-        ? targetPageId
-        : nb.lastOpenedPageId && nb.pages.some((p) => p.pageId === nb.lastOpenedPageId)
+    const resolvedPageId = hasPage(targetPageId)
+      ? targetPageId
+      : hasPage(session?.currentPageId)
+        ? session.currentPageId
+        : hasPage(nb.lastOpenedPageId)
           ? nb.lastOpenedPageId
           : nb.pages[0]?.pageId ?? null;
+
+    const openTabIds = addTab(get().openTabIds, notebookId, leaving.activeNotebookId);
+    storeTabs(openTabIds);
 
     set({
       activeNotebookId: notebookId,
       currentPageId: resolvedPageId,
       pagesData: pagesRecord,
-      historyByPage: {},
-      zoom: 1,
-      linkReturnStack: [],
+      historyByPage: session ? restorableHistory(session, pagesRecord) : {},
+      zoom: session?.zoom ?? 1,
+      linkReturnStack: session?.linkReturnStack.filter((pid) => hasPage(pid)) ?? [],
+      openTabIds,
       searchHighlight: null,
       pageDrawerOpen: false,
       calendarDrawerOpen: false,
@@ -959,7 +1035,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   closeEditor: () => {
+    openNotebookSeq += 1; // a still-loading notebook must not reopen the editor
+    stashActiveSession(get());
     set({
+      eyedropperTarget: null,
+      toastAction: null,
       activeNotebookId: null,
       currentPageId: null,
       pagesData: {},
@@ -977,6 +1057,22 @@ export const useAppStore = create<AppState>((set, get) => ({
       recropTarget: null,
       sPenOneShotArmed: false,
     });
+  },
+
+  closeNotebookTab: async (notebookId) => {
+    const { tabs, neighbour } = removeTab(get().openTabIds, notebookId);
+    storeTabs(tabs);
+    set({ openTabIds: tabs });
+    if (get().activeNotebookId !== notebookId) {
+      sessionStash.drop(notebookId);
+      return;
+    }
+    if (neighbour) {
+      await get().openNotebook(neighbour);
+    } else {
+      get().closeEditor();
+    }
+    sessionStash.drop(notebookId);
   },
 
   renameNotebook: async (notebookId, title) => {
@@ -1053,6 +1149,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             }
           : {}),
       }));
+      pruneTabs(get, set);
       get().showToast('노트북을 휴지통으로 이동했습니다.');
       scheduleAutoSync();
     }
@@ -1097,6 +1194,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           }
         : {}),
     }));
+    pruneTabs(get, set);
     get().showToast('노트북을 영구 삭제했습니다.');
     scheduleAutoSync();
   },
@@ -1129,6 +1227,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           }
         : {}),
     }));
+    pruneTabs(get, set);
     get().showToast(`휴지통을 비웠습니다 (${trashed.length}개 영구 삭제)`);
     scheduleAutoSync();
   },
