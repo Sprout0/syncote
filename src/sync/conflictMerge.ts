@@ -7,6 +7,7 @@ import type {
   Stroke,
   SyncTombstones,
 } from '../types/schema.ts';
+import { mergeTracker, sanitizeTracker } from '../engine/tracker.ts';
 import { filterDeleted, mergeDeletedIds } from '../engine/pageChanges.ts';
 
 function mergeTimestampMaps(
@@ -111,8 +112,14 @@ export function mergeNotebookMeta(
         : mergedPages[0]?.pageId;
 
   const addedFromSecondary = mergedPages.length > primary.pages.length;
+  // Tracker cells merge one by one, so ticks made on two devices both survive
+  const tracker = mergeTracker(
+    sanitizeTracker(primary.tracker),
+    sanitizeTracker(secondary.tracker),
+  );
   return {
     ...primary,
+    ...(tracker ? { tracker } : {}),
     pages: mergedPages,
     dateMap,
     lastOpenedPageId,

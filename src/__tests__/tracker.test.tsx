@@ -1,0 +1,261 @@
+import 'fake-indexeddb/auto';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { HabitManagerDialog, TrackerInsertDialog } from '../components/editor/TrackerDialogs.tsx';
+import { TrackerBlock } from '../components/editor/TrackerBlock.tsx';
+import { db } from '../db/storage.ts';
+import {
+  daysOfMonth,
+  getMood,
+  getTracker,
+  habitKey,
+  habitStreak,
+  isHabitDone,
+  mergeTracker,
+  monthCompletion,
+  moodKey,
+  moodsByDate,
+  resolveTrackerDate,
+  resolveTrackerMonth,
+  sanitizeTracker,
+  withEntry,
+} from '../engine/tracker.ts';
+import { DEFAULT_TOOLBAR_LAYOUT, getToolbarItemDef } from '../engine/toolbarLayout.ts';
+import { useAppStore } from '../store/useAppStore.ts';
+import { mergeNotebookMeta } from '../sync/conflictMerge.ts';
+import {
+  SYNCOTE_SCHEMA_VERSION,
+  type NotebookMeta,
+  type NotebookTracker,
+  type TrackerElement,
+  type TrackerHabit,
+} from '../types/schema.ts';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const habit = (id: string, order: number, extra: Partial<TrackerHabit> = {}): TrackerHabit => ({
+  id,
+  name: `습관 ${id}`,
+  color: '#2563eb',
+  order,
+  updatedAt: 1,
+  ...extra,
+});
+
+const nb = (extra: Partial<NotebookMeta> = {}): NotebookMeta => ({
+  schemaVersion: SYNCOTE_SCHEMA_VERSION,
+  id: 'nb_t',
+  title: '다이어리',
+  folderId: null,
+  tags: [],
+  favorite: false,
+  isPrimaryDiary: true,
+  coverColor: '#336699',
+  viewMode: 'single',
+  hasSourcePdf: false,
+  pages: [
+    { pageId: 'p1', sourceType: 'template', template: 'lined', widthPt: 595, heightPt: 842, rotation: 0 },
+  ],
+  dateMap: { '2026-12-21': 'p1' },
+  createdAt: 1,
+  updatedAt: 1,
+  ...extra,
+});
+
+const done = (t: NotebookTracker, dates: string[], id: string) =>
+  dates.reduce((acc, d) => withEntry(acc, habitKey(d, id), 1, 5), t);
+
+describe('tracker engine', () => {
+  it('merges per habit and per day cell, newest change wins', () => {
+    const a: NotebookTracker = {
+      habits: [habit('h1', 0, { name: 'A 이름', updatedAt: 10 }), habit('h2', 1, { updatedAt: 5 })],
+      entries: { [habitKey('2026-12-01', 'h1')]: { v: 1, t: 100 }, [moodKey('2026-12-01')]: { v: 4, t: 50 } },
+    };
+    const b: NotebookTracker = {
+      habits: [habit('h1', 0, { name: 'B 이름', updatedAt: 20 }), habit('h3', 2, { updatedAt: 1 })],
+      entries: { [habitKey('2026-12-01', 'h1')]: { v: 0, t: 90 }, [moodKey('2026-12-01')]: { v: 2, t: 60 } },
+      moodColors: { colors: ['#000', '#111', '#222', '#333', '#444'], t: 3 },
+    };
+    const m = mergeTracker(a, b)!;
+    expect(m.habits.map((h) => h.id).sort()).toEqual(['h1', 'h2', 'h3']);
+    expect(m.habits.find((h) => h.id === 'h1')?.name).toBe('B 이름');
+    // Device A ticked later than B unticked → stays ticked; B's mood is newer
+    expect(isHabitDone(m, '2026-12-01', 'h1')).toBe(true);
+    expect(getMood(m, '2026-12-01')).toBe(2);
+    expect(m.moodColors?.t).toBe(3);
+    expect(mergeTracker(undefined, b)).toBe(b);
+    expect(mergeTracker(a, undefined)).toBe(a);
+  });
+
+  it('counts streaks from today (or yesterday if today is still open) and month completion', () => {
+    const t = done(getTracker(undefined), ['2026-11-29', '2026-11-30', '2026-12-01', '2026-12-02'], 'h');
+    expect(habitStreak(t, 'h', '2026-12-02')).toBe(4);
+    // Today not ticked yet: the streak up to yesterday still shows
+    expect(habitStreak(t, 'h', '2026-12-03')).toBe(4);
+    expect(habitStreak(t, 'h', '2026-12-05')).toBe(0);
+    expect(monthCompletion(t, 'h', '2026-12')).toEqual({ done: 2, days: 31 });
+    expect(daysOfMonth('2028-02')).toHaveLength(29);
+    expect(daysOfMonth('2026-12')[0]).toBe('2026-12-01');
+  });
+
+  it('resolves the block date from the page mapping unless it was set by hand', () => {
+    const meta = nb({ dateMap: { '2026-12-21': 'p1', '2026-12-20': 'p1', '2026-12-22': 'p2' } });
+    expect(resolveTrackerDate({}, meta, 'p1')).toBe('2026-12-20');
+    expect(resolveTrackerDate({ dateKey: '2026-01-05' }, meta, 'p1')).toBe('2026-01-05');
+    expect(resolveTrackerDate({}, meta, 'p9')).toBeNull();
+    expect(resolveTrackerMonth({}, meta, 'p2')).toBe('2026-12');
+    expect(resolveTrackerMonth({ month: '2027-03' }, meta, 'p2')).toBe('2027-03');
+    expect(resolveTrackerMonth({}, meta, 'p9', new Date(2027, 4, 9))).toBe('2027-05');
+  });
+
+  it('drops malformed synced data and lists moods by date', () => {
+    const clean = sanitizeTracker({
+      habits: [habit('ok', 0), { id: 3 }, null],
+      entries: { a: { v: 1, t: 2 }, b: { v: 'x', t: 1 }, [moodKey('2026-12-02')]: { v: 5, t: 1 } },
+    })!;
+    expect(clean.habits.map((h) => h.id)).toEqual(['ok']);
+    expect(Object.keys(clean.entries)).toEqual(['a', moodKey('2026-12-02')]);
+    expect(sanitizeTracker('junk')).toBeUndefined();
+    const t = withEntry(withEntry(clean, moodKey('2026-12-03'), 0), moodKey('2026-12-04'), 3);
+    expect(moodsByDate(t)).toEqual({ '2026-12-02': 5, '2026-12-04': 3 });
+  });
+
+  it('keeps tracker ticks from both devices when notebook meta is merged in sync', () => {
+    const local = nb({
+      updatedAt: 5000,
+      tracker: { habits: [habit('h', 0)], entries: { [habitKey('2026-12-20', 'h')]: { v: 1, t: 4000 } } },
+    });
+    const remote = nb({
+      updatedAt: 6000,
+      title: '원격',
+      tracker: { habits: [habit('h', 0)], entries: { [habitKey('2026-12-21', 'h')]: { v: 1, t: 5500 } } },
+    });
+    const merged = mergeNotebookMeta(local, remote, {});
+    const t = getTracker(merged);
+    expect(isHabitDone(t, '2026-12-20', 'h')).toBe(true);
+    expect(isHabitDone(t, '2026-12-21', 'h')).toBe(true);
+    expect(mergeNotebookMeta(nb(), nb(), {}).tracker).toBeUndefined();
+  });
+
+  it('offers the tracker in the insert menu, not on the bar by default', () => {
+    expect(getToolbarItemDef('tracker').group).toBe('insert');
+    expect(DEFAULT_TOOLBAR_LAYOUT.find((e) => e.id === 'tracker')).toMatchObject({ onBar: false });
+  });
+});
+
+describe('tracker blocks and dialogs', () => {
+  let host: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(async () => {
+    await db.notebooks.clear();
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    const meta = nb({ tracker: { habits: [habit('h1', 0), habit('h2', 1)], entries: {} } });
+    await db.notebooks.put(meta);
+    useAppStore.setState({ notebooks: [meta], activeNotebookId: meta.id, trackerDialog: null });
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    host.remove();
+  });
+
+  const current = () => useAppStore.getState().notebooks[0];
+  const renderBlock = (el: TrackerElement, readOnly = false) =>
+    act(() =>
+      root.render(
+        <TrackerBlock el={el} pageId="p1" notebook={current()} widthPx={300} readOnly={readOnly} onSetDate={() => {}} />,
+      ),
+    );
+  const click = async (node: Element | null) => {
+    expect(node).not.toBeNull();
+    await act(async () => {
+      (node as HTMLElement).click();
+      await new Promise((r) => setTimeout(r, 0));
+    });
+  };
+  const today: TrackerElement = { id: 'e1', kind: 'tracker', trackerType: 'today', x: 0, y: 0, w: 0.4, h: 0.2, rotation: 0 };
+
+  it('ticks habits and picks a mood on the today block, and saves them', async () => {
+    renderBlock(today);
+    expect(host.querySelector('.tracker-head')?.textContent).toBe('12월 21일 (월)');
+    await click(host.querySelectorAll('.tracker-check')[1]);
+    await click(host.querySelector('[aria-label="기분 좋음"]'));
+    expect(isHabitDone(getTracker(current()), '2026-12-21', 'h2')).toBe(true);
+    expect(getMood(getTracker(current()), '2026-12-21')).toBe(4);
+    const saved = await db.notebooks.get('nb_t');
+    expect(isHabitDone(getTracker(saved), '2026-12-21', 'h2')).toBe(true);
+
+    // Tapping again undoes
+    renderBlock(today);
+    await click(host.querySelectorAll('.tracker-check')[1]);
+    await click(host.querySelector('[aria-label="기분 좋음"]'));
+    expect(isHabitDone(getTracker(current()), '2026-12-21', 'h2')).toBe(false);
+    expect(getMood(getTracker(current()), '2026-12-21')).toBeNull();
+  });
+
+  it('does nothing in read-only mode', async () => {
+    renderBlock(today, true);
+    await click(host.querySelector('.tracker-check'));
+    expect(Object.keys(getTracker(current()).entries)).toHaveLength(0);
+  });
+
+  it('fills a day in the monthly habit table and the mood calendar', async () => {
+    renderBlock({ ...today, trackerType: 'habit-month', month: '2026-12' });
+    expect(host.querySelectorAll('.hm-cell')).toHaveLength(62);
+    await click(host.querySelector('[aria-label="습관 h1 12월 3일 미완료"]'));
+    expect(isHabitDone(getTracker(current()), '2026-12-03', 'h1')).toBe(true);
+
+    renderBlock({ ...today, trackerType: 'mood-month', month: '2026-12' });
+    await click(host.querySelector('[aria-label="5일 기분 없음"]'));
+    await click(host.querySelector('.mm-picker [aria-label="기분 아주 좋음"]'));
+    expect(getMood(getTracker(current()), '2026-12-05')).toBe(5);
+    expect(host.querySelector('.mm-picker')).toBeNull();
+  });
+
+  it('manages habits: add, reorder, delete keeps history', async () => {
+    const render = () =>
+      act(() => root.render(<HabitManagerDialog notebook={current()} onClose={() => {}} />));
+    render();
+    const input = host.querySelector('#input-new-habit') as HTMLInputElement;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      setter.call(input, '물 마시기');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await click(host.querySelector('#btn-add-habit'));
+    let habits = getTracker(current()).habits;
+    expect(habits.map((h) => h.name)).toContain('물 마시기');
+
+    render();
+    await click(host.querySelectorAll('[aria-label="아래로"]')[0]);
+    const order = () =>
+      getTracker(current())
+        .habits.filter((h) => !h.archived)
+        .sort((a, b) => a.order - b.order)
+        .map((h) => h.id);
+    expect(order().slice(0, 2)).toEqual(['h2', 'h1']);
+
+    render();
+    await click(host.querySelector('[aria-label="습관 h1 삭제"]'));
+    habits = getTracker(current()).habits;
+    expect(habits.find((h) => h.id === 'h1')?.archived).toBe(true);
+    expect(order()).not.toContain('h1');
+  });
+
+  it('inserts a block and asks for habits first when there are none', async () => {
+    const meta = nb();
+    useAppStore.setState({ notebooks: [meta], pagesData: { p1: { schemaVersion: SYNCOTE_SCHEMA_VERSION, pageId: 'p1', notebookId: 'nb_t', revision: 1, updatedAt: 1, strokes: [] } } });
+    act(() => root.render(<TrackerInsertDialog notebook={meta} pageId="p1" onClose={() => {}} />));
+    const items = host.querySelectorAll('.tracker-insert-item');
+    expect(items).toHaveLength(3);
+    await click(items[0]);
+    const els = useAppStore.getState().pagesData.p1.elements ?? [];
+    expect(els[0]).toMatchObject({ kind: 'tracker', trackerType: 'today' });
+    expect(useAppStore.getState().selectedElementId).toBe(els[0].id);
+    expect(useAppStore.getState().trackerDialog).toBe('habits');
+  });
+});

@@ -39,6 +39,7 @@ export const TOOLBAR_ITEM_DEFS: ToolbarItemDef[] = [
   { id: 'image', label: '사진', group: 'insert', defaultOnBar: false, overflowRank: 15 },
   { id: 'sticker', label: '스티커', group: 'insert', defaultOnBar: false, overflowRank: 13 },
   { id: 'tape', label: '마스킹 테이프', group: 'insert', defaultOnBar: false, overflowRank: 14 },
+  { id: 'tracker', label: '습관·기분 트래커', group: 'insert', defaultOnBar: false, overflowRank: 13.5 },
   { id: 'paste', label: '붙여넣기 (복사한 항목이 있을 때)', group: 'insert', defaultOnBar: true, overflowRank: 21 },
   { id: 'favorites', label: '즐겨찾기 펜', group: 'more', defaultOnBar: true, overflowRank: 17 },
   { id: 'viewMode', label: '보기 방식 (세로·1쪽·양면)', group: 'view', defaultOnBar: false, overflowRank: 6 },

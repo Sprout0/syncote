@@ -49,6 +49,7 @@ import { ImageCropModal, type ImageCropConfirmMeta } from './ImageCropModal.tsx'
 import { PageCanvas } from './PageCanvas.tsx';
 import { PageDrawer } from './PageDrawer.tsx';
 import { PageLinkPicker } from './PageLinkPicker.tsx';
+import { HabitManagerDialog, TrackerInsertDialog } from './TrackerDialogs.tsx';
 import { renderPageThumbnail, thumbnailKey } from '../../engine/pageThumbnail.ts';
 import { StickerDrawer } from './StickerDrawer.tsx';
 import { ZoomWindow } from './ZoomWindow.tsx';
@@ -123,6 +124,8 @@ export function EditorView({ notebook }: EditorViewProps) {
     applyEyedropperColor,
     searchHighlight,
     setSearchHighlight,
+    trackerDialog,
+    setTrackerDialog,
   } = useAppStore();
 
   // Search hit: bring the mark into view, then fade it out after a few seconds
@@ -1361,6 +1364,17 @@ export function EditorView({ notebook }: EditorViewProps) {
             pdfDoc={pdfDoc}
             strokes={pagesData[currentPage.pageId]?.strokes ?? []}
           />
+        )}
+
+        {trackerDialog === 'insert' && currentPage && (
+          <TrackerInsertDialog
+            notebook={notebook}
+            pageId={currentPage.pageId}
+            onClose={() => setTrackerDialog(null)}
+          />
+        )}
+        {trackerDialog === 'habits' && (
+          <HabitManagerDialog notebook={notebook} onClose={() => setTrackerDialog(null)} />
         )}
 
         {linkPicker && (
