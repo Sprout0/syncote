@@ -5,6 +5,8 @@ import {
   Bookmark,
   CalendarPlus,
   CalendarSearch,
+  LayoutGrid,
+  List,
   Copy,
   FilePlus2,
   RotateCw,
@@ -16,6 +18,8 @@ import { TEMPLATE_LABELS } from '../../db/defaults.ts';
 import { autoDetectPdfDates, buildSequentialDateMap } from '../../engine/dateDetect.ts';
 import { getPageSummaryLabel } from '../../utils/pageOps.ts';
 import { PageSearchPanel } from './PageSearchPanel.tsx';
+import { PageThumbnailGrid } from './PageThumbnailGrid.tsx';
+import { channelStorageKey } from '../../utils/appChannel.ts';
 import { useAppStore } from '../../store/useAppStore.ts';
 import type { NotebookMeta, PaperTemplate, PdfOutlineItem } from '../../types/schema.ts';
 import { getTodayDateKey } from '../../utils/pageOps.ts';
@@ -26,6 +30,16 @@ interface PageDrawerProps {
   outline: PdfOutlineItem[];
   onJumpToPageId: (pageId: string) => void;
   onJumpToPdfPageNumber: (pdfPageNumber: number) => void;
+}
+
+const VIEW_KEY = 'page-drawer-view';
+
+function loadPageView(): 'list' | 'grid' {
+  try {
+    return localStorage.getItem(channelStorageKey(VIEW_KEY)) === 'grid' ? 'grid' : 'list';
+  } catch {
+    return 'list';
+  }
 }
 
 const TEMPLATES: PaperTemplate[] = ['lined', 'grid', 'dot', 'blank', 'cornell'];
@@ -51,6 +65,16 @@ export function PageDrawer({
     showToast,
   } = useAppStore();
 
+  const pagesData = useAppStore((s) => s.pagesData);
+  const [pageView, setPageViewState] = useState<'list' | 'grid'>(loadPageView);
+  const setPageView = (v: 'list' | 'grid') => {
+    setPageViewState(v);
+    try {
+      localStorage.setItem(channelStorageKey(VIEW_KEY), v);
+    } catch {
+      // ignore (private mode)
+    }
+  };
   const [tab, setTab] = useState<'pages' | 'bookmarks' | 'outline' | 'search'>('pages');
   const [selectedTemplate, setSelectedTemplate] = useState<PaperTemplate>('lined');
   const [seqStartDate, setSeqStartDate] = useState<string>(getTodayDateKey());
@@ -92,7 +116,10 @@ export function PageDrawer({
   };
 
   return (
-    <aside className="page-drawer" aria-label="페이지 관리 서랍">
+    <aside
+      className={`page-drawer ${tab === 'pages' && pageView === 'grid' ? 'is-grid' : ''}`}
+      aria-label="페이지 관리 서랍"
+    >
       <div className="page-drawer-header">
         <strong style={{ fontSize: 14 }}>페이지 · 목차 · 날짜</strong>
         <button
@@ -141,6 +168,26 @@ export function PageDrawer({
       <div className="page-drawer-body">
         {tab === 'pages' && (
           <>
+            <div className="drawer-view-toggle" role="group" aria-label="페이지 보기 방식">
+              <button
+                type="button"
+                id="btn-page-view-list"
+                className={pageView === 'list' ? 'is-active' : ''}
+                aria-pressed={pageView === 'list'}
+                onClick={() => setPageView('list')}
+              >
+                <List size={13} /> 목록
+              </button>
+              <button
+                type="button"
+                id="btn-page-view-grid"
+                className={pageView === 'grid' ? 'is-active' : ''}
+                aria-pressed={pageView === 'grid'}
+                onClick={() => setPageView('grid')}
+              >
+                <LayoutGrid size={13} /> 미리보기
+              </button>
+            </div>
             {/* External PDF Diary Date Mapping Box */}
             <div className="drawer-date-box">
               <div style={{ fontSize: 12, fontWeight: 650, color: 'var(--text-secondary)' }}>
@@ -181,7 +228,18 @@ export function PageDrawer({
               </div>
             </div>
 
-            {notebook.pages.map((pg, idx) => {
+            {pageView === 'grid' && (
+              <PageThumbnailGrid
+                notebook={notebook}
+                pdfDoc={pdfDoc}
+                pagesData={pagesData}
+                currentPageId={currentPageId}
+                onJumpToPageId={onJumpToPageId}
+                onMovePage={(from, to) => void movePageOrder(from, to)}
+              />
+            )}
+
+            {pageView === 'list' && notebook.pages.map((pg, idx) => {
               const isCurrent = pg.pageId === currentPageId;
               return (
                 <div

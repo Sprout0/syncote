@@ -49,6 +49,7 @@ import { ImageCropModal, type ImageCropConfirmMeta } from './ImageCropModal.tsx'
 import { PageCanvas } from './PageCanvas.tsx';
 import { PageDrawer } from './PageDrawer.tsx';
 import { PageLinkPicker } from './PageLinkPicker.tsx';
+import { renderPageThumbnail, thumbnailKey } from '../../engine/pageThumbnail.ts';
 import { StickerDrawer } from './StickerDrawer.tsx';
 import { ZoomWindow } from './ZoomWindow.tsx';
 
@@ -440,6 +441,37 @@ export function EditorView({ notebook }: EditorViewProps) {
     },
     [notebook.pages, jumpToPageByIndex, showToast],
   );
+
+  // Library cover: after the first page changes, redraw it (with handwriting) as the cover
+  const coverPage = notebook.pages[0];
+  const coverData = coverPage ? pagesData[coverPage.pageId] : undefined;
+  const coverReady = Boolean(coverPage) && (!notebook.hasSourcePdf || Boolean(pdfDoc));
+  const coverKey = coverReady && coverPage ? thumbnailKey(coverPage, coverData, Boolean(pdfDoc)) : '';
+  const coverBaseKeyRef = useRef<string | null>(null);
+  const coverPendingRef = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    if (!coverKey || !coverPage) return;
+    if (coverBaseKeyRef.current === null) {
+      coverBaseKeyRef.current = coverKey;
+      return;
+    }
+    if (coverKey === coverBaseKeyRef.current) return;
+    const notebookId = notebook.id;
+    const run = () => {
+      coverPendingRef.current = null;
+      coverBaseKeyRef.current = coverKey;
+      void renderPageThumbnail(coverPage, coverData, pdfDoc, 320)
+        .then((url) => {
+          if (url) void useAppStore.getState().setNotebookThumbnail(notebookId, url);
+        })
+        .catch(() => undefined);
+    };
+    coverPendingRef.current = run;
+    const timer = window.setTimeout(run, 2500);
+    return () => window.clearTimeout(timer);
+  }, [coverKey, coverPage, coverData, pdfDoc, notebook.id]);
+  // Leaving the notebook before the delay: still update the cover
+  useEffect(() => () => coverPendingRef.current?.(), []);
 
   const handleFollowPageLink = useCallback(
     (targetPageId: string, fromPageId: string) => {
