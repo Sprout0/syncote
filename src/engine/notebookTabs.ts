@@ -137,3 +137,18 @@ export function restorableHistory<H>(
   }
   return out;
 }
+
+/** Keeps per-page undo history only for pages whose content signature did not change. */
+export function pruneStaleHistoryByPage<H>(
+  prevPages: Record<string, PageData | undefined>,
+  nextPages: Record<string, PageData | undefined>,
+  historyByPage: Record<string, H>,
+): Record<string, H> {
+  const out: Record<string, H> = {};
+  for (const [pageId, hist] of Object.entries(historyByPage)) {
+    if (pageSignature(prevPages[pageId]) === pageSignature(nextPages[pageId])) {
+      out[pageId] = hist;
+    }
+  }
+  return out;
+}

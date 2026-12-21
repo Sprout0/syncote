@@ -176,6 +176,7 @@ describe('month calendar UI', () => {
     mount(
       createElement(CalendarDrawer, { notebook: nb, currentPageId: 'pg_1', onJumpToPageId: vi.fn() }),
     );
+    await flush();
     expect(container.querySelector('.month-cal')).toBeNull();
     expect(container.querySelector('#btn-calendar-prev-day')).toBeTruthy();
 
@@ -196,10 +197,12 @@ describe('month calendar UI', () => {
 
     // Next month, then select a date there: the day section follows
     act(() => (container.querySelector('[aria-label="다음 달"]') as HTMLButtonElement).click());
+    await flush();
     const nextMonth = shiftMonthKey(today.slice(0, 7), 1);
     expect(grid.dataset.month ?? container.querySelector('.month-cal')?.getAttribute('data-month')).toBe(nextMonth);
     const target = `${nextMonth}-15`;
     act(() => (container.querySelector(`[data-date="${target}"]`) as HTMLButtonElement).click());
+    await flush();
     expect(
       container.querySelector(`[data-date="${target}"]`)?.classList.contains('is-selected'),
     ).toBe(true);
@@ -208,6 +211,7 @@ describe('month calendar UI', () => {
 
     // Back to day view restores the day navigation
     act(() => (container.querySelector('#btn-calendar-view-day') as HTMLButtonElement).click());
+    await flush();
     expect(container.querySelector('.month-cal')).toBeNull();
     expect((container.querySelector('#input-calendar-date') as HTMLInputElement).value).toBe(target);
   });
@@ -236,13 +240,19 @@ describe('month calendar UI', () => {
     expect(openNotebook).toHaveBeenCalledWith('nb_diary', 'pg_1');
   });
 
-  it('library calendar works without Google and offers to connect', async () => {
+  it('library calendar works without Google, offers to connect, and closes on Escape', async () => {
     useAppStore.setState({ googleConnected: false });
-    mount(createElement(LibraryCalendarModal, { notebooks: [makeNotebook()], onClose: vi.fn() }));
+    const onClose = vi.fn();
+    mount(createElement(LibraryCalendarModal, { notebooks: [makeNotebook()], onClose }));
     await flush(2);
     expect(container.querySelector('.month-cal.is-full')).toBeTruthy();
     expect(container.textContent).toContain('Google 계정 연결하기');
     expect(fetchUrls).toHaveLength(0);
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it('library header has a calendar button that opens the month calendar', async () => {

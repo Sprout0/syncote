@@ -6,6 +6,7 @@ import {
   addTab,
   filterValidTabs,
   pageSignature,
+  pruneStaleHistoryByPage,
   removeTab,
   restorableHistory,
 } from '../engine/notebookTabs.ts';
@@ -105,6 +106,22 @@ describe('tab list helpers', () => {
     };
     const restored = restorableHistory(session, { p1: page(['s1']), p2: page(['s2', 'x']) });
     expect(restored).toEqual({ p1: 'h1' });
+  });
+
+  it('prunes undo history for pages whose content changed or disappeared during sync', () => {
+    const page = (ids: string[]) => ({
+      schemaVersion: SYNCOTE_SCHEMA_VERSION,
+      pageId: 'p',
+      notebookId: 'n',
+      revision: 1,
+      updatedAt: 1,
+      strokes: ids.map(stroke),
+    });
+    const prev = { p1: page(['s1']), p2: page(['s2']), p3: page(['s3']) };
+    const next = { p1: page(['s1']), p2: page(['s2', 'remote']) };
+    expect(pruneStaleHistoryByPage(prev, next, { p1: 'h1', p2: 'h2', p3: 'h3' })).toEqual({
+      p1: 'h1',
+    });
   });
 });
 

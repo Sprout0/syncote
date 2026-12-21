@@ -54,6 +54,7 @@ import {
   filterValidTabs,
   loadStoredTabs,
   pageSignature,
+  pruneStaleHistoryByPage,
   removeTab,
   restorableHistory,
   storeTabs,
@@ -663,6 +664,8 @@ async function reloadLocalDataAfterSync(
         editingTextId: null,
         selectedElementId: null,
       });
+      sessionStash.drop(activeId);
+      pruneTabs(get, set);
       get().showToast(
         !activeNb
           ? '원격에서 삭제된 노트북이 닫혔습니다.'
@@ -692,14 +695,22 @@ async function reloadLocalDataAfterSync(
           ? activeNb.lastOpenedPageId
           : activeNb.pages[0]?.pageId ?? null;
 
+    const nextHistoryByPage = pruneStaleHistoryByPage(
+      get().pagesData,
+      nextPagesData,
+      get().historyByPage,
+    );
+
     set({
       folders,
       notebooks,
       stickers: stickers.length > 0 ? stickers : DEFAULT_STICKERS,
       pendingSyncCount,
       pagesData: nextPagesData,
+      historyByPage: nextHistoryByPage,
       currentPageId: nextPageId,
     });
+    pruneTabs(get, set);
     return pendingSyncCount;
   }
 
@@ -709,6 +720,7 @@ async function reloadLocalDataAfterSync(
     stickers: stickers.length > 0 ? stickers : DEFAULT_STICKERS,
     pendingSyncCount,
   });
+  pruneTabs(get, set);
   return pendingSyncCount;
 }
 

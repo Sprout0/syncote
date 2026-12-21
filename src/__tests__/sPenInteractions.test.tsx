@@ -10,6 +10,7 @@ import { PageCanvas } from '../components/editor/PageCanvas.tsx';
 import { DEFAULT_SETTINGS } from '../db/defaults.ts';
 import * as pdfLoader from '../engine/pdfLoader.ts';
 import { useAppStore } from '../store/useAppStore.ts';
+import { DRIVE_ROOT_FOLDER_NAME } from '../utils/appChannel.ts';
 import {
   SYNCOTE_SCHEMA_VERSION,
   type ImageElement,
@@ -222,9 +223,13 @@ describe('S Pen Settings diagnostics and PageCanvas/EditorView pointer integrati
     vi.restoreAllMocks();
   });
 
-  it('SettingsModal defaults S Pen action to off, shows updated labels, and preserves pointerdown & ctx logs', () => {
+  it('SettingsModal defaults S Pen action to off, shows updated labels, and preserves pointerdown & ctx logs', async () => {
     act(() => {
       root.render(<SettingsModal />);
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
     });
 
     const selector = container.querySelector('#spen-action-selector');
@@ -286,6 +291,54 @@ describe('S Pen Settings diagnostics and PageCanvas/EditorView pointer integrati
     const logText = container.querySelector('#spen-probe-log')?.textContent ?? '';
     expect(logText).toContain('down');
     expect(logText).toContain('ctx');
+  });
+
+  it('SettingsModal attaches S Pen touch/raw listeners after switching from toolbar tab and displays channel Drive folder', async () => {
+    useAppStore.setState({
+      settingsTab: 'toolbar',
+      googleConnected: true,
+      googleUser: { email: 'test@example.com' },
+    });
+    act(() => {
+      root.render(<SettingsModal />);
+    });
+
+    expect(container.querySelector('#spen-signal-tester')).toBeNull();
+
+    act(() => {
+      (container.querySelector('#tab-settings-general') as HTMLButtonElement).click();
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const tester = container.querySelector('#spen-signal-tester')!;
+    expect(tester).not.toBeNull();
+    expect(container.textContent).toContain(`${DRIVE_ROOT_FOLDER_NAME}/`);
+
+    const touchEv = new Event('touchstart', { bubbles: true, cancelable: true });
+    Object.defineProperties(touchEv, {
+      touches: { value: [{ identifier: 1, force: 0.25 }], configurable: true },
+      changedTouches: {
+        value: Object.assign([{ identifier: 1, force: 0.25, touchType: 'stylus' }], {
+          item: (i: number) => (i === 0 ? { identifier: 1, force: 0.25, touchType: 'stylus' } : null),
+        }),
+        configurable: true,
+      },
+    });
+    act(() => {
+      tester.dispatchEvent(touchEv);
+    });
+
+    expect(container.querySelector('#spen-probe-log')?.textContent ?? '').toContain('tstart');
+    act(() => {
+      useAppStore.setState({
+        settingsTab: 'general',
+        googleConnected: false,
+        googleUser: null,
+      });
+    });
   });
 
   it('toggleEraserWithSPen strictly alternates between eraser and most recent PenKind', () => {

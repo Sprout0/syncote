@@ -47,6 +47,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Lint
+        run: npm run lint
+
       - name: Run unit tests
         run: npm test
 
@@ -64,7 +67,12 @@ jobs:
           ref="${INPUT_REF}"
           if [ -z "$ref" ]; then
             git fetch --quiet origin '+refs/heads/claude/*:refs/remotes/origin/claude/*' '+refs/heads/beta/*:refs/remotes/origin/beta/*' || true
-            ref=$(git for-each-ref --sort=-committerdate --count=1 --format='%(refname:lstrip=3)' refs/remotes/origin/claude refs/remotes/origin/beta)
+            for cand in $(git for-each-ref --sort=-committerdate --format='%(refname:lstrip=3)' refs/remotes/origin/claude refs/remotes/origin/beta); do
+              if ! git merge-base --is-ancestor "refs/remotes/origin/$cand" HEAD; then
+                ref="$cand"
+                break
+              fi
+            done
           fi
           if [ -n "$ref" ] && git ls-remote --exit-code --heads origin "$ref" >/dev/null; then
             echo "ref=$ref" >> "$GITHUB_OUTPUT"
@@ -92,6 +100,7 @@ jobs:
           BETA_REF: ${{ steps.beta.outputs.ref }}
         run: |
           npm ci
+          npm run lint
           npm test
           npm run build
           mkdir -p ../dist/beta

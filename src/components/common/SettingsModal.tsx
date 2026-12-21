@@ -18,6 +18,7 @@ import { useAppStore } from '../../store/useAppStore.ts';
 import { StorageStatusCard } from './StorageStatusCard.tsx';
 import { ToolbarSettingsPanel } from './ToolbarSettingsPanel.tsx';
 import { getBuildGoogleClientId, getConfiguredClientId } from '../../sync/googleAuth.ts';
+import { DRIVE_ROOT_FOLDER_NAME } from '../../utils/appChannel.ts';
 import type { ImageQualityPreset, SPenButtonAction, ThemeMode, ToolbarDock } from '../../types/schema.ts';
 
 interface PenProbeSnapshot {
@@ -158,7 +159,7 @@ export function SettingsModal() {
       el.removeEventListener('touchend', onTouchEnd);
       el.removeEventListener('pointerrawupdate', onPointerRawUpdate);
     };
-  }, []);
+  }, [settingsTab]);
 
   const inspectPointer = (
     e: React.PointerEvent<HTMLDivElement>,
@@ -585,7 +586,7 @@ export function SettingsModal() {
                     연결 계정: <strong>{googleUser.email}</strong>
                   </span>
                   <span>
-                    폴더: <code>Syncote/</code>
+                    폴더: <code>{DRIVE_ROOT_FOLDER_NAME}/</code>
                   </span>
                 </div>
               )}

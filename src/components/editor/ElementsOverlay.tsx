@@ -738,7 +738,9 @@ export function ElementsOverlay({
               onPointerCancel={(e) => finishManipulation(e, el, true)}
               onLostPointerCapture={(e) => finishManipulation(e, el, false)}
             >
-              {isGhost ? null : el.kind === 'image' && !el.dataUrl ? (
+              {isGhost ? null : (el.kind === 'image' ||
+                (el.kind === 'sticker' && el.stickerKind === 'image')) &&
+              !el.dataUrl ? (
                 <div className="page-el-missing" role="img" aria-label="이미지 불러오는 중">
                   이미지 동기화 대기 중
                 </div>

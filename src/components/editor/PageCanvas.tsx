@@ -1872,24 +1872,30 @@ export function PageCanvas({
 
       {linkedElements.length > 0 && (
         <div className="page-link-badges">
-          {linkedElements.map((el) => (
-            <button
-              key={el.id}
-              type="button"
-              className={`page-link-badge ${el.kind === 'link' ? 'is-area' : ''}`}
-              data-link-element-id={el.id}
-              style={{ left: `${(el.x + el.w) * 100}%`, top: `${el.y * 100}%` }}
-              title="연결된 페이지로 이동"
-              aria-label="연결된 페이지로 이동"
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={(e) => {
-                e.stopPropagation();
-                if (el.linkPageId) onFollowPageLink?.(el.linkPageId, pageRef.pageId);
-              }}
-            >
-              <Link2 size={11} />
-            </button>
-          ))}
+          {linkedElements.map((el) => {
+            const patch = elementLiveDrag?.elId === el.id ? elementLiveDrag.patch : null;
+            const x = patch?.x ?? el.x;
+            const y = patch?.y ?? el.y;
+            const w = patch?.w ?? el.w;
+            return (
+              <button
+                key={el.id}
+                type="button"
+                className={`page-link-badge ${el.kind === 'link' ? 'is-area' : ''}`}
+                data-link-element-id={el.id}
+                style={{ left: `${(x + w) * 100}%`, top: `${y * 100}%` }}
+                title="연결된 페이지로 이동"
+                aria-label="연결된 페이지로 이동"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (el.linkPageId) onFollowPageLink?.(el.linkPageId, pageRef.pageId);
+                }}
+              >
+                <Link2 size={11} />
+              </button>
+            );
+          })}
         </div>
       )}
 

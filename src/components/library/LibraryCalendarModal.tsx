@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { BookOpen, CalendarDays, ExternalLink, MapPin, RefreshCw, X } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore.ts';
 import { formatEventTimeLabel } from '../../sync/calendarClient.ts';
@@ -36,6 +36,14 @@ export function LibraryCalendarModal({ notebooks, onClose }: LibraryCalendarModa
   const [monthKey, setMonthKey] = useState(monthKeyOf(todayKey));
   const [refreshTick, setRefreshTick] = useState(0);
   const { eventsByDate, loading, error, fromCache } = useMonthEvents(monthKey, refreshTick);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
 
   const activeNotebooks = useMemo(() => notebooks.filter((n) => !n.trashedAt), [notebooks]);
   const pageDates = useMemo(() => {

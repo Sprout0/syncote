@@ -247,4 +247,162 @@ describe('storage + sync with separated image assets (fake IndexedDB)', () => {
     expect(el.assetId).toBe(assetId);
     expect(el.dataUrl).toBe(PNG_URL);
   });
+
+  it('re-uploads image assets when Drive folder is reset or switched to a new root folder', async () => {
+    const nb = await storage.createTemplateNotebook({ title: '초기화 테스트', template: 'blank' });
+    const pageId = nb.pages[0].pageId;
+    await storage.savePageData(nb.id, pageId, [], [imageEl('e1')]);
+    await sync.runIncrementalSync('token');
+
+    const assetId = await computeAssetId(PNG_URL);
+    expect(drive.uploads.filter((n) => n === assetId)).toHaveLength(1);
+
+    // Simulate Drive reset / switching Google account: remote nodes gone, local syncMeta remains
+    drive.nodes.clear();
+    drive.uploads.length = 0;
+
+    await sync.runIncrementalSync('token');
+    expect(drive.uploads.filter((n) => n === assetId)).toHaveLength(1);
+
+    // Clean Device B downloads the page and hydrates the image from the new root folder
+    await Promise.all(storage.db.tables.map((t) => t.clear()));
+    resetAssetCachesForTests();
+    await sync.runIncrementalSync('token');
+
+    const pages = await storage.loadNotebookPages(nb.id);
+    const el = pages.get(pageId)?.elements![0] as ImageElement;
+    expect(el.assetId).toBe(assetId);
+    expect(el.dataUrl).toBe(PNG_URL);
+  });
+
+  it('syncNow prunes tabs for remotely deleted notebooks and drops stale undo history on active page', async () => {
+    const { useAppStore } = await import('../store/useAppStore.ts');
+    const { saveGoogleSession } = await import('../sync/googleAuth.ts');
+    localStorage.clear();
+    saveGoogleSession({
+      accessToken: 'tok_sync_test',
+      expiresAt: Date.now() + 3600_000,
+      user: { email: 'user@example.com' },
+      clientId: 'cid',
+    });
+
+    const nbA = await storage.createTemplateNotebook({ title: '노트 A', template: 'blank' });
+    const nbB = await storage.createTemplateNotebook({ title: '노트 B', template: 'blank' });
+    const pgA = nbA.pages[0].pageId;
+    await sync.runIncrementalSync('token');
+
+    useAppStore.setState({
+      notebooks: [nbA, nbB],
+      openTabIds: [nbA.id, nbB.id],
+      activeNotebookId: nbA.id,
+      currentPageId: pgA,
+      pagesData: Object.fromEntries(await storage.loadNotebookPages(nbA.id)),
+      historyByPage: {},
+      googleConnected: true,
+      googleSessionExpired: false,
+    });
+    // Record a local stroke so pgA has undo history
+    useAppStore.getState().applyPageSnapshot(
+      pgA,
+      [
+        {
+          id: 'stk_local',
+          tool: 'ballpoint',
+          color: '#000000',
+          size: 2,
+          opacity: 1,
+          points: [
+            { x: 0.1, y: 0.1, p: 0.5, t: 0 },
+            { x: 0.2, y: 0.2, p: 0.5, t: 10 },
+          ],
+          bbox: [0.1, 0.1, 0.2, 0.2],
+        },
+      ],
+      [],
+      true,
+    );
+    expect(useAppStore.getState().canUndo(pgA)).toBe(true);
+
+    // Flush the local edit & simulate remote deletion of nbB + remote update on pgA
+    await storage.savePageData(nbA.id, pgA, useAppStore.getState().pagesData[pgA].strokes, []);
+    const indexNode = [...drive.nodes.values()].find((n) => n.name === 'syncote-index.json')!;
+    const idxData = JSON.parse(indexNode.json!);
+    idxData.tombstones.notebooks[nbB.id] = Date.now() + 1000;
+    const remoteTs = Date.now() + 5000;
+    const pgANode = [...drive.nodes.values()].find((n) => n.name === `${pgA}.json`)!;
+    if (pgANode) {
+      const pgAData = JSON.parse(pgANode.json!);
+      pgAData.updatedAt = remoteTs;
+      pgAData.revision += 2;
+      pgAData.strokes = [
+        ...pgAData.strokes,
+        {
+          id: 'stk_remote',
+          tool: 'ballpoint',
+          color: '#ff0000',
+          size: 2,
+          opacity: 1,
+          points: [
+            { x: 0.3, y: 0.3, p: 0.5, t: 0 },
+            { x: 0.4, y: 0.4, p: 0.5, t: 10 },
+          ],
+          bbox: [0.3, 0.3, 0.4, 0.4],
+          updatedAt: remoteTs,
+        },
+      ];
+      pgANode.json = JSON.stringify(pgAData);
+      idxData.notebooks[nbA.id].pages[pgA] = {
+        revision: pgAData.revision,
+        updatedAt: remoteTs,
+      };
+    } else {
+      // First upload of pgA didn't exist yet? Create remote copy in Drive
+      const nbARec = await storage.getSyncMeta<{ pagesFolderId?: string; folderId: string }>(
+        `nb_sync:${nbA.id}`,
+      );
+      if (nbARec?.pagesFolderId) {
+        const id = drive.newId();
+        const remotePg = {
+          schemaVersion: SYNCOTE_SCHEMA_VERSION,
+          pageId: pgA,
+          notebookId: nbA.id,
+          revision: 5,
+          updatedAt: remoteTs,
+          strokes: [
+            {
+              id: 'stk_remote',
+              tool: 'ballpoint',
+              color: '#ff0000',
+              size: 2,
+              opacity: 1,
+              points: [
+                { x: 0.3, y: 0.3, p: 0.5, t: 0 },
+                { x: 0.4, y: 0.4, p: 0.5, t: 10 },
+              ],
+              bbox: [0.3, 0.3, 0.4, 0.4],
+              updatedAt: remoteTs,
+            },
+          ],
+          elements: [],
+        };
+        drive.nodes.set(id, {
+          id,
+          name: `${pgA}.json`,
+          parent: nbARec.pagesFolderId,
+          mime: 'application/json',
+          json: JSON.stringify(remotePg),
+        });
+        idxData.notebooks[nbA.id].pages[pgA] = { revision: 5, updatedAt: remoteTs };
+      }
+    }
+    indexNode.json = JSON.stringify(idxData);
+
+    await useAppStore.getState().syncNow({ silent: true });
+
+    expect(useAppStore.getState().openTabIds).toEqual([nbA.id]);
+    expect(useAppStore.getState().pagesData[pgA].strokes.some((s) => s.id === 'stk_remote')).toBe(
+      true,
+    );
+    expect(useAppStore.getState().canUndo(pgA)).toBe(false);
+  });
 });

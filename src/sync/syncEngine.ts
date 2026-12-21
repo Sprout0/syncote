@@ -265,8 +265,10 @@ async function executeIncrementalSync(accessToken: string): Promise<SyncRunResul
   const preparePageForUpload = async (page: PageData): Promise<PageData> => {
     const dehydrated = await dehydratePageForStorage(page);
     for (const assetId of collectAssetIds(dehydrated)) {
-      const uploaded = await getSyncMeta<{ fileId: string }>(`${ASSET_SYNC_PREFIX}${assetId}`);
-      if (uploaded) continue;
+      const uploaded = await getSyncMeta<{ fileId: string; rootFolderId?: string }>(
+        `${ASSET_SYNC_PREFIX}${assetId}`,
+      );
+      if (uploaded?.rootFolderId === rootMeta.rootFolderId) continue;
       const record = await getAssetRecord(assetId);
       if (!record) continue; // never had the bytes locally (still downloading) – nothing to send
       const folderId = await getAssetsFolderId();
@@ -282,7 +284,10 @@ async function executeIncrementalSync(accessToken: string): Promise<SyncRunResul
           mimeType: blob.type || 'application/octet-stream',
         });
       }
-      await setSyncMeta(`${ASSET_SYNC_PREFIX}${assetId}`, { fileId });
+      await setSyncMeta(`${ASSET_SYNC_PREFIX}${assetId}`, {
+        fileId,
+        rootFolderId: rootMeta.rootFolderId,
+      });
     }
     return dehydrated;
   };
@@ -298,7 +303,10 @@ async function executeIncrementalSync(accessToken: string): Promise<SyncRunResul
         if (!found) continue;
         const blob = await downloadDriveBlobFile(accessToken, found.id);
         await putAssetRecord({ id: assetId, dataUrl: await blobToDataUrl(blob), createdAt: Date.now() });
-        await setSyncMeta(`${ASSET_SYNC_PREFIX}${assetId}`, { fileId: found.id });
+        await setSyncMeta(`${ASSET_SYNC_PREFIX}${assetId}`, {
+          fileId: found.id,
+          rootFolderId: rootMeta.rootFolderId,
+        });
         assetsDownloaded += 1;
       } catch (err) {
         if (err instanceof DriveApiError && (err.status === 401 || err.status === 403)) throw err;
@@ -564,11 +572,11 @@ async function executeIncrementalSync(accessToken: string): Promise<SyncRunResul
       );
       nbSync = {
         folderId: id,
-        pagesFolderId: nbSync?.pagesFolderId,
-        metaFileId: nbSync?.metaFileId,
-        pdfFileId: nbSync?.pdfFileId,
-        syncedMetaUpdatedAt: nbSync?.syncedMetaUpdatedAt ?? 0,
-        pdfSynced: nbSync?.pdfSynced ?? false,
+        pagesFolderId: undefined,
+        metaFileId: undefined,
+        pdfFileId: undefined,
+        syncedMetaUpdatedAt: 0,
+        pdfSynced: false,
       };
       nbSyncDirty = true;
       return id;

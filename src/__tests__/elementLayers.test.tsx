@@ -28,6 +28,7 @@ import {
   type PageData,
   type PageElement,
   type PageRef,
+  type StickerElement,
   type Stroke,
 } from '../types/schema.ts';
 
@@ -741,6 +742,46 @@ describe('PageCanvas / ElementsOverlay layering UI', () => {
     });
     const fill = container.querySelector('.page-el-tape-fill') as HTMLElement;
     expect(Number(fill.style.opacity)).toBeCloseTo(0.11, 5);
+  });
+
+  it('shows sync placeholder for an unhydrated image sticker instead of empty SVG', () => {
+    const missingSticker: StickerElement = {
+      id: 'stk_pending',
+      kind: 'sticker',
+      x: 0.1,
+      y: 0.1,
+      w: 0.2,
+      h: 0.2,
+      rotation: 0,
+      stickerKind: 'image',
+      assetId: 'as_pending',
+      dataUrl: '',
+    };
+    act(() => {
+      root.render(
+        <ElementsOverlay
+          pageId="pg_x"
+          cssWidth={400}
+          cssHeight={600}
+          elements={[missingSticker]}
+          activeTool="fountain"
+          readOnlyMode={false}
+          editingTextId={null}
+          selectedElementId={null}
+          onSelectElement={() => undefined}
+          onStartEditText={() => undefined}
+          onStopEditText={() => undefined}
+          onUpdateElement={() => undefined}
+          onDeleteElement={() => undefined}
+          onToggleTapeReveal={() => undefined}
+          onRecropImage={() => undefined}
+          onDuplicateElement={() => undefined}
+        />,
+      );
+    });
+    const box = container.querySelector('[data-element-id="stk_pending"]') as HTMLElement;
+    expect(box.querySelector('.page-el-missing')?.textContent).toContain('이미지 동기화 대기 중');
+    expect(box.querySelector('svg')).toBeNull();
   });
 });
 
