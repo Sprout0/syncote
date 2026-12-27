@@ -22,7 +22,9 @@ import {
   saveAppSettings,
   savePageData,
   setPrimaryDiary,
+  restorePageData,
   updateNotebookMeta,
+  type NotebookPatch,
 } from '../db/storage.ts';
 import { DEFAULT_SETTINGS, DEFAULT_STICKERS } from '../db/defaults.ts';
 import { computeFittedNormalizedBox } from '../engine/imageOptimize.ts';
@@ -442,6 +444,8 @@ export function resetNotebookSessionsForTests(): void {
 }
 const saveTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const pendingSavePayloads = new Map<string, PendingSaveEntry>();
+/** Saves being written right now, by page */
+const runningPageSaves = new Map<string, Promise<unknown>>();
 let autoSyncTimer: ReturnType<typeof setTimeout> | null = null;
 
 function isNavigatorOnline(): boolean {
@@ -520,13 +524,53 @@ function schedulePageSave(
   const timer = setTimeout(() => {
     saveTimers.delete(pageId);
     pendingSavePayloads.delete(pageId);
-    void savePageData(notebookId, pageId, strokes, elements, deletedIds)
+    const running = savePageData(notebookId, pageId, strokes, elements, deletedIds)
       .then(() => {
         scheduleAutoSync();
       })
-      .catch(() => null);
+      .catch(() => null)
+      .finally(() => {
+        if (runningPageSaves.get(pageId) === running) runningPageSaves.delete(pageId);
+      });
+    runningPageSaves.set(pageId, running);
   }, 260);
   saveTimers.set(pageId, timer);
+}
+
+/** Drops a page's not-yet-written save and waits for one being written (before deleting the page) */
+async function settlePageSave(pageId: string): Promise<void> {
+  const timer = saveTimers.get(pageId);
+  if (timer) clearTimeout(timer);
+  saveTimers.delete(pageId);
+  pendingSavePayloads.delete(pageId);
+  await runningPageSaves.get(pageId);
+}
+
+/**
+ * Saves a notebook change and shows it. Only the changed fields are copied into memory: other
+ * fields may hold newer changes that are still being saved.
+ */
+async function patchNotebook(
+  notebookId: string,
+  patch: NotebookPatch,
+  extra?: (s: AppState) => Partial<AppState>,
+): Promise<NotebookMeta | undefined> {
+  let fields: (keyof NotebookMeta)[] = [];
+  const updated = await updateNotebookMeta(notebookId, (current) => {
+    const next = typeof patch === 'function' ? patch(current) : patch;
+    fields = Object.keys(next) as (keyof NotebookMeta)[];
+    return next;
+  });
+  if (!updated) return undefined;
+  const changes = Object.fromEntries(
+    [...fields, 'updatedAt' as const, 'changedAt' as const].map((f) => [f, updated[f]]),
+  );
+  useAppStore.setState((s) => ({
+    notebooks: s.notebooks.map((n) => (n.id === notebookId ? { ...n, ...changes } : n)),
+    ...extra?.(s),
+  }));
+  scheduleAutoSync();
+  return updated;
 }
 
 /** Optimistic tracker update (taps feel instant), then saved + queued for sync */
@@ -1146,13 +1190,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   renameNotebook: async (notebookId, title) => {
     const trimmed = title.trim();
     if (!trimmed) return;
-    const updated = await updateNotebookMeta(notebookId, { title: trimmed });
-    if (updated) {
-      set((s) => ({
-        notebooks: s.notebooks.map((n) => (n.id === notebookId ? updated : n)),
-      }));
-      scheduleAutoSync();
-    }
+    await patchNotebook(notebookId, { title: trimmed });
   },
 
   trackerDialog: null,
@@ -1174,38 +1212,15 @@ export const useAppStore = create<AppState>((set, get) => ({
   setNotebookThumbnail: async (notebookId, dataUrl) => {
     const nb = get().notebooks.find((n) => n.id === notebookId);
     if (!nb || nb.thumbnailDataUrl === dataUrl) return;
-    const updated = await updateNotebookMeta(notebookId, { thumbnailDataUrl: dataUrl });
-    if (updated) {
-      // Only this field: a newer in-memory change (still being saved) must not be overwritten
-      set((s) => ({
-        notebooks: s.notebooks.map((n) =>
-          n.id === notebookId ? { ...n, thumbnailDataUrl: dataUrl, updatedAt: updated.updatedAt } : n,
-        ),
-      }));
-      scheduleAutoSync();
-    }
+    await patchNotebook(notebookId, { thumbnailDataUrl: dataUrl });
   },
 
   moveNotebookToFolder: async (notebookId, folderId) => {
-    const updated = await updateNotebookMeta(notebookId, { folderId });
-    if (updated) {
-      set((s) => ({
-        notebooks: s.notebooks.map((n) => (n.id === notebookId ? updated : n)),
-      }));
-      scheduleAutoSync();
-    }
+    await patchNotebook(notebookId, { folderId });
   },
 
   toggleNotebookFavorite: async (notebookId) => {
-    const nb = get().notebooks.find((n) => n.id === notebookId);
-    if (!nb) return;
-    const updated = await updateNotebookMeta(notebookId, { favorite: !nb.favorite });
-    if (updated) {
-      set((s) => ({
-        notebooks: s.notebooks.map((n) => (n.id === notebookId ? updated : n)),
-      }));
-      scheduleAutoSync();
-    }
+    await patchNotebook(notebookId, (nb) => ({ favorite: !nb.favorite }));
   },
 
   pinPrimaryDiary: async (notebookId) => {
@@ -1224,14 +1239,13 @@ export const useAppStore = create<AppState>((set, get) => ({
     const nb = get().notebooks.find((n) => n.id === notebookId);
     if (!nb || nb.trashedAt) return;
     const now = Date.now();
-    const updated = await updateNotebookMeta(notebookId, {
+    const updated = await patchNotebook(notebookId, {
       trashedAt: now,
       isPrimaryDiary: false,
     });
     if (updated) {
       const closingActive = get().activeNotebookId === notebookId;
-      set((s) => ({
-        notebooks: s.notebooks.map((n) => (n.id === notebookId ? updated : n)),
+      set(() => ({
         ...(closingActive
           ? {
               activeNotebookId: null,
@@ -1250,7 +1264,6 @@ export const useAppStore = create<AppState>((set, get) => ({
       }));
       pruneTabs(get, set);
       get().showToast('노트북을 휴지통으로 이동했습니다.');
-      scheduleAutoSync();
     }
   },
 
@@ -1259,17 +1272,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!nb) return;
     const folderExists =
       nb.folderId !== null && get().folders.some((f) => f.id === nb.folderId);
-    const updated = await updateNotebookMeta(notebookId, {
+    const updated = await patchNotebook(notebookId, {
       trashedAt: null,
       folderId: folderExists ? nb.folderId : null,
     });
-    if (updated) {
-      set((s) => ({
-        notebooks: s.notebooks.map((n) => (n.id === notebookId ? updated : n)),
-      }));
-      get().showToast('노트북을 복원했습니다.');
-      scheduleAutoSync();
-    }
+    if (updated) get().showToast('노트북을 복원했습니다.');
   },
 
   permanentlyDeleteNotebook: async (notebookId) => {
@@ -1336,13 +1343,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   updateNotebookTags: async (notebookId, tags) => {
-    const updated = await updateNotebookMeta(notebookId, { tags });
-    if (updated) {
-      set((s) => ({
-        notebooks: s.notebooks.map((n) => (n.id === notebookId ? updated : n)),
-      }));
-      scheduleAutoSync();
-    }
+    await patchNotebook(notebookId, { tags });
   },
 
   setCurrentPageId: (pageId, pushReturnFrom) => {
@@ -1381,13 +1382,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   setViewMode: async (viewMode) => {
     const activeId = get().activeNotebookId;
     if (!activeId) return;
-    const updated = await updateNotebookMeta(activeId, { viewMode });
-    if (updated) {
-      set((s) => ({
-        notebooks: s.notebooks.map((n) => (n.id === activeId ? updated : n)),
-      }));
-      scheduleAutoSync();
-    }
+    await patchNotebook(activeId, { viewMode });
   },
 
   setZoom: (zoom) => {
@@ -1434,121 +1429,95 @@ export const useAppStore = create<AppState>((set, get) => ({
   setZoomBox: (zoomBox) => set({ zoomBox }),
 
   togglePageBookmark: async (pageId) => {
-    const nb = get().notebooks.find((n) => n.id === get().activeNotebookId);
-    if (!nb) return;
-    const nextPages = nb.pages.map((p) =>
-      p.pageId === pageId ? { ...p, bookmarked: !p.bookmarked } : p,
-    );
-    const updated = await updateNotebookMeta(nb.id, { pages: nextPages });
-    if (updated) {
-      set((s) => ({
-        notebooks: s.notebooks.map((n) => (n.id === nb.id ? updated : n)),
-      }));
-    }
+    const activeId = get().activeNotebookId;
+    if (!activeId) return;
+    await patchNotebook(activeId, (nb) => ({
+      pages: nb.pages.map((p) => (p.pageId === pageId ? { ...p, bookmarked: !p.bookmarked } : p)),
+    }));
   },
 
   mapPageToTodayDate: async (pageId) => {
-    const nb = get().notebooks.find((n) => n.id === get().activeNotebookId);
-    if (!nb) return;
+    const activeId = get().activeNotebookId;
+    if (!activeId) return;
     const todayKey = getTodayDateKey();
-    const nextDateMap = { ...nb.dateMap, [todayKey]: pageId };
-    const updated = await updateNotebookMeta(nb.id, { dateMap: nextDateMap });
-    if (updated) {
-      set((s) => ({
-        notebooks: s.notebooks.map((n) => (n.id === nb.id ? updated : n)),
-      }));
-      get().showToast(`오늘(${todayKey}) 바로가기 페이지로 지정했습니다.`);
-    }
+    const updated = await patchNotebook(activeId, (nb) => ({
+      dateMap: { ...nb.dateMap, [todayKey]: pageId },
+    }));
+    if (updated) get().showToast(`오늘(${todayKey}) 바로가기 페이지로 지정했습니다.`);
   },
 
   mergeDateMap: async (notebookId, entries) => {
-    const nb = get().notebooks.find((n) => n.id === notebookId);
-    if (!nb) return;
-    const nextDateMap = { ...nb.dateMap, ...entries };
-    const updated = await updateNotebookMeta(notebookId, { dateMap: nextDateMap });
-    if (updated) {
-      set((s) => ({
-        notebooks: s.notebooks.map((n) => (n.id === notebookId ? updated : n)),
-      }));
-      scheduleAutoSync();
-    }
+    await patchNotebook(notebookId, (nb) => ({ dateMap: { ...nb.dateMap, ...entries } }));
   },
 
   insertTemplatePage: async (template, afterPageId) => {
-    const nb = get().notebooks.find((n) => n.id === get().activeNotebookId);
-    if (!nb) return;
+    const activeId = get().activeNotebookId;
+    if (!activeId) return;
     const targetId = afterPageId ?? get().currentPageId;
-    const idx = nb.pages.findIndex((p) => p.pageId === targetId);
-    const afterIdx = idx >= 0 ? idx : nb.pages.length - 1;
-    const { pages: nextPages, inserted } = insertTemplatePageAfter(nb.pages, afterIdx, template);
-    const updated = await updateNotebookMeta(nb.id, {
-      pages: nextPages,
-      lastOpenedPageId: inserted.pageId,
-    });
-    if (updated) {
-      set((s) => ({
-        notebooks: s.notebooks.map((n) => (n.id === nb.id ? updated : n)),
-        currentPageId: inserted.pageId,
-      }));
-      get().showToast('새 속지 페이지를 추가했습니다.');
-      scheduleAutoSync();
-    }
+    let insertedId = '';
+    const updated = await patchNotebook(
+      activeId,
+      (nb) => {
+        const idx = nb.pages.findIndex((p) => p.pageId === targetId);
+        const afterIdx = idx >= 0 ? idx : nb.pages.length - 1;
+        const { pages, inserted } = insertTemplatePageAfter(nb.pages, afterIdx, template);
+        insertedId = inserted.pageId;
+        return { pages, lastOpenedPageId: insertedId };
+      },
+      () => ({ currentPageId: insertedId }),
+    );
+    if (updated) get().showToast('새 속지 페이지를 추가했습니다.');
   },
 
   duplicatePage: async (pageId) => {
     const nb = get().notebooks.find((n) => n.id === get().activeNotebookId);
     if (!nb) return;
-    const idx = nb.pages.findIndex((p) => p.pageId === pageId);
-    if (idx < 0) return;
-    const { pages: nextPages, duplicated } = duplicatePageRef(nb.pages, idx);
+    const srcIdx = nb.pages.findIndex((p) => p.pageId === pageId);
+    const { duplicated } = duplicatePageRef(nb.pages, srcIdx);
     if (!duplicated) return;
 
     const srcData = get().pagesData[pageId];
     const clonedStrokes = (srcData?.strokes ?? []).map((st) => ({ ...st, id: createId('stk') }));
     const clonedElements = (srcData?.elements ?? []).map((el) => ({ ...el, id: createId('el') }));
     const savedPage = await savePageData(nb.id, duplicated.pageId, clonedStrokes, clonedElements);
-    const updated = await updateNotebookMeta(nb.id, { pages: nextPages });
-    if (updated) {
-      set((s) => ({
-        notebooks: s.notebooks.map((n) => (n.id === nb.id ? updated : n)),
+    const updated = await patchNotebook(
+      nb.id,
+      (cur) => {
+        const pages = cur.pages.slice();
+        const idx = pages.findIndex((p) => p.pageId === pageId);
+        pages.splice(idx < 0 ? pages.length : idx + 1, 0, duplicated);
+        return { pages };
+      },
+      (s) => ({
         // savePageData returns the stored (image-dehydrated) page; keep in-memory images
         pagesData: {
           ...s.pagesData,
           [duplicated.pageId]: { ...savedPage, strokes: clonedStrokes, elements: clonedElements },
         },
         currentPageId: duplicated.pageId,
-      }));
-      get().showToast('페이지를 복제했습니다.');
-      scheduleAutoSync();
-    }
+      }),
+    );
+    if (updated) get().showToast('페이지를 복제했습니다.');
   },
 
   rotatePage: async (pageId) => {
-    const nb = get().notebooks.find((n) => n.id === get().activeNotebookId);
-    if (!nb) return;
-    const nextPages: PageRef[] = nb.pages.map((p) =>
-      p.pageId === pageId ? { ...p, rotation: rotateClockwise(p.rotation) } : p,
-    );
-    const updated = await updateNotebookMeta(nb.id, { pages: nextPages });
-    if (updated) {
-      set((s) => ({
-        notebooks: s.notebooks.map((n) => (n.id === nb.id ? updated : n)),
-      }));
-      scheduleAutoSync();
-    }
+    const activeId = get().activeNotebookId;
+    if (!activeId) return;
+    await patchNotebook(activeId, (nb) => ({
+      pages: nb.pages.map((p) =>
+        p.pageId === pageId ? { ...p, rotation: rotateClockwise(p.rotation) } : p,
+      ),
+    }));
   },
 
   movePageOrder: async (fromIndex, toIndex) => {
     const nb = get().notebooks.find((n) => n.id === get().activeNotebookId);
-    if (!nb) return;
-    const nextPages = reorderPages(nb.pages, fromIndex, toIndex);
-    const updated = await updateNotebookMeta(nb.id, { pages: nextPages });
-    if (updated) {
-      set((s) => ({
-        notebooks: s.notebooks.map((n) => (n.id === nb.id ? updated : n)),
-      }));
-      scheduleAutoSync();
-    }
+    const movedId = nb?.pages[fromIndex]?.pageId;
+    if (!nb || !movedId) return;
+    await patchNotebook(nb.id, (cur) => {
+      const from = cur.pages.findIndex((p) => p.pageId === movedId);
+      return { pages: from < 0 ? cur.pages : reorderPages(cur.pages, from, toIndex) };
+    });
   },
 
   deletePage: async (pageId) => {
@@ -1557,30 +1526,86 @@ export const useAppStore = create<AppState>((set, get) => ({
       get().showToast('최소 1개의 페이지가 필요합니다.');
       return;
     }
-    const idx = nb.pages.findIndex((p) => p.pageId === pageId);
-    if (idx < 0) return;
-    const nextPages = nb.pages.filter((p) => p.pageId !== pageId);
-    const fallbackPage = nextPages[Math.min(idx, nextPages.length - 1)];
+    if (!nb.pages.some((p) => p.pageId === pageId)) return;
 
+    // Kept for 되돌리기. Revision 0 = never saved (default diary block shown from its template)
+    const content = get().pagesData[pageId];
+    const history = get().historyByPage[pageId];
+    const dates = Object.keys(nb.dateMap).filter((d) => nb.dateMap[d] === pageId);
+    let index = -1;
+    let ref: PageRef | undefined;
+    let nextPageId: string | null = null;
+
+    await settlePageSave(pageId);
     await deletePageData(pageId, nb.id);
-    const updated = await updateNotebookMeta(nb.id, {
-      pages: nextPages,
-      lastOpenedPageId: fallbackPage.pageId,
-    });
-
-    if (updated) {
-      set((s) => {
-        const nextPagesData = { ...s.pagesData };
-        delete nextPagesData[pageId];
+    const updated = await patchNotebook(
+      nb.id,
+      (cur) => {
+        index = cur.pages.findIndex((p) => p.pageId === pageId);
+        ref = cur.pages[index];
+        const pages = cur.pages.filter((p) => p.pageId !== pageId);
+        nextPageId = pages[Math.min(Math.max(index, 0), pages.length - 1)]?.pageId ?? null;
         return {
-          notebooks: s.notebooks.map((n) => (n.id === nb.id ? updated : n)),
-          pagesData: nextPagesData,
-          currentPageId: s.currentPageId === pageId ? fallbackPage.pageId : s.currentPageId,
+          pages,
+          dateMap: Object.fromEntries(Object.entries(cur.dateMap).filter(([, id]) => id !== pageId)),
+          lastOpenedPageId: nextPageId ?? undefined,
         };
-      });
-      get().showToast('페이지를 삭제했습니다.');
-      scheduleAutoSync();
-    }
+      },
+      (s) => {
+        const pagesData = { ...s.pagesData };
+        const historyByPage = { ...s.historyByPage };
+        delete pagesData[pageId];
+        delete historyByPage[pageId];
+        return {
+          pagesData,
+          historyByPage,
+          currentPageId: s.currentPageId === pageId ? nextPageId : s.currentPageId,
+        };
+      },
+    );
+    if (!updated) return;
+
+    const restore = async () => {
+      if (!ref) return;
+      const restoredRef = ref;
+      const saved = content && content.revision > 0 ? content : null;
+      const at = await restorePageData(pageId, nb.id, saved);
+      await patchNotebook(
+        nb.id,
+        (cur) => {
+          const pages = cur.pages.filter((p) => p.pageId !== pageId);
+          // Later than the deletion, so other devices bring the page back too
+          pages.splice(Math.min(index, pages.length), 0, { ...restoredRef, changedAt: at });
+          return {
+            pages,
+            dateMap: { ...Object.fromEntries(dates.map((d) => [d, pageId])), ...cur.dateMap },
+            lastOpenedPageId: pageId,
+          };
+        },
+        (s) =>
+          s.activeNotebookId === nb.id
+            ? {
+                currentPageId: pageId,
+                pagesData: content
+                  ? {
+                      ...s.pagesData,
+                      [pageId]: saved
+                        ? { ...content, revision: content.revision + 1, updatedAt: at }
+                        : content,
+                    }
+                  : s.pagesData,
+                historyByPage: history ? { ...s.historyByPage, [pageId]: history } : s.historyByPage,
+              }
+            : {},
+      );
+      get().showToast('페이지를 되돌렸습니다.');
+    };
+    get().showToast('페이지를 삭제했습니다.', {
+      label: '되돌리기',
+      run: () => {
+        void restore().catch(() => get().showToast('페이지를 되돌리지 못했습니다.'));
+      },
+    });
   },
 
   commitNewStroke: (pageId, stroke) => {

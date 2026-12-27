@@ -40,6 +40,27 @@ export interface PageRef {
   heightPt: number;
   rotation: 0 | 90 | 180 | 270;
   bookmarked?: boolean;
+  /** When this entry (bookmark, rotation, restore) last changed; see NotebookChangedAt */
+  changedAt?: number;
+}
+
+/**
+ * When each notebook field last changed (ms). `updatedAt` moves on any activity (even turning a
+ * page), so these decide which device's title, tags, page order… wins in a sync merge.
+ */
+export interface NotebookChangedAt {
+  title?: number;
+  folderId?: number;
+  tags?: number;
+  favorite?: number;
+  isPrimaryDiary?: number;
+  coverColor?: number;
+  viewMode?: number;
+  trashedAt?: number;
+  thumbnailDataUrl?: number;
+  dateMap?: number;
+  /** Page order / set of pages */
+  pages?: number;
 }
 
 export interface NotebookMeta {
@@ -65,6 +86,7 @@ export interface NotebookMeta {
   diaryTemplate?: DiaryTemplate;
   createdAt: number;
   updatedAt: number;
+  changedAt?: NotebookChangedAt;
 }
 
 /** 1 (worst) … 5 (best) */

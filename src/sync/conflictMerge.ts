@@ -1,5 +1,6 @@
 import type {
   Folder,
+  NotebookChangedAt,
   NotebookMeta,
   PageData,
   PageElement,
@@ -9,6 +10,7 @@ import type {
 } from '../types/schema.ts';
 import { mergeTracker, sanitizeTracker } from '../engine/tracker.ts';
 import { filterDeleted, mergeDeletedIds } from '../engine/pageChanges.ts';
+import { MERGED_FIELDS, mergePageOrder, stableStringify } from '../engine/notebookChanges.ts';
 
 function mergeTimestampMaps(
   a: Record<string, number>,
@@ -65,42 +67,46 @@ export function mergeFolders(
   );
 }
 
+/**
+ * Merges the notebook info of two devices field by field (later change wins).
+ * `pageEditedAt` = when a page's content was last written, on either device: a page deleted on one
+ * device survives only if it was written on (or restored) after the deletion.
+ */
 export function mergeNotebookMeta(
   local: NotebookMeta,
   remote: NotebookMeta,
   deletedPages: Record<string, { notebookId: string; deletedAt: number }>,
+  pageEditedAt: (pageId: string) => number = () => 0,
 ): NotebookMeta {
   const remoteWins = remote.updatedAt > local.updatedAt;
   const primary = remoteWins ? remote : local;
   const secondary = remoteWins ? local : remote;
+  /** Side whose value of this field is newer (same or unknown age → the more recently used side) */
+  const newerFor = (field: keyof NotebookChangedAt): NotebookMeta =>
+    (secondary.changedAt?.[field] ?? 0) > (primary.changedAt?.[field] ?? 0) ? secondary : primary;
 
+  const orderFrom = newerFor('pages');
+  const other = orderFrom === primary ? secondary : primary;
+  const primaryRefs = new Map(primary.pages.map((p) => [p.pageId, p]));
+  const secondaryRefs = new Map(secondary.pages.map((p) => [p.pageId, p]));
   const seenPageIds = new Set<string>();
   const mergedPages: PageRef[] = [];
-
-  const isDeletedAfter = (pgId: string, sideUpdatedAt: number): boolean => {
-    const tomb = deletedPages[pgId];
-    return Boolean(tomb && tomb.deletedAt >= sideUpdatedAt);
-  };
-
-  for (const pg of primary.pages) {
-    if (isDeletedAfter(pg.pageId, primary.updatedAt) || seenPageIds.has(pg.pageId)) continue;
-    seenPageIds.add(pg.pageId);
-    mergedPages.push(pg);
-  }
-  for (const pg of secondary.pages) {
-    if (isDeletedAfter(pg.pageId, secondary.updatedAt) || seenPageIds.has(pg.pageId)) continue;
-    seenPageIds.add(pg.pageId);
-    mergedPages.push(pg);
+  for (const { pageId } of mergePageOrder(orderFrom.pages, other.pages)) {
+    if (seenPageIds.has(pageId)) continue;
+    const a = primaryRefs.get(pageId);
+    const b = secondaryRefs.get(pageId);
+    const ref = a && b ? ((b.changedAt ?? 0) > (a.changedAt ?? 0) ? b : a) : (a ?? b)!;
+    const tomb = deletedPages[pageId];
+    if (tomb && tomb.deletedAt >= Math.max(ref.changedAt ?? 0, pageEditedAt(pageId))) continue;
+    seenPageIds.add(pageId);
+    mergedPages.push(ref);
   }
 
-  const rawDateMap: Record<string, string> = {
-    ...secondary.dateMap,
-    ...primary.dateMap,
-  };
+  const datesFrom = newerFor('dateMap');
   const dateMap: Record<string, string> = {};
-  for (const [dateKey, pageId] of Object.entries(rawDateMap)) {
-    if (seenPageIds.has(pageId)) {
-      dateMap[dateKey] = pageId;
+  for (const side of [datesFrom, datesFrom === primary ? secondary : primary]) {
+    for (const [dateKey, pageId] of Object.entries(side.dateMap)) {
+      if (!(dateKey in dateMap) && seenPageIds.has(pageId)) dateMap[dateKey] = pageId;
     }
   }
 
@@ -111,14 +117,19 @@ export function mergeNotebookMeta(
         ? secondary.lastOpenedPageId
         : mergedPages[0]?.pageId;
 
-  const addedFromSecondary = mergedPages.length > primary.pages.length;
   // Tracker cells merge one by one, so ticks made on two devices both survive
   const tracker = mergeTracker(
     sanitizeTracker(primary.tracker),
     sanitizeTracker(secondary.tracker),
   );
-  return {
+  const changedAt = mergeTimestampMaps(
+    { ...primary.changedAt } as Record<string, number>,
+    { ...secondary.changedAt } as Record<string, number>,
+  ) as NotebookChangedAt;
+
+  const merged: NotebookMeta = {
     ...primary,
+    ...Object.fromEntries(MERGED_FIELDS.map((field) => [field, newerFor(field)[field]])),
     ...(tracker ? { tracker } : {}),
     ...(primary.diaryTemplate || secondary.diaryTemplate
       ? { diaryTemplate: primary.diaryTemplate ?? secondary.diaryTemplate }
@@ -126,12 +137,20 @@ export function mergeNotebookMeta(
     pages: mergedPages,
     dateMap,
     lastOpenedPageId,
-    thumbnailDataUrl: primary.thumbnailDataUrl || secondary.thumbnailDataUrl,
+    thumbnailDataUrl:
+      newerFor('thumbnailDataUrl').thumbnailDataUrl ||
+      primary.thumbnailDataUrl ||
+      secondary.thumbnailDataUrl,
     hasSourcePdf: primary.hasSourcePdf || secondary.hasSourcePdf,
-    updatedAt: addedFromSecondary
-      ? Math.max(local.updatedAt, remote.updatedAt, Date.now())
-      : Math.max(local.updatedAt, remote.updatedAt),
+    updatedAt: primary.updatedAt,
+    ...(Object.keys(changedAt).length > 0 ? { changedAt } : {}),
   };
+  // Something came from the older side: must look newer than both, or the other device
+  // (which already has primary.updatedAt) would never download it
+  if (primary !== secondary && stableStringify(merged) !== stableStringify(primary)) {
+    merged.updatedAt = Math.max(primary.updatedAt + 1, Date.now());
+  }
+  return merged;
 }
 
 function mergeById<T extends { id: string; updatedAt?: number }>(
