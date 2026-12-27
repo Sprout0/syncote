@@ -1015,6 +1015,44 @@ export async function deleteNotebook(notebookId: string): Promise<void> {
   );
 }
 
+// --- Adding notes from a backup file (see backup.ts); uploaded at the next sync ---
+
+export async function addRestoredShared(folders: Folder[], stickers: StickerItem[]): Promise<void> {
+  if (folders.length === 0 && stickers.length === 0) return;
+  const now = Date.now();
+  await db.transaction('rw', db.folders, db.stickers, db.syncQueue, async () => {
+    await db.folders.bulkPut(folders.map((f) => ({ ...f, updatedAt: now })));
+    await db.stickers.bulkPut(stickers);
+    await db.syncQueue.bulkPut([...stickers.map((s) => stickerQueueOp(s.id, now)), indexQueueOp(now)]);
+  });
+}
+
+export async function addRestoredNotebook(
+  notebook: NotebookMeta,
+  pages: PageData[],
+  assets: AssetRecord[],
+  pdf: Blob | null,
+): Promise<void> {
+  const now = Date.now();
+  await db.transaction(
+    'rw',
+    [db.notebooks, db.pages, db.assets, db.pdfBlobs, db.syncQueue],
+    async () => {
+      // Dated now: a deletion recorded on another device must not remove it again
+      await db.notebooks.add({ ...notebook, updatedAt: now });
+      await db.pages.bulkPut(pages);
+      await db.assets.bulkPut(assets);
+      if (pdf) await db.pdfBlobs.put({ notebookId: notebook.id, blob: pdf, updatedAt: now });
+      await db.syncQueue.bulkPut([
+        notebookMetaQueueOp(notebook.id, now),
+        ...(pdf ? [notebookPdfQueueOp(notebook.id, now)] : []),
+        ...pages.map((p) => pageQueueOp(notebook.id, p.pageId, now)),
+        indexQueueOp(now),
+      ]);
+    },
+  );
+}
+
 // --- Non-enqueuing remote apply helpers used solely by syncEngine ---
 
 export async function applyRemoteFolders(folders: Folder[]): Promise<void> {

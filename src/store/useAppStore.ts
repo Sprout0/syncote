@@ -254,6 +254,8 @@ export interface AppState {
   closeEditor: () => void;
   /** Opens a fresh page in the 빠른 메모 notebook (made on first use) */
   openQuickMemo: () => Promise<void>;
+  /** Shows what a restore (or anything else outside the store) put in the database */
+  reloadLibrary: () => Promise<void>;
   /** Notebooks shown as tabs above the editor (left → right) */
   openTabIds: string[];
   closeNotebookTab: (notebookId: string) => Promise<void>;
@@ -1216,6 +1218,19 @@ export const useAppStore = create<AppState>((set, get) => ({
     const mappedPageId =
       primary.dateMap[todayKey] ?? primary.lastOpenedPageId ?? primary.pages[0]?.pageId;
     await get().openNotebook(primary.id, mappedPageId);
+  },
+
+  reloadLibrary: async () => {
+    const [settings, folders, notebooks, stickers] = await Promise.all([
+      loadAppSettings(),
+      listFolders(),
+      listNotebooks(),
+      listStickers(),
+    ]);
+    applyThemeToDocument(settings.themeMode);
+    set({ settings, folders, notebooks, stickers });
+    await get().refreshPendingSyncCount();
+    scheduleAutoSync();
   },
 
   openQuickMemo: () => {
