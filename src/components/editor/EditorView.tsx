@@ -32,7 +32,6 @@ import { useAppStore } from '../../store/useAppStore.ts';
 import type {
   ImageElement,
   NotebookMeta,
-  PageData,
   PageRef,
   PdfLinkAnnotation,
   PdfOutlineItem,
@@ -47,6 +46,9 @@ import { CalendarDrawer } from './CalendarDrawer.tsx';
 import { EditorToolbar } from './EditorToolbar.tsx';
 import { ImageCropModal, type ImageCropConfirmMeta } from './ImageCropModal.tsx';
 import { PageCanvas } from './PageCanvas.tsx';
+import type { ExportFormat } from '../../engine/exportFiles.ts';
+import { canShareFiles, downloadFile, shareFiles } from '../../utils/saveFile.ts';
+import { ExportModal } from './ExportModal.tsx';
 import { PageNumberJump } from './PageNumberJump.tsx';
 import { PageDrawer } from './PageDrawer.tsx';
 import { PageLinkPicker } from './PageLinkPicker.tsx';
@@ -165,7 +167,7 @@ export function EditorView({ notebook }: EditorViewProps) {
   const [outline, setOutline] = useState<PdfOutlineItem[]>([]);
   // Usable area of the page viewport (inside its padding), for fitting pages
   const [viewportBox, setViewportBox] = useState({ w: 920, h: 1100 });
-  const [exporting, setExporting] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
   const [linkHoldPos, setLinkHoldPos] = useState<{
     x: number;
     y: number;
@@ -956,24 +958,25 @@ export function EditorView({ notebook }: EditorViewProps) {
   };
 
 
-  const handleExportPdf = async () => {
-    if (exporting) return;
-    setExporting(true);
-    try {
-      const blob = notebook.hasSourcePdf ? await getNotebookPdfBlob(notebook.id) : null;
-      const map = new Map<string, PageData>();
-      for (const [k, v] of Object.entries(pagesData)) {
-        map.set(k, v);
-      }
-      // pdf-lib is only needed for export: load it on demand
-      const { downloadNotebookPdf } = await import('../../engine/pdfExport.ts');
-      await downloadNotebookPdf(notebook, blob, map);
-      showToast('필기와 요소가 합쳐진 PDF를 내보냈습니다.');
-    } catch {
-      showToast('PDF 내보내기 중 오류가 발생했습니다.');
-    } finally {
-      setExporting(false);
+  const buildExport = async (
+    pages: number[],
+    format: ExportFormat,
+    onProgress: (done: number, total: number) => void,
+  ): Promise<File[]> => {
+    const blob = notebook.hasSourcePdf ? await getNotebookPdfBlob(notebook.id) : null;
+    // pdf-lib is only needed for export: load it on demand
+    const { buildExportFiles } = await import('../../engine/exportFiles.ts');
+    const data = new Map(Object.entries(pagesData));
+    return buildExportFiles(notebook, blob, data, pages, format, onProgress);
+  };
+
+  const saveExport = async (files: File[]) => {
+    for (const [i, file] of files.entries()) {
+      // Browsers drop downloads that start at the same moment
+      if (i > 0) await new Promise((resolve) => setTimeout(resolve, 250));
+      downloadFile(file, file.name);
     }
+    showToast(files.length > 1 ? `이미지 ${files.length}장을 저장했습니다.` : '파일로 저장했습니다.');
   };
 
   const registerFrameRef = useCallback((pageId: string, el: HTMLDivElement | null) => {
@@ -1100,8 +1103,8 @@ export function EditorView({ notebook }: EditorViewProps) {
 
       <EditorToolbar
         notebook={notebook}
-        exporting={exporting}
-        onExportPdf={() => void handleExportPdf()}
+        exporting={exportOpen}
+        onExportPdf={() => setExportOpen(true)}
         onRequestImagePicker={() => imageInputRef.current?.click()}
       />
 
@@ -1261,6 +1264,18 @@ export function EditorView({ notebook }: EditorViewProps) {
             })}
           </div>
         </div>
+
+        {exportOpen && (
+          <ExportModal
+            notebook={notebook}
+            currentPageNumber={currentIndex + 1}
+            buildFiles={buildExport}
+            onSave={saveExport}
+            onShare={shareFiles}
+            canShare={canShareFiles()}
+            onClose={() => setExportOpen(false)}
+          />
+        )}
 
         {/* Bottom Floating HUD */}
         <div className={`editor-bottom-hud ${zoomWindowOpen ? 'is-raised' : ''}`}>

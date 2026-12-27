@@ -618,8 +618,8 @@ export function EditorToolbar({
         return {
           domId: 'btn-export-pdf',
           icon: <Download size={17} />,
-          label: 'PDF 내보내기',
-          title: '필기 합본 PDF 내보내기',
+          label: '내보내기·공유',
+          title: '필기를 합친 PDF나 이미지로 저장·공유',
           disabled: exporting,
           onActivate: () => onExportPdf(),
         };
