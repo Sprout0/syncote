@@ -511,6 +511,8 @@ export async function loadAppSettings(): Promise<AppSettings> {
         ? saved.penFavorites
         : DEFAULT_SETTINGS.penFavorites,
     pageFitMode: saved.pageFitMode === 'width' ? 'width' : 'page',
+    librarySort:
+      saved.librarySort === 'title' || saved.librarySort === 'created' ? saved.librarySort : 'recent',
     toolbarLayout: normalizeToolbarLayout(saved.toolbarLayout),
     recentColors: Array.isArray(saved.recentColors)
       ? saved.recentColors
@@ -639,6 +641,7 @@ export async function createTemplateNotebook(params: {
   folderId?: string | null;
   tags?: string[];
   viewMode?: ViewMode;
+  isQuickMemo?: boolean;
 }): Promise<NotebookMeta> {
   const now = Date.now();
   const firstPage = createTemplatePageRef(params.template);
@@ -659,6 +662,7 @@ export async function createTemplateNotebook(params: {
     lastOpenedPageId: firstPage.pageId,
     createdAt: now,
     updatedAt: now,
+    ...(params.isQuickMemo ? { isQuickMemo: true } : {}),
   };
 
   const pageData: PageData = {

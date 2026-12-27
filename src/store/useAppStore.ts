@@ -97,6 +97,7 @@ import type {
   NotebookMeta,
   PageData,
   PageElement,
+  LibrarySort,
   PageFitMode,
   PageRef,
   PaperTemplate,
@@ -123,6 +124,7 @@ import {
   insertTemplatePageAfter,
   reorderPages,
   rotateClockwise,
+  createTemplatePageRef,
 } from '../utils/pageOps.ts';
 
 export type LibraryFilter = 'all' | 'favorites' | 'trash';
@@ -250,6 +252,8 @@ export interface AppState {
   openNotebook: (notebookId: string, targetPageId?: string) => Promise<void>;
   openTodayDiaryPage: () => Promise<void>;
   closeEditor: () => void;
+  /** Opens a fresh page in the 빠른 메모 notebook (made on first use) */
+  openQuickMemo: () => Promise<void>;
   /** Notebooks shown as tabs above the editor (left → right) */
   openTabIds: string[];
   closeNotebookTab: (notebookId: string) => Promise<void>;
@@ -369,6 +373,7 @@ export interface AppState {
   setPalmRejection: (val: boolean) => void;
   setPdfNightMode: (val: boolean) => void;
   setPageFitMode: (mode: PageFitMode) => void;
+  setLibrarySort: (sort: LibrarySort) => void;
   pushRecentColor: (color: string) => void;
   /** Pen waiting for the next tap on a page to take its colour (eyedropper) */
   eyedropperTarget: PenKind | null;
@@ -571,6 +576,71 @@ async function patchNotebook(
   }));
   scheduleAutoSync();
   return updated;
+}
+
+/** Page added by 빠른 메모, removed again if it is still blank when the notebook is closed */
+let quickMemoPage: { notebookId: string; pageId: string } | null = null;
+let quickMemoCleanup: Promise<void> | null = null;
+let quickMemoOpening: Promise<void> | null = null;
+
+const isBlankPage = (ref: PageRef | undefined, data: PageData | undefined): boolean =>
+  ref?.sourceType === 'template' &&
+  !ref.bookmarked &&
+  !data?.strokes.length &&
+  !data?.elements?.length;
+
+async function openQuickMemoPage(): Promise<void> {
+  const { getState: get, setState: set } = useAppStore;
+  await quickMemoCleanup;
+  await flushPendingPageSaves();
+  let memo = get().notebooks.find((n) => n.isQuickMemo && !n.trashedAt);
+  let pageId: string | undefined;
+  if (memo) {
+    const last = memo.pages.at(-1);
+    const saved = await loadNotebookPages(memo.id);
+    if (last && isBlankPage(last, saved.get(last.pageId))) {
+      pageId = last.pageId;
+    } else {
+      const added = createTemplatePageRef('lined');
+      await patchNotebook(memo.id, (cur) => ({ pages: [...cur.pages, added] }));
+      pageId = added.pageId;
+    }
+  } else {
+    memo = await createTemplateNotebook({ title: '빠른 메모', template: 'lined', isQuickMemo: true });
+    pageId = memo.pages[0].pageId;
+    const created = memo;
+    set((s) => ({ notebooks: [created, ...s.notebooks] }));
+    scheduleAutoSync();
+  }
+  await get().openNotebook(memo.id, pageId);
+  quickMemoPage = { notebookId: memo.id, pageId };
+}
+
+function discardUnusedQuickMemoPage(state: AppState): void {
+  const memo = quickMemoPage;
+  if (!memo || state.activeNotebookId !== memo.notebookId) return;
+  quickMemoPage = null;
+  const { notebookId, pageId } = memo;
+  const nb = state.notebooks.find((n) => n.id === notebookId);
+  const ref = nb?.pages.find((p) => p.pageId === pageId);
+  if (!nb || nb.pages.length <= 1 || !isBlankPage(ref, state.pagesData[pageId])) return;
+  const cleanup = (async () => {
+    await settlePageSave(pageId);
+    await deletePageData(pageId, notebookId);
+    await patchNotebook(notebookId, (cur) => {
+      const pages = cur.pages.filter((p) => p.pageId !== pageId);
+      return {
+        pages,
+        dateMap: Object.fromEntries(Object.entries(cur.dateMap).filter(([, id]) => id !== pageId)),
+        lastOpenedPageId: pages.at(-1)?.pageId,
+      };
+    });
+  })()
+    .catch(() => undefined)
+    .finally(() => {
+      if (quickMemoCleanup === cleanup) quickMemoCleanup = null;
+    });
+  quickMemoCleanup = cleanup;
 }
 
 /** Optimistic tracker update (taps feel instant), then saved + queued for sync */
@@ -998,9 +1068,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   editFolderName: async (folderId, name) => {
-    await renameFolder(folderId, name);
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    await renameFolder(folderId, trimmed);
     set((s) => ({
-      folders: s.folders.map((f) => (f.id === folderId ? { ...f, name: name.trim() } : f)),
+      folders: s.folders.map((f) => (f.id === folderId ? { ...f, name: trimmed } : f)),
     }));
     scheduleAutoSync();
   },
@@ -1070,6 +1142,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   openNotebook: async (notebookId, targetPageId) => {
+    if (quickMemoCleanup) await quickMemoCleanup;
     const nb = get().notebooks.find((n) => n.id === notebookId);
     if (!nb) return;
     if (nb.trashedAt) {
@@ -1145,8 +1218,16 @@ export const useAppStore = create<AppState>((set, get) => ({
     await get().openNotebook(primary.id, mappedPageId);
   },
 
+  openQuickMemo: () => {
+    quickMemoOpening ??= openQuickMemoPage().finally(() => {
+      quickMemoOpening = null;
+    });
+    return quickMemoOpening;
+  },
+
   closeEditor: () => {
     openNotebookSeq += 1; // a still-loading notebook must not reopen the editor
+    discardUnusedQuickMemoPage(get());
     stashActiveSession(get());
     set({
       eyedropperTarget: null,
@@ -1180,6 +1261,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       return;
     }
     if (neighbour) {
+      discardUnusedQuickMemoPage(get());
       await get().openNotebook(neighbour);
     } else {
       get().closeEditor();
@@ -2204,6 +2286,10 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   setPdfNightMode: (pdfNightMode) => {
     updateSettingsAndPersist(get, set, (prev) => ({ ...prev, pdfNightMode }));
+  },
+
+  setLibrarySort: (librarySort) => {
+    updateSettingsAndPersist(get, set, (prev) => ({ ...prev, librarySort }));
   },
 
   setPageFitMode: (pageFitMode) => {

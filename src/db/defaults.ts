@@ -144,6 +144,7 @@ export const DEFAULT_STICKERS: StickerItem[] = [
 ];
 
 export const DEFAULT_SETTINGS: AppSettings = {
+  librarySort: 'recent',
   themeMode: 'light',
   toolbarDock: 'top',
   palmRejection: false,
