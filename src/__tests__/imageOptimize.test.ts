@@ -242,6 +242,20 @@ describe('imageOptimize', () => {
     expect(drawImageCalls.length).toBe(5);
   });
 
+  it('열 수 없는 SVG는 스티커로 만들지 않는다', async () => {
+    vi.stubGlobal(
+      'Image',
+      class {
+        onerror: (() => void) | null = null;
+        set src(_v: string) {
+          queueMicrotask(() => this.onerror?.());
+        }
+      },
+    );
+    await expect(optimizeStickerFile(new File(['<svg><g>'], 'broken.svg', { type: 'image/svg+xml' }))).rejects.toThrow();
+    vi.unstubAllGlobals();
+  });
+
   it('optimizes large raster stickers <= 512px and passes small SVG stickers through unmodified', async () => {
     const svgText = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 60"><rect width="120" height="60"/></svg>';
     const svgFile = new File([svgText], 'badge.svg', { type: 'image/svg+xml' });

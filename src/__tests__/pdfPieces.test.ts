@@ -1,5 +1,6 @@
 // @vitest-environment node
 // (Node's Blob is a real one that IndexedDB can store and slice; jsdom's is not)
+import { MissingPdfPagesError } from '../utils/pageRange.ts';
 import 'fake-indexeddb/auto';
 import type { PDFDocumentProxy } from 'pdfjs-dist/types/src/display/api';
 import { PDFDocument } from 'pdf-lib';
@@ -176,6 +177,18 @@ describe('notebooks with a source PDF and pieces', () => {
     const doc = await PDFDocument.load(await file.arrayBuffer());
     expect(doc.getPages().map((p) => p.getWidth())).toEqual([220, 310, 420, 210, 320, 410]);
     expect(await linkTargets(file)).toEqual([[], [5], [6], [1], [], []]);
+  });
+
+  it('배경 PDF를 아직 받지 못한 쪽은 빈 배경으로 내보내지 않고 알린다', async () => {
+    const a = await savePdfPiece(await extractPdfPages(await makePdf([310]), [1]));
+    const nb = {
+      ...notebook([pieceRef('a1', a, 1), pieceRef('m1', 'missing', 1), sourceRef('s1', 1), pieceRef('m2', 'missing', 2)]),
+      hasSourcePdf: true,
+    };
+    await expect(buildExportFiles(nb, null, new Map(), [1, 2, 3, 4], 'pdf')).rejects.toThrow('2-4쪽');
+    await expect(buildExportFiles(nb, null, new Map(), [1, 2, 3, 4], 'pdf')).rejects.toBeInstanceOf(MissingPdfPagesError);
+    // The other pages can still be exported
+    expect(await buildExportFiles(nb, null, new Map(), [1], 'pdf')).toHaveLength(1);
   });
 
   it('조각 안의 링크는 같은 조각의 쪽으로만 이동한다', () => {

@@ -11,10 +11,11 @@ import {
   type SyncQueueItem,
 } from '../types/schema.ts';
 import { createId, insertPagesAt, movePagesWithin, type PagePosition } from '../utils/pageOps.ts';
-import type { AssetRecord } from './pageAssets.ts';
+import { collectAssetIds, collectNotebookAssetIds, type AssetRecord } from './pageAssets.ts';
 import {
   addWholeNotebook,
   db,
+  holdAssetsForUndo,
   indexQueueOp,
   loadPagesToFetch,
   loadTombstonesInCurrentTx,
@@ -70,6 +71,8 @@ async function takePages(nb: NotebookMeta, pageIds: Set<string>, now: number): P
   const ids = nb.pages.map((p) => p.pageId).filter((id) => pageIds.has(id));
   const rows = (await db.pages.bulkGet(ids)).filter((r): r is PageData => Boolean(r));
   await db.pages.bulkDelete(ids);
+  const taken = nb.pages.filter((p) => pageIds.has(p.pageId));
+  holdAssetsForUndo([...rows.flatMap(collectAssetIds), ...collectNotebookAssetIds({ pages: taken })]);
 
   const tombstones = await loadTombstonesInCurrentTx();
   for (const id of ids) tombstones.pages[id] = { notebookId: nb.id, deletedAt: now };

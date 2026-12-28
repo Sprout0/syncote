@@ -690,6 +690,20 @@ function queuePageJob<T>(run: () => Promise<T>): Promise<T> {
   return job;
 }
 
+async function redrawCover(nb: NotebookMeta): Promise<void> {
+  try {
+    const { drawStoredCover } = await import('../engine/notebookCover.ts');
+    const url = await drawStoredCover(nb);
+    // Undone or changed again meanwhile: that change draws its own cover
+    const now = useAppStore.getState().notebooks.find((n) => n.id === nb.id);
+    if (url && now?.pages[0]?.pageId === nb.pages[0].pageId) {
+      await useAppStore.getState().setNotebookThumbnail(nb.id, url);
+    }
+  } catch {
+    // Only a preview: the old cover stays
+  }
+}
+
 /** Shows notebooks whose pages were changed in the database (page moves and deletions) */
 async function showStoredPages(
   notebookIds: string[],
@@ -702,6 +716,11 @@ async function showStoredPages(
   }
   const activeId = useAppStore.getState().activeNotebookId;
   const active = activeId ? metas.get(activeId) : undefined;
+  // The editor redraws the cover of the open notebook
+  const newCovers = useAppStore.getState().notebooks.flatMap((nb) => {
+    const meta = metas.get(nb.id);
+    return meta && nb.id !== activeId && meta.pages[0]?.pageId !== nb.pages[0]?.pageId ? [meta] : [];
+  });
   const loaded = active ? await loadNotebookPages(active.id) : null;
   useAppStore.setState((s) => {
     const notebooks = s.notebooks.map((n) => {
@@ -730,6 +749,7 @@ async function showStoredPages(
       ...(stays && !opts.goTo ? {} : { lassoSelection: null, editingTextId: null, selectedElementId: null }),
     };
   });
+  for (const nb of newCovers) void redrawCover(nb);
   scheduleAutoSync();
 }
 

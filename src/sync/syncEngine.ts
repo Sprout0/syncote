@@ -40,7 +40,9 @@ import {
   updateSyncTombstones,
   setSyncMeta,
 } from '../db/storage.ts';
-import { mergeFolders, mergeNotebookMeta, mergePageData, mergeTombstones } from './conflictMerge.ts';
+import { mergeFolders, mergeNotebookMeta, mergePageData, mergeTombstones,
+  stickerVersion,
+} from './conflictMerge.ts';
 import { blobToDataUrl, collectAssetIds, collectNotebookAssetIds, dataUrlToBlob } from '../db/pageAssets.ts';
 import {
   DriveApiError,
@@ -88,10 +90,6 @@ interface StickerSyncRecord {
   /** stickerVersion() when last synced; missing in records of older app versions */
   syncedVersion?: number;
 }
-
-/** When a sticker last changed; the later one wins between devices */
-const stickerVersion = (s: { createdAt: number; updatedAt?: number }): number =>
-  s.updatedAt ?? s.createdAt;
 
 export interface SyncRunResult {
   uploadedCount: number;
@@ -983,7 +981,8 @@ async function executeIncrementalSync(accessToken: string): Promise<SyncRunResul
         parentId: rootMeta.stickersFolderId,
       });
       if (stkRes && (!localStk || stickerVersion(stkRes.data) > stickerVersion(localStk))) {
-        await applyRemoteCustomSticker(stkRes.data);
+        // Changed or deleted here just now: the next sync sends that
+        if (!(await applyRemoteCustomSticker(stkRes.data))) continue;
         await setSyncMeta<StickerSyncRecord>(`stk_sync:${stkId}`, {
           fileId: stkRes.fileId,
           syncedCreatedAt: stkRes.data.createdAt,
