@@ -427,6 +427,7 @@ export function EditorView({ notebook }: EditorViewProps) {
           showToast(`${targetIdx + 1}페이지로 이동했습니다.`);
           return;
         }
+        if (!link.url) showToast('연결된 페이지가 이 노트에 없습니다.');
       }
       if (link.url) {
         const safeUrl = sanitizeExternalUrl(link.url);

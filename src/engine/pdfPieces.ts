@@ -14,13 +14,31 @@ export async function extractPdfPages(source: ArrayBuffer, pageNumbers: number[]
     import('pdf-lib'),
     import('./pdfSourcePages.ts'),
   ]);
-  const src = await PDFDocument.load(source, { ignoreEncryption: true });
+  // Not `ignoreEncryption`: copied pages of a protected PDF would be unreadable
+  const src = await PDFDocument.load(source);
   const out = await PDFDocument.create();
   const indexes = pageNumbers.map((n) => n - 1);
   const pages = await copySourcePages(out, src, indexes);
   for (const page of pages) out.addPage(page);
   reconnectLinks(out, new Map(indexes.map((index, i) => [index, pages[i]])), pages);
   return new Blob([(await out.save()) as Uint8Array<ArrayBuffer>], { type: 'application/pdf' });
+}
+
+/**
+ * A piece with these pages (1-based) of a PDF. A PDF whose pages cannot be taken out (protected,
+ * or not readable for pdf-lib) becomes a piece as a whole.
+ */
+export async function cutPdfPiece(
+  source: Blob,
+  pageNumbers: number[],
+): Promise<{ piece: Blob; pageNumberInPiece: (n: number) => number }> {
+  const numbers = [...new Set(pageNumbers)];
+  try {
+    const piece = await extractPdfPages(await source.arrayBuffer(), numbers);
+    return { piece, pageNumberInPiece: (n) => numbers.indexOf(n) + 1 };
+  } catch {
+    return { piece: source.slice(0, source.size, 'application/pdf'), pageNumberInPiece: (n) => n };
+  }
 }
 
 export async function pdfPieceRecord(piece: Blob): Promise<AssetRecord> {

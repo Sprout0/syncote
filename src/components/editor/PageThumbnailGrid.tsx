@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { Bookmark } from 'lucide-react';
+import { Bookmark, Check } from 'lucide-react';
 import type { PDFDocumentProxy } from 'pdfjs-dist/types/src/display/api';
 import {
   clearThumbnailQueue,
@@ -20,6 +20,9 @@ interface PageThumbnailGridProps {
   onJumpToPageId: (pageId: string) => void;
   /** Same semantics as reorderPages: the page ends up at `toIndex` */
   onMovePage: (fromIndex: number, toIndex: number) => void;
+  /** While choosing several pages: the chosen ones. A tap then calls `onToggleSelect` instead. */
+  selected?: ReadonlySet<string> | null;
+  onToggleSelect?: (pageId: string) => void;
 }
 
 /** Press this long (without moving) to pick a page up */
@@ -39,6 +42,7 @@ function ThumbCell({
   isCurrent,
   dateLabel,
   dragState,
+  isSelected,
   onPress,
 }: {
   page: PageRef;
@@ -49,6 +53,8 @@ function ThumbCell({
   isCurrent: boolean;
   dateLabel: string | null;
   dragState: 'none' | 'source' | 'target';
+  /** null: not choosing pages */
+  isSelected: boolean | null;
   onPress: (e: React.PointerEvent<HTMLButtonElement>, index: number) => void;
 }) {
   const ref = useRef<HTMLButtonElement>(null);
@@ -80,12 +86,15 @@ function ThumbCell({
     <button
       ref={ref}
       type="button"
-      className={`thumb-cell ${isCurrent ? 'is-current' : ''} ${
+      className={`thumb-cell ${isCurrent && isSelected === null ? 'is-current' : ''} ${
         dragState === 'source' ? 'is-drag-source' : ''
-      } ${dragState === 'target' ? 'is-drop-target' : ''}`}
+      } ${dragState === 'target' ? 'is-drop-target' : ''} ${isSelected ? 'is-selected' : ''}`}
       data-grid-index={index}
       data-page-id={page.pageId}
-      aria-label={`${index + 1}쪽으로 이동 (길게 눌러 끌면 순서 바꾸기)`}
+      aria-label={
+        isSelected === null ? `${index + 1}쪽으로 이동 (길게 눌러 끌면 순서 바꾸기)` : `${index + 1}쪽 선택`
+      }
+      aria-pressed={isSelected ?? undefined}
       onPointerDown={(e) => onPress(e, index)}
       onContextMenu={(e) => e.preventDefault()}
     >
@@ -94,6 +103,11 @@ function ThumbCell({
           <img src={url} alt="" draggable={false} />
         ) : (
           <span className="thumb-placeholder" aria-hidden="true" />
+        )}
+        {isSelected !== null && (
+          <span className="thumb-check" aria-hidden="true">
+            {isSelected && <Check size={13} strokeWidth={3} />}
+          </span>
         )}
         {page.bookmarked && (
           <span className="thumb-bookmark" aria-label="북마크">
@@ -117,6 +131,8 @@ export function PageThumbnailGrid({
   currentPageId,
   onJumpToPageId,
   onMovePage,
+  selected = null,
+  onToggleSelect,
 }: PageThumbnailGridProps) {
   const gridRef = useRef<HTMLDivElement>(null);
   const pressRef = useRef<{
@@ -223,6 +239,8 @@ export function PageThumbnailGrid({
       timer: null as ReturnType<typeof setTimeout> | null,
       cancelled: false,
     };
+    pressRef.current = press;
+    if (selected) return; // choosing pages: no dragging
     press.timer = setTimeout(() => {
       const cur = pressRef.current;
       if (!cur || cur !== press || cur.cancelled) return;
@@ -236,7 +254,6 @@ export function PageThumbnailGrid({
       navigator.vibrate?.(12);
       setDrag({ from: index, over: index, x: cur.startX, y: cur.startY });
     }, THUMB_LONG_PRESS_MS);
-    pressRef.current = press;
   };
 
   const onPointerMove = (e: React.PointerEvent) => {
@@ -257,6 +274,13 @@ export function PageThumbnailGrid({
     autoScroll(e.clientY);
   };
 
+  const activate = (index: number) => {
+    const page = notebook.pages[index];
+    if (!page) return;
+    if (selected) onToggleSelect?.(page.pageId);
+    else onJumpToPageId(page.pageId);
+  };
+
   const onPointerUp = (e: React.PointerEvent) => {
     const p = pressRef.current;
     if (!p || p.pointerId !== e.pointerId) return;
@@ -267,8 +291,7 @@ export function PageThumbnailGrid({
     const wasTap = !p.cancelled;
     finish(false);
     if (wasTap) {
-      const page = notebook.pages[p.index];
-      if (page) onJumpToPageId(page.pageId);
+      activate(p.index);
     }
   };
 
@@ -289,10 +312,9 @@ export function PageThumbnailGrid({
         // Keyboard: Enter/Space opens the focused page (buttons do this natively via click)
         if (e.key === 'Enter' || e.key === ' ') {
           const idx = Number((e.target as HTMLElement).dataset.gridIndex);
-          const page = notebook.pages[idx];
-          if (page) {
+          if (notebook.pages[idx]) {
             e.preventDefault();
-            onJumpToPageId(page.pageId);
+            activate(idx);
           }
         }
       }}
@@ -310,6 +332,7 @@ export function PageThumbnailGrid({
           dragState={
             !drag ? 'none' : drag.from === index ? 'source' : drag.over === index ? 'target' : 'none'
           }
+          isSelected={selected ? selected.has(page.pageId) : null}
           onPress={onPress}
         />
       ))}

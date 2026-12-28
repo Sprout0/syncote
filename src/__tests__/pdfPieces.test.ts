@@ -2,10 +2,10 @@
 // (Node's Blob is a real one that IndexedDB can store and slice; jsdom's is not)
 import 'fake-indexeddb/auto';
 import type { PDFDocumentProxy } from 'pdfjs-dist/types/src/display/api';
-import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRef } from 'pdf-lib';
+import { PDFDocument } from 'pdf-lib';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createBackup, readBackup, restoreBackup } from '../db/backup.ts';
-import { blobToDataUrl, collectNotebookAssetIds, resetAssetCachesForTests } from '../db/pageAssets.ts';
+import { blobToDataUrl, collectNotebookAssetIds } from '../db/pageAssets.ts';
 import { db, getAssetRecord, getNotebookMeta, pruneUnusedAssets } from '../db/storage.ts';
 import { autoDetectPdfDates } from '../engine/dateDetect.ts';
 import { buildExportFiles } from '../engine/exportFiles.ts';
@@ -13,80 +13,14 @@ import { thumbnailKey } from '../engine/pageThumbnail.ts';
 import { extractPdfPages, getPdfPieceBlob, savePdfPiece } from '../engine/pdfPieces.ts';
 import { templateElementsForPage } from '../engine/sampleDiaryLayout.ts';
 import { inspectStorageBreakdown } from '../engine/storageDiagnostics.ts';
+import { drive, saveDevice, wipeDevice } from './fakeDrive.ts';
+import { linkTargets, makePdf } from './pdfHelpers.ts';
 import { SYNCOTE_SCHEMA_VERSION, type NotebookMeta, type PageRef } from '../types/schema.ts';
 import { findPdfPageIndex, getPageSummaryLabel } from '../utils/pageOps.ts';
 
-// In-memory Google Drive
-const drive = vi.hoisted(() => {
-  const nodes = new Map<string, { id: string; name: string; parent?: string; json?: string; blob?: Blob }>();
-  return { nodes, uploads: [] as string[], failDownloads: false };
-});
-
-vi.mock('../sync/driveClient.ts', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../sync/driveClient.ts')>();
-  const find = (name: string, parent?: string) =>
-    [...drive.nodes.values()].find((n) => n.name === name && (!parent || n.parent === parent)) ?? null;
-  const put = (p: { fileId?: string; name: string; parentId?: string }, body: { json?: string; blob?: Blob }) => {
-    const id = p.fileId ?? find(p.name, p.parentId)?.id ?? `drv_${drive.nodes.size + 1}`;
-    drive.nodes.set(id, { id, name: p.name, parent: p.parentId, ...body });
-    drive.uploads.push(p.name);
-    return id;
-  };
-  const get = (id: string) => {
-    const node = drive.nodes.get(id);
-    if (!node) throw new actual.DriveApiError('Not Found', 404);
-    return node;
-  };
-  return {
-    ...actual,
-    findDriveItem: async (_t: string, p: { name: string; parentId?: string }) => {
-      const n = find(p.name, p.parentId);
-      return n ? { id: n.id, name: n.name, mimeType: '' } : null;
-    },
-    verifyDriveItemExists: async (_t: string, id: string) => drive.nodes.has(id),
-    ensureDriveFolder: async (_t: string, name: string, parentId?: string) =>
-      find(name, parentId)?.id ?? put({ name, parentId }, {}),
-    uploadDriveJsonFile: async (_t: string, p: { fileId?: string; name: string; parentId: string; data: unknown }) =>
-      put(p, { json: JSON.stringify(p.data) }),
-    uploadDriveBinaryFile: async (_t: string, p: { fileId?: string; name: string; parentId: string; blob: Blob }) =>
-      put(p, { blob: p.blob }),
-    downloadDriveJsonFile: async (_t: string, id: string) => JSON.parse(get(id).json!),
-    downloadDriveBlobFile: async (_t: string, id: string) => {
-      if (drive.failDownloads) throw new actual.DriveApiError('Unavailable', 503);
-      return get(id).blob!;
-    },
-  };
-});
-
-/** One page per width; `links` are [from, to] page numbers (1-based) */
-async function makePdf(widths: number[], links: [number, number][] = []): Promise<ArrayBuffer> {
-  const doc = await PDFDocument.create();
-  const pages = widths.map((w) => doc.addPage([w, 400]));
-  for (const [from, to] of links) {
-    const annot = doc.context.register(
-      doc.context.obj({ Type: 'Annot', Subtype: 'Link', Rect: [0, 0, 50, 50], Dest: [pages[to - 1].ref, 'Fit'] }),
-    );
-    const node = pages[from - 1].node;
-    const annots = node.lookupMaybe(PDFName.of('Annots'), PDFArray);
-    if (annots) annots.push(annot);
-    else node.set(PDFName.of('Annots'), doc.context.obj([annot]));
-  }
-  return (await doc.save()).slice().buffer;
-}
-
-/** Page numbers (1-based) that the links of each page open */
-async function linkTargets(pdf: Blob): Promise<number[][]> {
-  const doc = await PDFDocument.load(await pdf.arrayBuffer());
-  const refs = doc.getPages().map((p) => p.ref.toString());
-  return doc.getPages().map((page) => {
-    const annots = page.node.lookupMaybe(PDFName.of('Annots'), PDFArray);
-    if (!annots) return [];
-    return Array.from({ length: annots.size() }, (_, i) => {
-      const dest = annots.lookup(i, PDFDict).lookup(PDFName.of('Dest'), PDFArray);
-      return refs.indexOf((dest.get(0) as PDFRef).toString()) + 1;
-    });
-  });
-}
+vi.mock('../sync/driveClient.ts', async (original) =>
+  (await import('./fakeDrive.ts')).fakeDriveClient(await original()),
+);
 
 const pieceRef = (pageId: string, pdfAssetId: string, pdfPageNumber: number): PageRef => ({
   pageId,
@@ -121,16 +55,9 @@ async function notebookWithPiece(): Promise<string> {
   return id;
 }
 
-const wipe = async () => {
-  await Promise.all(db.tables.map((t) => t.clear()));
-  resetAssetCachesForTests();
-};
-
 beforeEach(async () => {
-  await wipe();
-  drive.nodes.clear();
-  drive.uploads.length = 0;
-  drive.failDownloads = false;
+  await wipeDevice();
+  drive.reset();
 });
 
 describe('PDF pieces', () => {
@@ -163,7 +90,7 @@ describe('PDF pieces', () => {
     const id = await notebookWithPiece();
     const before = await getAssetRecord(id);
     const backup = await readBackup((await createBackup()).blob);
-    await wipe();
+    await wipeDevice();
     await restoreBackup(backup, { copyExisting: false, settings: false });
     expect((await getNotebookMeta('nb1'))!.pages[1]).toMatchObject({ pdfAssetId: id, pdfPageNumber: 2 });
     expect((await getAssetRecord(id))!.dataUrl).toBe(before!.dataUrl);
@@ -193,7 +120,7 @@ describe('PDF pieces on a second device', () => {
     expect(drive.uploads.indexOf(id)).toBeGreaterThanOrEqual(0);
     expect(drive.uploads.indexOf(id)).toBeLessThan(drive.uploads.indexOf('meta.json'));
 
-    await wipe();
+    await wipeDevice();
     await sync();
     expect((await getNotebookMeta('nb1'))!.pages[0].pdfAssetId).toBe(id);
     expect((await getAssetRecord(id))!.dataUrl).toBe(dataUrl);
@@ -202,7 +129,7 @@ describe('PDF pieces on a second device', () => {
   it('내려받지 못한 조각은 다음 동기화에서 다시 받는다', async () => {
     const id = await notebookWithPiece();
     await sync();
-    await wipe();
+    await wipeDevice();
     drive.failDownloads = true;
     await sync();
     expect(await getPdfPieceBlob(id)).toBeNull();
@@ -214,7 +141,7 @@ describe('PDF pieces on a second device', () => {
   it('이미 있던 노트에 다른 기기가 조각 쪽을 넣어도 내려받는다', async () => {
     await db.notebooks.put(notebook([{ ...pieceRef('p0', '', 1), pdfAssetId: undefined, sourceType: 'template', template: 'blank' }]));
     await sync();
-    const deviceB = await Promise.all(db.tables.map(async (t) => [t, await t.toArray()] as const));
+    const deviceB = await saveDevice();
 
     // Device A: gets a piece page
     const id = await savePdfPiece(await extractPdfPages(await makePdf([300]), [1]));
@@ -222,8 +149,7 @@ describe('PDF pieces on a second device', () => {
     await db.notebooks.put({ ...meta, pages: [...meta.pages, pieceRef('p1', id, 1)], updatedAt: Date.now() + 10 });
     await sync();
 
-    await wipe();
-    for (const [table, rows] of deviceB) await table.bulkPut(rows as never[]);
+    await deviceB.load();
     await sync();
     expect((await getNotebookMeta('nb1'))!.pages).toHaveLength(2);
     expect(await getPdfPieceBlob(id)).not.toBeNull();

@@ -338,11 +338,11 @@ export async function applyRecompressedAssetsInDb(params: {
 const SETTINGS_KEY = 'app_settings_v1';
 const TOMBSTONES_META_KEY = 'tombstones';
 
-function indexQueueOp(now: number): SyncQueueItem {
+export function indexQueueOp(now: number): SyncQueueItem {
   return { id: 'index', entityType: 'index', entityId: 'index', updatedAt: now };
 }
 
-function notebookMetaQueueOp(notebookId: string, now: number): SyncQueueItem {
+export function notebookMetaQueueOp(notebookId: string, now: number): SyncQueueItem {
   return {
     id: `notebook-meta:${notebookId}`,
     entityType: 'notebook-meta',
@@ -352,7 +352,7 @@ function notebookMetaQueueOp(notebookId: string, now: number): SyncQueueItem {
   };
 }
 
-function notebookPdfQueueOp(notebookId: string, now: number): SyncQueueItem {
+export function notebookPdfQueueOp(notebookId: string, now: number): SyncQueueItem {
   return {
     id: `notebook-pdf:${notebookId}`,
     entityType: 'notebook-pdf',
@@ -372,7 +372,7 @@ function notebookDeleteQueueOp(notebookId: string, now: number): SyncQueueItem {
   };
 }
 
-function pageQueueOp(notebookId: string, pageId: string, now: number): SyncQueueItem {
+export function pageQueueOp(notebookId: string, pageId: string, now: number): SyncQueueItem {
   return {
     id: `page:${notebookId}:${pageId}`,
     entityType: 'page',
@@ -382,7 +382,7 @@ function pageQueueOp(notebookId: string, pageId: string, now: number): SyncQueue
   };
 }
 
-function pageDeleteQueueOp(notebookId: string, pageId: string, now: number): SyncQueueItem {
+export function pageDeleteQueueOp(notebookId: string, pageId: string, now: number): SyncQueueItem {
   return {
     id: `page-delete:${notebookId}:${pageId}`,
     entityType: 'page-delete',
@@ -410,7 +410,7 @@ function stickerDeleteQueueOp(stickerId: string, now: number): SyncQueueItem {
   };
 }
 
-async function loadTombstonesInCurrentTx(): Promise<SyncTombstones> {
+export async function loadTombstonesInCurrentTx(): Promise<SyncTombstones> {
   const row = await db.syncMeta.get(TOMBSTONES_META_KEY);
   const val = row?.value as Partial<SyncTombstones> | undefined;
   return {
@@ -936,31 +936,6 @@ export async function deletePageData(pageId: string, notebookId?: string): Promi
         indexQueueOp(now),
       ]);
     }
-  });
-}
-
-/**
- * Undoes deletePageData: drops the deletion record and saves the page content again (if it had
- * any). Returns the restore time, which is later than the deletion (it may be synced already).
- */
-export async function restorePageData(
-  pageId: string,
-  notebookId: string,
-  content: PageData | null,
-): Promise<number> {
-  const page = content ? await dehydratePage(content, localAssetStore) : null;
-  return db.transaction('rw', db.pages, db.syncQueue, db.syncMeta, async () => {
-    const tombstones = await loadTombstonesInCurrentTx();
-    const now = Math.max(Date.now(), (tombstones.pages[pageId]?.deletedAt ?? 0) + 1);
-    delete tombstones.pages[pageId];
-    await db.syncMeta.put({ key: TOMBSTONES_META_KEY, value: tombstones });
-    await db.syncQueue.delete(`page-delete:${notebookId}:${pageId}`);
-    if (page) {
-      await db.pages.put({ ...page, revision: page.revision + 1, updatedAt: now });
-      await db.syncQueue.put(pageQueueOp(notebookId, pageId, now));
-    }
-    await db.syncQueue.put(indexQueueOp(now));
-    return now;
   });
 }
 
