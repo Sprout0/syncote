@@ -658,7 +658,8 @@ export function ElementsOverlay({
     const editingThis = !readOnlyMode && el.id === editingTextId;
     if (visualOnly) return below && !editingThis;
     // Below-ink elements only get an (invisible) interactive frame here when they need input
-    return !below || editingThis || isElementInteractive(el);
+    const unlockBar = isLocked(el) && !readOnlyMode && el.id === selectedElementId;
+    return !below || editingThis || unlockBar || isElementInteractive(el);
   });
   if (layerElements.length === 0) return null;
 

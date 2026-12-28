@@ -119,6 +119,12 @@ export function StickerDrawer({ currentPageId }: StickerDrawerProps) {
   const handleRenameCategory = async () => {
     const name = askCategoryName('분류 이름 변경', category);
     if (!name || name === category) return;
+    if (
+      categories.includes(name) &&
+      !window.confirm(`'${name}' 분류가 이미 있습니다. 두 분류를 하나로 합칠까요?`)
+    ) {
+      return;
+    }
     try {
       await moveStickersToCategory(selectable.map((s) => s.id), name);
       openCategory(name);

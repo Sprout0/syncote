@@ -4,9 +4,28 @@ import { describe, expect, it } from 'vitest';
 import { computeStrokeBBox } from '../engine/inkRenderer.ts';
 import { exportNotebookToPdf } from '../engine/pdfExport.ts';
 import { extractPdfLinks } from '../engine/pdfLoader.ts';
-import { KOREAN_HOLIDAYS_2027, generateSampleDiaryPdf } from '../engine/sampleDiary.ts';
+import { KOREAN_HOLIDAYS_2027, generateSampleDiaryPdf, weekRowLabels } from '../engine/sampleDiary.ts';
 import { SYNCOTE_SCHEMA_VERSION, type NotebookMeta, type PageData } from '../types/schema.ts';
 import { insertTemplatePageAfter } from '../utils/pageOps.ts';
+
+describe('week numbers beside the month calendar', () => {
+  it('never shows the same number twice in a month, in any year', () => {
+    for (const year of [2026, 2027, 2028]) {
+      for (let month0 = 0; month0 < 12; month0 += 1) {
+        const labels = weekRowLabels(year, month0);
+        const shown = labels.filter((l) => l !== null);
+        expect(new Set(shown).size, `${year}-${month0 + 1}`).toBe(shown.length);
+        expect(shown.length).toBeGreaterThanOrEqual(labels.length - 1);
+      }
+    }
+  });
+
+  it('leaves the last row empty only when the month ends on a Sunday', () => {
+    expect(weekRowLabels(2027, 0).at(-1)).toBeNull(); // 31 January 2027 is a Sunday
+    expect(weekRowLabels(2027, 2)).not.toContain(null);
+    expect(weekRowLabels(2027, 1)).toEqual(['W05', 'W06', 'W07', 'W08', null].map((l) => l && expect.stringMatching(/^W\d\d$/)));
+  });
+});
 
 /** Each link on a page as [left, bottom, right, top] → 1-based target page number */
 function pageLinkTargets(doc: PDFDocument, pageIdx: number) {

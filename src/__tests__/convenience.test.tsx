@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto';
+import { FOLDER_COLORS } from '../db/defaults.ts';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -226,7 +227,7 @@ describe('library', () => {
   it('renames a folder in place, and keeps the name when it is left empty', async () => {
     await act(async () => S().addFolder('수업'));
     act(() => root.render(<LibraryView />));
-    click('[aria-label="수업 폴더 이름 변경"]');
+    click('[aria-label="수업 폴더 이름·색 변경"]');
     const input = host.querySelector<HTMLInputElement>('.folder-rename-input')!;
     type(input, '2학기 수업');
     press(input, 'Enter');
@@ -235,6 +236,29 @@ describe('library', () => {
 
     await act(async () => S().editFolderName(S().folders[0].id, '   '));
     expect(S().folders[0].name).toBe('2학기 수업');
+  });
+
+  it("gives a folder a colour from the same editor; '기본' removes it", async () => {
+    await act(async () => S().addFolder('여행'));
+    await db.folders.toCollection().modify({ updatedAt: 1 });
+    await db.syncQueue.clear();
+    act(() => root.render(<LibraryView />));
+    click('[aria-label="여행 폴더 이름·색 변경"]');
+    expect(host.querySelectorAll('.folder-color-row button')).toHaveLength(9);
+    click('[aria-label="폴더 색 파랑"]');
+    const saved = async () => (await db.folders.toArray())[0];
+    await vi.waitFor(async () => expect((await saved()).color).toBe(FOLDER_COLORS.find((c) => c.name === '파랑')!.hex));
+    expect((await saved()).updatedAt).toBeGreaterThan(1);
+    expect((await db.syncQueue.toArray()).map((q) => q.id)).toEqual(['index']);
+    // Still editing, so the name can be typed too; the sidebar icon has the colour afterwards
+    press(host.querySelector<HTMLInputElement>('.folder-rename-input')!, 'Escape');
+    await vi.waitFor(() =>
+      expect(host.querySelector('.sidebar-nav-item .lucide-folder[fill]:not([fill="none"])')).toBeTruthy(),
+    );
+    click('[aria-label="여행 폴더 이름·색 변경"]');
+    click('[aria-label="폴더 색 기본"]');
+    await vi.waitFor(async () => expect('color' in (await saved())).toBe(false));
+    await vi.waitFor(() => expect(S().folders[0].color).toBeUndefined());
   });
 });
 

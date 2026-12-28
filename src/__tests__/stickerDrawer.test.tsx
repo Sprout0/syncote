@@ -147,6 +147,20 @@ describe('sticker book', () => {
     expect(button('분류 이름 변경')).toBeUndefined();
   });
 
+  it('asks before a new name joins two categories', async () => {
+    vi.spyOn(window, 'prompt').mockReturnValue('내 스티커');
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    await click('봄');
+    await click('분류 이름 변경');
+    await settle();
+    expect(confirm.mock.calls[0][0]).toContain("'내 스티커' 분류가 이미 있습니다");
+    expect((await mine()).sort()).toEqual(['내 스티커/c', '봄/a', '봄/b']);
+    confirm.mockReturnValue(true);
+    await click('분류 이름 변경');
+    await settle();
+    expect((await mine()).sort()).toEqual(['내 스티커/a', '내 스티커/b', '내 스티커/c']);
+  });
+
   it('drops the selection when another category is opened', async () => {
     await click('선택');
     await tapTile('a');

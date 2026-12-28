@@ -217,6 +217,31 @@ describe('locked objects', () => {
     }
   });
 
+  it('locking puts pictures and text under the ink, so writing on them shows; tape keeps covering', () => {
+    show([photo('a'), checklist('c'), tape('t'), photo('b')], 'fountain');
+    act(() => S().setElementsLocked('pg', ['a', 'c', 't'], true));
+    expect(host.querySelector('.is-below-ink [data-element-id="a"] img')).toBeTruthy();
+    expect(host.querySelector('.is-above-ink [data-element-id="a"]')).toBeNull();
+    expect(Object.fromEntries(els().map((e) => [e.id, e.belowInk === true]))).toEqual({ a: true, c: true, t: false, b: false });
+    act(() => S().undo('pg'));
+    expect(els().map((e) => [e.id, isLocked(e), e.belowInk === true])).toEqual(
+      ['a', 'c', 't', 'b'].map((id) => [id, false, false]),
+    );
+  });
+
+  it('a finger held on a locked picture under the ink offers unlocking, and the pen still passes', () => {
+    vi.useFakeTimers();
+    try {
+      show([photo('a', { locked: true, belowInk: true })], 'fountain');
+      fire(host.querySelector('.page-layer-active')!, 'pointerdown', 100, 200, 'touch');
+      act(() => void vi.advanceTimersByTime(2000));
+      expect(byLabel('잠금 해제')).toBeTruthy();
+      expect(host.querySelector<HTMLElement>('.is-above-ink [data-element-id="a"]')!.style.pointerEvents).toBe('none');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('the matching insert tool does not grab a locked object', () => {
     show([photo('a', { locked: true })], 'image');
     expect(boxOf('a').style.pointerEvents).toBe('none');

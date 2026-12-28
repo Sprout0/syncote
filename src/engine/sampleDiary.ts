@@ -119,6 +119,30 @@ function getUtcFirstDayOfMonth(year: number, month1To12: number): number {
   return new Date(Date.UTC(year, month1To12 - 1, 1)).getUTCDay();
 }
 
+/** 'YYYY-MM-DD' of the first in-month day after Sunday in each Sun–Sat row (or its lone Sunday) */
+function calendarRowWeekKeys(year: number, month0: number): string[] {
+  const firstDow = getUtcFirstDayOfMonth(year, month0 + 1);
+  const daysInMonth = getUtcDaysInMonth(year, month0 + 1);
+  const numRows = Math.ceil((firstDow + daysInMonth) / 7);
+  return Array.from({ length: numRows }, (_, row) => {
+    const monday = row * 7 + 1 - firstDow + 1;
+    const day = monday > daysInMonth ? monday - 1 : Math.max(1, monday);
+    return formatUtcDateKey(Date.UTC(year, month0, day));
+  });
+}
+
+/**
+ * Week numbers beside the month calendar, whose rows start on Sunday while weeks start on Monday.
+ * A last row holding only a Sunday belongs to the week of the row above: null instead of a repeat.
+ */
+export function weekRowLabels(year: number, month0: number): (string | null)[] {
+  const firstMonday = buildWeeks(year)[0];
+  const weeks = calendarRowWeekKeys(year, month0).map((key) =>
+    Math.floor((Date.parse(key) - firstMonday) / (7 * DAY_MS)),
+  );
+  return weeks.map((w, i) => (w === weeks[i - 1] ? null : `W${pad2(w + 1)}`));
+}
+
 /** The month a week mostly belongs to (its Thursday), clamped to the diary year */
 function getPrimaryMonthForWeek(weekMondayMs: number, year: number): number {
   const thursday = new Date(weekMondayMs + 3 * DAY_MS);
@@ -511,36 +535,30 @@ export async function generateSampleDiaryPdf(
 
     const firstDow = getUtcFirstDayOfMonth(year, month);
     const daysInMonth = getUtcDaysInMonth(year, month);
-    const numRows = Math.ceil((firstDow + daysInMonth) / 7);
+    const rowWeekKeys = calendarRowWeekKeys(year, mIdx);
+    const rowLabels = weekRowLabels(year, mIdx);
+    const numRows = rowWeekKeys.length;
     const gridTop = bodyTop + dowH;
     const cellH = (content.bottom - gridTop) / numRows;
 
     for (let row = 0; row < numRows; row += 1) {
       const ry = gridTop + row * cellH;
-      // The weekly spread (Mon–Sun) holding most of this Sun–Sat row: first in-month day after Sunday
-      let repKey: string | null = null;
-      let sundayKey: string | null = null;
-      let firstKey: string | null = null;
-      for (let col = 0; col < 7; col += 1) {
-        const dNum = row * 7 + col - firstDow + 1;
-        if (dNum < 1 || dNum > daysInMonth) continue;
-        const dk = formatUtcDateKey(Date.UTC(year, mIdx, dNum));
-        firstKey ??= dk;
-        if (col === 0) sundayKey = dk;
-        else if (!repKey) repKey = dk;
-      }
-      const weekKey = repKey ?? sundayKey;
-      const weekIdx = weekKey ? (weekIndexByDate[weekKey] ?? 0) : 0;
+      // The weekly spread (Mon–Sun) holding most of this Sun–Sat row
+      const weekIdx = weekIndexByDate[rowWeekKeys[row]] ?? 0;
+      const firstKey = formatUtcDateKey(Date.UTC(year, mIdx, Math.max(1, row * 7 - firstDow + 1)));
 
       rect(page, content.x, ry, stripW, cellH, C_SOFT, C_BORDER, 0.7);
-      text(page, `W${pad2(weekIdx + 1)}`, content.x + stripW / 2, ry + cellH / 2 + 3, {
-        size: 9,
-        bold: true,
-        color: C_MUTED,
-        align: 'center',
-      });
+      const weekLabel = rowLabels[row];
+      if (weekLabel) {
+        text(page, weekLabel, content.x + stripW / 2, ry + cellH / 2 + 3, {
+          size: 9,
+          bold: true,
+          color: C_MUTED,
+          align: 'center',
+        });
+      }
       // Weekly diary: that week's spread. Daily diary: the row's first day.
-      link(page, daily ? pageForDate(firstKey ?? dayKeys[0]) : weeklyPages[weekIdx], content.x, ry, stripW, cellH);
+      link(page, daily ? pageForDate(firstKey) : weeklyPages[weekIdx], content.x, ry, stripW, cellH);
 
       for (let col = 0; col < 7; col += 1) {
         const cx = calX + col * cellW;

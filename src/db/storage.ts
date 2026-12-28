@@ -634,6 +634,16 @@ export async function renameFolder(folderId: string, name: string): Promise<void
   });
 }
 
+/** null = back to the default colour */
+export async function setFolderColor(folderId: string, color: string | null): Promise<void> {
+  const now = Date.now();
+  await db.transaction('rw', db.folders, db.syncQueue, async () => {
+    // Dexie removes a property that is set to undefined
+    await db.folders.update(folderId, { color: color ?? undefined, updatedAt: now });
+    await db.syncQueue.put(indexQueueOp(now));
+  });
+}
+
 export async function deleteFolder(folderId: string): Promise<void> {
   const now = Date.now();
   await db.transaction('rw', db.folders, db.notebooks, db.syncQueue, db.syncMeta, async () => {
