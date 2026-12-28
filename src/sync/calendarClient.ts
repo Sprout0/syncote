@@ -1,6 +1,7 @@
 import type { CalendarEventItem, TextChecklistItem } from '../types/schema.ts';
 import { createId } from '../utils/pageOps.ts';
 import { channelStorageKey } from '../utils/appChannel.ts';
+import { getMonthGridRange } from '../utils/calendarGrid.ts';
 
 const CALENDAR_API_BASE = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';
 const CALENDAR_CACHE_KEY = channelStorageKey('syncote_cal_cache_v1');
@@ -99,6 +100,11 @@ export function saveCachedCalendarEvents(
 }
 
 export function clearCachedCalendarEvents(): void {
+  monthMemory.clear();
+  failedAt.clear();
+  // Answers still on their way belong to the account that was disconnected
+  calendarVersion += 1;
+  notifyMonthEvents();
   if (typeof localStorage === 'undefined') return;
   try {
     localStorage.removeItem(CALENDAR_CACHE_KEY);
@@ -159,27 +165,110 @@ interface MonthCacheEntry {
   events: CalendarEventItem[];
 }
 
-export function loadCachedMonthEvents(monthKey: string): CalendarEventItem[] | null {
-  if (typeof localStorage === 'undefined') return null;
+/** Months read since the app started, shared by every calendar on the screen */
+const monthMemory = new Map<string, MonthCacheEntry>();
+const monthListeners = new Set<() => void>();
+const monthRequests = new Map<string, { version: number; promise: Promise<CalendarEventItem[] | null> }>();
+const failedAt = new Map<string, number>();
+/** Goes up when events change on Google by this app, or the account is disconnected */
+let calendarVersion = 0;
+
+const MONTH_FRESH_MS = 5 * 60_000;
+const RETRY_AFTER_FAILURE_MS = 60_000;
+
+function notifyMonthEvents(): void {
+  for (const listener of monthListeners) listener();
+}
+
+export function subscribeMonthEvents(listener: () => void): () => void {
+  monthListeners.add(listener);
+  return () => monthListeners.delete(listener);
+}
+
+export const getCalendarVersion = (): number => calendarVersion;
+
+function readStoredMonths(): Record<string, MonthCacheEntry> {
+  if (typeof localStorage === 'undefined') return {};
   try {
-    const raw = localStorage.getItem(CALENDAR_MONTH_CACHE_KEY);
-    if (!raw) return null;
-    const map = JSON.parse(raw) as Record<string, MonthCacheEntry>;
-    const entry = map[monthKey];
-    return entry && Array.isArray(entry.events) ? entry.events : null;
+    return (JSON.parse(localStorage.getItem(CALENDAR_MONTH_CACHE_KEY) ?? '{}') ?? {}) as Record<string, MonthCacheEntry>;
   } catch {
-    return null;
+    return {};
   }
 }
 
+/** The same array until the month is read again */
+export function loadCachedMonthEvents(monthKey: string): CalendarEventItem[] | null {
+  const known = monthMemory.get(monthKey);
+  if (known) return known.events;
+  const entry = readStoredMonths()[monthKey];
+  if (!entry || !Array.isArray(entry.events)) return null;
+  monthMemory.set(monthKey, entry);
+  return entry.events;
+}
+
+/** Whether a month should be read (again): not in the last 5 minutes, nor just after a failure */
+export function isMonthDue(monthKey: string): boolean {
+  if (Date.now() - (failedAt.get(monthKey) ?? 0) < RETRY_AFTER_FAILURE_MS) return false;
+  loadCachedMonthEvents(monthKey);
+  return Date.now() - (monthMemory.get(monthKey)?.fetchedAt ?? 0) >= MONTH_FRESH_MS;
+}
+
+/** Events were added or deleted: months shown on a diary are read again */
+export function markMonthEventsStale(): void {
+  calendarVersion += 1;
+  failedAt.clear();
+  const stored = readStoredMonths();
+  for (const entry of [...monthMemory.values(), ...Object.values(stored)]) entry.fetchedAt = 0;
+  try {
+    localStorage.setItem(CALENDAR_MONTH_CACHE_KEY, JSON.stringify(stored));
+  } catch {
+    // Ignore storage limits
+  }
+  notifyMonthEvents();
+}
+
+/** Reads the 6 weeks around a month once, however many places ask. null: not signed in any more */
+export function fetchMonthEvents(
+  monthKey: string,
+  getToken: () => Promise<string | null>,
+): Promise<CalendarEventItem[] | null> {
+  const running = monthRequests.get(monthKey);
+  if (running?.version === calendarVersion) return running.promise;
+  const version = calendarVersion;
+  const run = async () => {
+    try {
+      const token = await getToken();
+      if (!token) {
+        failedAt.set(monthKey, Date.now());
+        return null;
+      }
+      const { startKey, endKeyExclusive } = getMonthGridRange(monthKey);
+      const events = await listCalendarEventsForRange(token, startKey, endKeyExclusive);
+      if (version === calendarVersion) {
+        failedAt.delete(monthKey);
+        saveCachedMonthEvents(monthKey, events);
+      }
+      return events;
+    } catch (err) {
+      if (version === calendarVersion) failedAt.set(monthKey, Date.now());
+      throw err;
+    } finally {
+      if (monthRequests.get(monthKey)?.promise === promise) monthRequests.delete(monthKey);
+    }
+  };
+  const promise = run();
+  monthRequests.set(monthKey, { version, promise });
+  return promise;
+}
+
 export function saveCachedMonthEvents(monthKey: string, events: CalendarEventItem[]): void {
+  const entry: MonthCacheEntry = { fetchedAt: Date.now(), events };
+  monthMemory.set(monthKey, entry);
+  notifyMonthEvents();
   if (typeof localStorage === 'undefined') return;
   try {
-    const raw = localStorage.getItem(CALENDAR_MONTH_CACHE_KEY);
-    const map: Record<string, MonthCacheEntry> = raw
-      ? (JSON.parse(raw) as Record<string, MonthCacheEntry>)
-      : {};
-    map[monthKey] = { fetchedAt: Date.now(), events };
+    const map = readStoredMonths();
+    map[monthKey] = entry;
     const keys = Object.keys(map).sort((a, b) => map[a].fetchedAt - map[b].fetchedAt);
     while (keys.length > MAX_CACHED_MONTHS) {
       const oldest = keys.shift();

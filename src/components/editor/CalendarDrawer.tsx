@@ -20,6 +20,7 @@ import {
   deleteCalendarEvent,
   formatEventTimeLabel,
   listCalendarEventsForDate,
+  markMonthEventsStale,
   loadCachedCalendarEvents,
   saveCachedCalendarEvents,
   sortCalendarEvents,
@@ -74,6 +75,7 @@ export function CalendarDrawer({
     settings,
     setCalendarDrawerOpen,
     setSettingsOpen,
+    setShowDiaryEvents,
     connectGoogleAccount,
     getValidGoogleToken,
     addPageElement,
@@ -270,6 +272,7 @@ export function CalendarDrawer({
       const nextList = sortCalendarEvents([...events, created]);
       saveCachedCalendarEvents(selectedDate, nextList);
       setLiveResult({ dateKey: selectedDate, events: nextList });
+      markMonthEventsStale();
       setMonthRefreshTick((t) => t + 1);
       setNewSummary('');
       setQuickAddOpen(false);
@@ -295,6 +298,7 @@ export function CalendarDrawer({
       const nextList = events.filter((item) => item.id !== ev.id);
       saveCachedCalendarEvents(selectedDate, nextList);
       setLiveResult({ dateKey: selectedDate, events: nextList });
+      markMonthEventsStale();
       setMonthRefreshTick((t) => t + 1);
       showToast('일정을 삭제했습니다.');
     } catch (err) {
@@ -342,6 +346,7 @@ export function CalendarDrawer({
               style={{ width: 28, height: 28 }}
               disabled={loadingEvents}
               onClick={() => {
+                markMonthEventsStale();
                 setRefreshTick((t) => t + 1);
                 setMonthRefreshTick((t) => t + 1);
               }}
@@ -363,6 +368,21 @@ export function CalendarDrawer({
           </button>
         </div>
       </div>
+
+      {notebook.diaryTemplate && (
+        <label className="cal-diary-toggle">
+          <span>
+            다이어리에 일정 표시
+            <small>화면에만 보이고 노트에 저장되거나 내보내지지 않습니다</small>
+          </span>
+          <input
+            type="checkbox"
+            id="toggle-diary-events"
+            checked={settings.showDiaryEvents}
+            onChange={(e) => setShowDiaryEvents(e.target.checked)}
+          />
+        </label>
+      )}
 
       {viewMode === 'month' ? (
         <div className="cal-month-wrap">

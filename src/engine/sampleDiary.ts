@@ -10,6 +10,8 @@ import {
 } from 'pdf-lib';
 import { drawKoreanVectorText } from './koreanHolidayGlyphs.ts';
 import {
+  BOX_LINES,
+  DAY_CARD_LINES,
   DAY_MS,
   DIARY_YEAR,
   HEADER_H,
@@ -19,6 +21,8 @@ import {
   dailyRects,
   diaryFrame,
   formatUtcDateKey,
+  monthGridRects,
+  ruledLineYs,
   sampleDiaryTrackerBlocks,
   trackerPageRects,
   weeklyRects,
@@ -520,10 +524,7 @@ export async function generateSampleDiaryPdf(
     if (mIdx < 11) nav.push({ label: `${MONTH_ABBR[mIdx + 1]}  >`, target: monthlyPages[mIdx + 1] });
     const bodyTop = drawHeader(page, { big: pad2(month), title: MONTH_FULL[mIdx], caption: String(year), nav });
 
-    const stripW = 40;
-    const calX = content.x + stripW;
-    const cellW = (content.w - stripW) / 7;
-    const dowH = 22;
+    const { stripW, calX, gridTop, firstDow, rows, cellW, cellH, cells } = monthGridRects(frame, year, mIdx);
     WEEKDAY_SUN_FIRST.forEach((wd, col) => {
       text(page, wd, calX + col * cellW + cellW / 2, bodyTop + 14, {
         size: 10,
@@ -533,15 +534,11 @@ export async function generateSampleDiaryPdf(
       });
     });
 
-    const firstDow = getUtcFirstDayOfMonth(year, month);
-    const daysInMonth = getUtcDaysInMonth(year, month);
+    const daysInMonth = cells.length;
     const rowWeekKeys = calendarRowWeekKeys(year, mIdx);
     const rowLabels = weekRowLabels(year, mIdx);
-    const numRows = rowWeekKeys.length;
-    const gridTop = bodyTop + dowH;
-    const cellH = (content.bottom - gridTop) / numRows;
 
-    for (let row = 0; row < numRows; row += 1) {
+    for (let row = 0; row < rows; row += 1) {
       const ry = gridTop + row * cellH;
       // The weekly spread (Mon–Sun) holding most of this Sun–Sat row
       const weekIdx = weekIndexByDate[rowWeekKeys[row]] ?? 0;
@@ -589,7 +586,7 @@ export async function generateSampleDiaryPdf(
     rect(page, x, y, w, h, C_PAPER, C_BORDER, 0.8);
     text(page, spaced(label), x + 14, y + 22, { size: 10, bold: true });
     hline(page, x + 12, x + w - 12, y + 32, 0.75, C_BORDER);
-    for (let ly = y + 32 + 26; ly < y + h - 8; ly += 26) hline(page, x + 12, x + w - 12, ly);
+    for (const ly of ruledLineYs({ x, y, w, h }, BOX_LINES)) hline(page, x + 12, x + w - 12, ly);
   };
   trackerPages.forEach((page, mIdx) => {
     const month = mIdx + 1;
@@ -665,8 +662,7 @@ export async function generateSampleDiaryPdf(
         });
       }
       hline(page, x + 12, x + cardW - 12, y + 36, 0.75, C_BORDER);
-      const pitch = 27;
-      for (let ly = y + 36 + pitch; ly < y + cardH - 8; ly += pitch) hline(page, x + 12, x + cardW - 12, ly);
+      for (const ly of ruledLineYs({ x, y, w: cardW, h: cardH }, DAY_CARD_LINES)) hline(page, x + 12, x + cardW - 12, ly);
     }
   });
 
@@ -677,7 +673,7 @@ export async function generateSampleDiaryPdf(
     rect(page, x, y, w, h, C_SOFT, C_BORDER, 0.8);
     text(page, spaced(label), x + 14, y + 22, { size: 10, bold: true });
     hline(page, x + 12, x + w - 12, y + 32, 0.75, C_BORDER);
-    for (let ly = y + 32 + 26; ly < y + h - 8; ly += 26) {
+    for (const ly of ruledLineYs({ x, y, w, h }, BOX_LINES)) {
       rect(page, x + 14, ly - 10.5, 9, 9, C_PAPER, C_MUTED, 0.85);
       hline(page, x + 29, x + w - 14, ly, 0.55, C_BORDER);
     }

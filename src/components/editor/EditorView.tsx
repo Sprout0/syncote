@@ -1173,6 +1173,7 @@ export function EditorView({ notebook }: EditorViewProps) {
                 <PageCanvas
                   key={pg.pageId}
                   pageRef={pg}
+                  diaryTemplate={notebook.diaryTemplate}
                   pdfDoc={docFor(pg)}
                   cssWidth={cssWidth}
                   cssHeight={cssHeight}

@@ -161,6 +161,37 @@ export function dailyRects(f: DiaryFrame) {
   };
 }
 
+/** Month calendar: week strip on the left, Sun–Sat columns; `cells` are the days of the month */
+export function monthGridRects(f: DiaryFrame, year: number, month0: number) {
+  const stripW = 40;
+  const dowH = 22;
+  const calX = f.content.x + stripW;
+  const gridTop = f.bodyTop + dowH;
+  const firstDow = new Date(Date.UTC(year, month0, 1)).getUTCDay();
+  const days = new Date(Date.UTC(year, month0 + 1, 0)).getUTCDate();
+  const rows = Math.ceil((firstDow + days) / 7);
+  const cellW = (f.content.w - stripW) / 7;
+  const cellH = (f.content.bottom - gridTop) / rows;
+  const cells = Array.from({ length: days }, (_, i): Rect & { dateKey: string } => ({
+    dateKey: formatUtcDateKey(Date.UTC(year, month0, i + 1)),
+    x: calX + ((firstDow + i) % 7) * cellW,
+    y: gridTop + Math.floor((firstDow + i) / 7) * cellH,
+    w: cellW,
+    h: cellH,
+  }));
+  return { stripW, dowH, calX, gridTop, firstDow, rows, cellW, cellH, cells };
+}
+
+/** Writing lines of a card: the first one `pitch` below the rule under its title */
+export const DAY_CARD_LINES = { head: 36, pitch: 27 };
+export const BOX_LINES = { head: 32, pitch: 26 };
+
+export function ruledLineYs(box: Rect, { head, pitch }: { head: number; pitch: number }): number[] {
+  const out: number[] = [];
+  for (let y = box.y + head + pitch; y < box.y + box.h - 8; y += pitch) out.push(y);
+  return out;
+}
+
 // ---------------------------------------------------------------------------
 // Page numbers (1-based) and blocks
 
@@ -204,6 +235,55 @@ export function sampleDiaryTrackerBlocks(
     );
   }
   return out;
+}
+
+/** Where calendar events of a date are written (normalized box); `fontSize` in PDF points */
+export interface DiaryEventSlot extends Rect {
+  dateKey: string;
+  maxLines: number;
+  fontSize: number;
+}
+
+/** Places for calendar events on a page of the diary; none on pages without dates */
+export function diaryEventSlots(t: DiaryTemplate, pdfPageNumber: number): DiaryEventSlot[] {
+  if (t.kind !== 'sample-diary') return [];
+  const f = diaryFrame(t.orientation);
+  const n = sampleDiaryPageNumbers(t.layout, t.year);
+  const slot = (dateKey: string, r: Rect, maxLines: number, fontSize: number): DiaryEventSlot => ({
+    dateKey,
+    x: r.x / f.W,
+    y: r.y / f.H,
+    w: r.w / f.W,
+    h: r.h / f.H,
+    maxLines,
+    fontSize,
+  });
+  /** On the last ruled lines of a card, one event per line */
+  const onLines = (dateKey: string, box: Rect, lines: typeof BOX_LINES, maxLines: number, inset: number) => {
+    const h = maxLines * lines.pitch;
+    const bottom = ruledLineYs(box, lines).at(-1)!;
+    return slot(dateKey, { x: box.x + inset, y: bottom - h, w: box.w - inset - 14, h }, maxLines, 10.5);
+  };
+
+  const month0 = (pdfPageNumber - n.calendar(0)) / 2;
+  if (Number.isInteger(month0) && month0 >= 0 && month0 < 12) {
+    return monthGridRects(f, t.year, month0).cells.map((c) =>
+      slot(c.dateKey, { x: c.x + 5, y: c.y + c.h - 30, w: c.w - 10, h: 26 }, 2, 9),
+    );
+  }
+  const i = pdfPageNumber - n.body(0);
+  if (i < 0 || pdfPageNumber >= n.memo(0)) return [];
+  if (t.layout === 'daily') return [onLines(buildDays(t.year)[i], dailyRects(f).todo, BOX_LINES, 4, 30)];
+  const { cardW, cardH, slot: card } = weeklyRects(f);
+  return Array.from({ length: 7 }, (_, d) =>
+    onLines(
+      formatUtcDateKey(buildWeeks(t.year)[i] + d * DAY_MS),
+      { ...card(d + 1), w: cardW, h: cardH },
+      DAY_CARD_LINES,
+      3,
+      14,
+    ),
+  );
 }
 
 const blocksCache = new Map<string, Map<number, SampleDiaryTrackerBlock[]>>();

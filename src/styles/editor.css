@@ -355,6 +355,45 @@
   background: transparent;
 }
 
+/* Calendar events on the default diary: part of the paper, under pictures and handwriting */
+.diary-events-layer {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  pointer-events: none;
+}
+.page-frame.is-night-inverted .diary-events-layer {
+  filter: invert(0.92) hue-rotate(180deg);
+}
+.diary-event-slot {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+.diary-event {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: #5a78b0;
+}
+.diary-event::before {
+  content: '';
+  display: inline-block;
+  width: 0.28em;
+  height: 0.85em;
+  margin-right: 0.4em;
+  border-radius: 1px;
+  background: #9db4dc;
+  vertical-align: -0.08em;
+}
+.diary-event.is-more {
+  color: #8a93a5;
+}
+.diary-event.is-more::before {
+  visibility: hidden;
+}
+
 .page-layer-active {
   touch-action: none;
   cursor: crosshair;
@@ -1355,6 +1394,30 @@
   background: var(--bg-surface-elevated);
   border: 1px solid var(--border-subtle);
   color: var(--text-secondary);
+}
+
+.cal-diary-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.cal-diary-toggle small {
+  display: block;
+  margin-top: 1px;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-muted);
+}
+.cal-diary-toggle input {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
 }
 
 .cal-nav-bar {

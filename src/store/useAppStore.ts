@@ -376,6 +376,7 @@ export interface AppState {
   setStraightLineHighlighter: (val: boolean) => void;
   setShapeSnapEnabled: (val: boolean) => void;
   setScribbleEraseEnabled: (val: boolean) => void;
+  setShowDiaryEvents: (val: boolean) => void;
   setSPenButtonAction: (action: SPenButtonAction) => void;
   setImageQualityPreset: (preset: ImageQualityPreset) => void;
   recompressExistingImages: (
@@ -2265,6 +2266,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
   setScribbleEraseEnabled: (scribbleEraseEnabled) => {
     updateSettingsAndPersist(get, set, (prev) => ({ ...prev, scribbleEraseEnabled }));
+  },
+  setShowDiaryEvents: (showDiaryEvents) => {
+    updateSettingsAndPersist(get, set, (prev) => ({ ...prev, showDiaryEvents }));
   },
 
   setSPenButtonAction: (sPenButtonAction) => {

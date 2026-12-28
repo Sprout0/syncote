@@ -167,6 +167,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   straightLineHighlighter: true,
   shapeSnapEnabled: true,
   scribbleEraseEnabled: true,
+  showDiaryEvents: false,
   sPenButtonAction: 'off',
   zoomWindowScale: 2.2,
   tapeColor: '#f59e0b',
