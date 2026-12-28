@@ -24,6 +24,13 @@ export default defineConfig({
         orientation: 'any',
         start_url: base,
         scope: base,
+        shortcuts: [
+          {
+            name: '빠른 메모',
+            url: `${base}?quick-memo`,
+            icons: [{ src: 'pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
+          },
+        ],
         icons: [
           {
             src: 'pwa-192x192.png',

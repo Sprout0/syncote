@@ -144,6 +144,8 @@ interface PageCanvasProps {
   onRequestImagePicker: () => void;
   onSetLassoSelection: (sel: LassoSelection | null) => void;
   onSetClipboard: (payload: ClipboardPayload) => void;
+  recentColors?: string[];
+  onPickCustomColor?: (hex: string) => void;
   onSaveVectorSticker: (item: StickerItem) => void;
   onMoveZoomBox: (box: ZoomBox) => void;
   onShowToast: (msg: string) => void;
@@ -213,6 +215,8 @@ export function PageCanvas({
   onRequestImagePicker,
   onSetLassoSelection,
   onSetClipboard,
+  recentColors,
+  onPickCustomColor,
   onSaveVectorSticker,
   onMoveZoomBox,
   onShowToast,
@@ -1687,6 +1691,29 @@ export function PageCanvas({
     }
   };
 
+  const copySelection = () => {
+    if (!pageSelection) return;
+    const sSet = new Set(pageSelection.strokeIds);
+    const eSet = new Set(pageSelection.elementIds);
+    onSetClipboard({
+      strokes: strokes.filter((s) => sSet.has(s.id)),
+      elements: elements.filter((el) => eSet.has(el.id)),
+    });
+  };
+
+  const deleteSelection = () => {
+    if (!pageSelection) return;
+    const sSet = new Set(pageSelection.strokeIds);
+    const eSet = new Set(pageSelection.elementIds);
+    onApplyPageSnapshot(
+      pageRef.pageId,
+      strokes.filter((s) => !sSet.has(s.id)),
+      elements.filter((el) => !eSet.has(el.id)),
+      true,
+    );
+    onSetLassoSelection(null);
+  };
+
   const handleDuplicateElement = (pId: string, el: PageElement) => {
     const cloned: PageElement = {
       ...el,
@@ -1928,14 +1955,18 @@ export function PageCanvas({
         onRecolor={(hex) => runSelectionTransform({ recolorHex: hex }, true)}
         onCopy={() => {
           if (!pageSelection) return;
-          const sSet = new Set(pageSelection.strokeIds);
-          const eSet = new Set(pageSelection.elementIds);
-          onSetClipboard({
-            strokes: strokes.filter((s) => sSet.has(s.id)),
-            elements: elements.filter((el) => eSet.has(el.id)),
-          });
+          copySelection();
           onShowToast('선택한 항목을 복사했습니다.');
         }}
+        onCut={() => {
+          if (!pageSelection) return;
+          copySelection();
+          deleteSelection();
+          onShowToast('선택한 항목을 잘라냈습니다.');
+        }}
+        onStrokeThickness={(factor) => runSelectionTransform({ strokeSizeFactor: factor }, true)}
+        recentColors={recentColors}
+        onCustomColor={onPickCustomColor}
         onCreateLink={
           onCreateLinkArea && pageSelection
             ? () => onCreateLinkArea(pageRef.pageId, pageSelection.bbox)
@@ -1976,18 +2007,7 @@ export function PageCanvas({
           onApplyPageSnapshot(pageRef.pageId, strokes, next, !lassoOpacityGestureRef.current);
           lassoOpacityGestureRef.current = true;
         }}
-        onDelete={() => {
-          if (!pageSelection) return;
-          const sSet = new Set(pageSelection.strokeIds);
-          const eSet = new Set(pageSelection.elementIds);
-          onApplyPageSnapshot(
-            pageRef.pageId,
-            strokes.filter((s) => !sSet.has(s.id)),
-            elements.filter((el) => !eSet.has(el.id)),
-            true,
-          );
-          onSetLassoSelection(null);
-        }}
+        onDelete={deleteSelection}
       />
 
       {/* Zoom Window Target Box Indicator */}

@@ -10,6 +10,8 @@ import {
   FolderPlus,
   Menu,
   Moon,
+  NotebookPen,
+  Pencil,
   Plus,
   RefreshCw,
   Search,
@@ -21,6 +23,8 @@ import {
 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore.ts';
 import { getTodayDateKey } from '../../utils/pageOps.ts';
+import { LIBRARY_SORT_LABELS, sortNotebooks } from '../../utils/librarySort.ts';
+import type { LibrarySort } from '../../types/schema.ts';
 import { NewNotebookModal } from './NewNotebookModal.tsx';
 import { SampleDiaryModal } from './SampleDiaryModal.tsx';
 import { NotebookCard } from './NotebookCard.tsx';
@@ -48,12 +52,15 @@ export function LibraryView() {
     setSelectedTag,
     setSearchQuery,
     addFolder,
+    editFolderName,
     removeFolder,
     createNewNotebook,
     importPdfFile,
     createAndOpenSampleDiary,
     openNotebook,
     openTodayDiaryPage,
+    openQuickMemo,
+    setLibrarySort,
     renameNotebook,
     moveNotebookToFolder,
     toggleNotebookFavorite,
@@ -74,6 +81,7 @@ export function LibraryView() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
   const [addingFolder, setAddingFolder] = useState(false);
+  const [renamingFolder, setRenamingFolder] = useState<{ id: string; name: string } | null>(null);
   const pdfInputRef = useRef<HTMLInputElement>(null);
 
   const activeNotebooks = useMemo(
@@ -111,7 +119,7 @@ export function LibraryView() {
         );
       });
     }
-    return activeNotebooks.filter((nb) => {
+    const shown = activeNotebooks.filter((nb) => {
       if (libraryFilter === 'favorites' && !nb.favorite) return false;
       if (selectedFolderId !== null && nb.folderId !== selectedFolderId) return false;
       if (selectedTag && !nb.tags.includes(selectedTag)) return false;
@@ -122,6 +130,7 @@ export function LibraryView() {
       }
       return true;
     });
+    return sortNotebooks(shown, settings.librarySort);
   }, [
     activeNotebooks,
     trashedNotebooks,
@@ -129,6 +138,7 @@ export function LibraryView() {
     selectedFolderId,
     selectedTag,
     searchQuery,
+    settings.librarySort,
   ]);
 
   const activeFolderTitle = useMemo(() => {
@@ -147,6 +157,12 @@ export function LibraryView() {
     await addFolder(name);
     setNewFolderName('');
     setAddingFolder(false);
+  };
+
+  const handleRenameFolder = () => {
+    if (!renamingFolder) return;
+    setRenamingFolder(null);
+    void editFolderName(renamingFolder.id, renamingFolder.name);
   };
 
   const handleLibraryDrop = (e: DragEvent<HTMLDivElement>) => {
@@ -341,6 +357,25 @@ export function LibraryView() {
           {folders.map((fld) => {
             const count = activeNotebooks.filter((n) => n.folderId === fld.id).length;
             const isActive = libraryFilter !== 'trash' && selectedFolderId === fld.id;
+            if (renamingFolder?.id === fld.id) {
+              return (
+                <input
+                  key={fld.id}
+                  className="text-input folder-rename-input"
+                  value={renamingFolder.name}
+                  aria-label="폴더 이름"
+                  autoFocus
+                  onFocus={(e) => e.target.select()}
+                  onChange={(e) => setRenamingFolder({ id: fld.id, name: e.target.value })}
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing) return; // Hangul still being typed
+                    if (e.key === 'Enter') handleRenameFolder();
+                    if (e.key === 'Escape') setRenamingFolder(null);
+                  }}
+                  onBlur={handleRenameFolder}
+                />
+              );
+            }
             return (
               <div
                 key={fld.id}
@@ -361,6 +396,16 @@ export function LibraryView() {
                     <span className="sidebar-nav-label">{fld.name}</span>
                   </span>
                   <span className="sidebar-nav-count">{count}</span>
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  style={{ width: 26, height: 26 }}
+                  onClick={() => setRenamingFolder({ id: fld.id, name: fld.name })}
+                  aria-label={`${fld.name} 폴더 이름 변경`}
+                  title="이름 변경"
+                >
+                  <Pencil size={13} />
                 </button>
                 <button
                   type="button"
@@ -470,6 +515,17 @@ export function LibraryView() {
 
             <button
               type="button"
+              id="btn-quick-memo"
+              className="btn"
+              disabled={loading}
+              onClick={() => void openQuickMemo()}
+              title="'빠른 메모' 노트에 새 페이지를 추가하고 바로 엽니다"
+            >
+              <NotebookPen size={15} /> 빠른 메모
+            </button>
+
+            <button
+              type="button"
               id="btn-new-notebook"
               className="btn btn-primary"
               disabled={loading}
@@ -555,7 +611,24 @@ export function LibraryView() {
         <section className="library-content">
           <div className="library-section-heading">
             <h2>{activeFolderTitle}</h2>
-            <span className="library-section-meta">{filteredNotebooks.length}개 항목</span>
+            <div className="library-section-tools">
+              <span className="library-section-meta">{filteredNotebooks.length}개 항목</span>
+              {libraryFilter !== 'trash' && (
+                <select
+                  id="select-library-sort"
+                  className="select-input library-sort-select"
+                  value={settings.librarySort}
+                  onChange={(e) => setLibrarySort(e.target.value as LibrarySort)}
+                  aria-label="노트 정렬"
+                >
+                  {Object.entries(LIBRARY_SORT_LABELS).map(([value, label]) => (
+                    <option key={value} value={value}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
           </div>
 
           {libraryFilter === 'trash' && (

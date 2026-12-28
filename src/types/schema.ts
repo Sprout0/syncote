@@ -87,6 +87,8 @@ export interface NotebookMeta {
   createdAt: number;
   updatedAt: number;
   changedAt?: NotebookChangedAt;
+  /** Notebook that collects the pages of 빠른 메모 */
+  isQuickMemo?: boolean;
 }
 
 /** 1 (worst) … 5 (best) */
@@ -354,7 +356,10 @@ export interface ToolbarLayoutEntry {
   onBar: boolean;
 }
 
+export type LibrarySort = 'recent' | 'title' | 'created';
+
 export interface AppSettings {
+  librarySort: LibrarySort;
   themeMode: ThemeMode;
   toolbarDock: ToolbarDock;
   palmRejection: boolean;

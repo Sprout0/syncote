@@ -431,6 +431,19 @@
   white-space: nowrap;
 }
 
+.hud-page-jump input {
+  width: 40px;
+  padding: 2px 4px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  /* 16px: iOS zooms the page into smaller fields */
+  font-size: 16px;
+  line-height: 1.2;
+  text-align: center;
+}
+
 .hud-fit-btn {
   display: inline-flex;
   align-items: center;
@@ -1040,6 +1053,38 @@
   background: var(--bg-surface);
   border: 1px solid var(--border-strong);
   box-shadow: var(--popover-shadow);
+}
+
+/* Toolbar + open panel of a lasso selection; positioned by placeSelectionBar */
+.lasso-bar-dock {
+  position: absolute;
+  z-index: 40;
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: flex-start;
+  gap: 6px;
+  width: max-content;
+}
+
+.lasso-bar-dock .element-floating-bar,
+.lasso-bar-dock .lasso-color-popover {
+  position: static;
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
+.lasso-thickness {
+  display: inline-flex;
+  align-items: center;
+}
+
+.lasso-custom-color {
+  width: 24px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
 }
 
 /* Sticker Book Drawer */

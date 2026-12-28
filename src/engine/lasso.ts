@@ -99,6 +99,8 @@ export interface SelectionTransform {
   rotateDeg?: number;
   pageAspectRatio?: number;
   recolorHex?: string;
+  /** Makes selected ink thicker or thinner in place */
+  strokeSizeFactor?: number;
 }
 
 export function transformSelectedItems(
@@ -149,7 +151,7 @@ export function transformSelectedItems(
       return { ...pt, x: mapped.x, y: mapped.y };
     });
     const avgScale = (Math.abs(scaleX) + Math.abs(scaleY)) / 2;
-    const nextSize = Math.max(1, Math.min(60, stroke.size * avgScale));
+    const nextSize = Math.max(1, Math.min(60, stroke.size * avgScale * (transform.strokeSizeFactor ?? 1)));
     const nextBBox = computeStrokeBBox(nextPts, nextSize);
     any = true;
     minX = Math.min(minX, nextBBox[0]);

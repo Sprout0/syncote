@@ -40,12 +40,23 @@ export default function App() {
     toastMessage,
     toastAction,
     initApp,
+    openQuickMemo,
     clearToast,
   } = useAppStore();
 
   useEffect(() => {
     void initApp();
   }, [initApp]);
+
+  // 빠른 메모 from the app icon's long-press menu (manifest shortcut)
+  useEffect(() => {
+    if (!initialized) return;
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has('quick-memo')) return;
+    url.searchParams.delete('quick-memo');
+    window.history.replaceState(window.history.state, '', url);
+    void openQuickMemo();
+  }, [initialized, openQuickMemo]);
 
   // Local-first data protection: ask the browser not to evict IndexedDB (notes, PDFs, images)
   useEffect(() => ensurePersistentStorage(), []);

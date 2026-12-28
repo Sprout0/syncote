@@ -45,6 +45,7 @@ const mockStore = vi.hoisted(() => {
     stickers: {},
   });
   const makeDefaultSettings = (): AppSettings => ({
+    librarySort: 'recent',
     themeMode: 'light',
     toolbarDock: 'top',
     palmRejection: true,

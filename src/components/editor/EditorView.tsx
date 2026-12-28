@@ -47,6 +47,7 @@ import { CalendarDrawer } from './CalendarDrawer.tsx';
 import { EditorToolbar } from './EditorToolbar.tsx';
 import { ImageCropModal, type ImageCropConfirmMeta } from './ImageCropModal.tsx';
 import { PageCanvas } from './PageCanvas.tsx';
+import { PageNumberJump } from './PageNumberJump.tsx';
 import { PageDrawer } from './PageDrawer.tsx';
 import { PageLinkPicker } from './PageLinkPicker.tsx';
 import { HabitManagerDialog, TrackerInsertDialog } from './TrackerDialogs.tsx';
@@ -107,6 +108,7 @@ export function EditorView({ notebook }: EditorViewProps) {
     setEditingTextId,
     setLassoSelection,
     setClipboard,
+    pushRecentColor,
     pasteClipboardToPage,
     setPendingCropFile,
     setRecropTarget,
@@ -567,7 +569,7 @@ export function EditorView({ notebook }: EditorViewProps) {
     [notebook.pages, jumpToPageByIndex],
   );
 
-  // Keyboard shortcuts: Ctrl+Z/Y, Ctrl+C/V, Delete selection, Arrow Left/Right
+  // Keyboard shortcuts: Ctrl+Z/Y, Ctrl+C/X/V, Delete selection, Arrow Left/Right
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -596,7 +598,8 @@ export function EditorView({ notebook }: EditorViewProps) {
         return;
       }
 
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'c' && lassoSelection) {
+      const isCut = e.key.toLowerCase() === 'x';
+      if ((e.metaKey || e.ctrlKey) && (isCut || e.key.toLowerCase() === 'c') && lassoSelection) {
         e.preventDefault();
         const pgData = pagesData[lassoSelection.pageId];
         if (!pgData) return;
@@ -610,7 +613,16 @@ export function EditorView({ notebook }: EditorViewProps) {
         if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
           navigator.clipboard.writeText('').catch(() => {});
         }
-        showToast('선택한 항목을 복사했습니다.');
+        if (isCut) {
+          applyPageSnapshot(
+            lassoSelection.pageId,
+            pgData.strokes.filter((s) => !sSet.has(s.id)),
+            (pgData.elements ?? []).filter((el) => !eSet.has(el.id)),
+            true,
+          );
+          setLassoSelection(null);
+        }
+        showToast(isCut ? '선택한 항목을 잘라냈습니다.' : '선택한 항목을 복사했습니다.');
         return;
       }
 
@@ -1236,6 +1248,8 @@ export function EditorView({ notebook }: EditorViewProps) {
                   onRequestImagePicker={() => imageInputRef.current?.click()}
                   onSetLassoSelection={setLassoSelection}
                   onSetClipboard={setClipboard}
+                  recentColors={settings.recentColors}
+                  onPickCustomColor={pushRecentColor}
                   onSaveVectorSticker={(st) => void addCustomSticker(st)}
                   onMoveZoomBox={setZoomBox}
                   onShowToast={showToast}
@@ -1263,9 +1277,11 @@ export function EditorView({ notebook }: EditorViewProps) {
             <ChevronLeft size={16} />
           </button>
 
-          <span className="hud-page-label" id="hud-page-indicator">
-            {currentIndex + 1} / {notebook.pages.length}
-          </span>
+          <PageNumberJump
+            current={currentIndex + 1}
+            total={notebook.pages.length}
+            onJump={(n) => jumpToPageByIndex(n - 1, currentPage?.pageId)}
+          />
 
           <button
             type="button"
