@@ -10,18 +10,18 @@ import {
   type SearchHit,
 } from '../../engine/pageSearch.ts';
 import { useAppStore } from '../../store/useAppStore.ts';
-import type { NotebookMeta } from '../../types/schema.ts';
+import type { NotebookMeta, PageRef } from '../../types/schema.ts';
 
 interface PageSearchPanelProps {
   notebook: NotebookMeta;
-  pdfDoc: PDFDocumentProxy | null;
+  docFor: (page: PageRef) => PDFDocumentProxy | null;
   onJumpToPageId: (pageId: string) => void;
 }
 
 const SEARCH_DEBOUNCE_MS = 250;
 
 /** Drawer tab: find words in the PDF text layer and in text/checklist boxes */
-export function PageSearchPanel({ notebook, pdfDoc, onJumpToPageId }: PageSearchPanelProps) {
+export function PageSearchPanel({ notebook, docFor, onJumpToPageId }: PageSearchPanelProps) {
   const pagesData = useAppStore((s) => s.pagesData);
   const setSearchHighlight = useAppStore((s) => s.setSearchHighlight);
   const [query, setQuery] = useState('');
@@ -56,21 +56,20 @@ export function PageSearchPanel({ notebook, pdfDoc, onJumpToPageId }: PageSearch
         };
         setSearchedQuery(q);
         publish();
-        const pdfPages = pdfDoc
-          ? notebook.pages
-              .map((page, pageIndex) => ({ page, pageIndex }))
-              .filter(({ page }) => page.sourceType === 'pdf' && page.pdfPageNumber)
-          : [];
-        if (!pdfDoc || pdfPages.length === 0) {
+        const pdfPages = notebook.pages.flatMap((page, pageIndex) => {
+          const doc = docFor(page);
+          return doc && page.pdfPageNumber ? [{ page, pageIndex, doc }] : [];
+        });
+        if (pdfPages.length === 0) {
           setProgress(null);
           return;
         }
         setProgress({ done: 0, total: pdfPages.length });
         for (let i = 0; i < pdfPages.length; i += 1) {
           if (cancelled) return;
-          const { page, pageIndex } = pdfPages[i];
+          const { page, pageIndex, doc } = pdfPages[i];
           try {
-            const index = await getPdfPageTextIndex(pdfDoc, page.pdfPageNumber!, page.rotation);
+            const index = await getPdfPageTextIndex(doc, page.pdfPageNumber!, page.rotation);
             if (cancelled) return;
             pdfHits = pdfHits.concat(searchPdfPageIndex(index, page, pageIndex, q));
           } catch {
@@ -93,7 +92,7 @@ export function PageSearchPanel({ notebook, pdfDoc, onJumpToPageId }: PageSearch
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [query, notebook.pages, pagesData, pdfDoc]);
+  }, [query, notebook.pages, pagesData, docFor]);
 
   const openHit = (hit: SearchHit) => {
     onJumpToPageId(hit.pageId);

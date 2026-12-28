@@ -95,6 +95,8 @@ function recordingContext(): CanvasRenderingContext2D & { __log: string[] } {
   }) as unknown as CanvasRenderingContext2D & { __log: string[] };
 }
 
+const noDoc = () => null;
+
 describe('thumbnail rendering', () => {
   it('paints below-ink elements, then ink, then above-ink elements; skips link areas', async () => {
     const ctx = recordingContext();
@@ -186,7 +188,7 @@ describe('page preview grid', () => {
       root.render(
         <PageThumbnailGrid
           notebook={notebook}
-          pdfDoc={null}
+          docFor={noDoc}
           pagesData={{}}
           currentPageId="p1"
           onJumpToPageId={onJump}

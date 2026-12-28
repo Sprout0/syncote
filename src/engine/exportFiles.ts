@@ -1,6 +1,8 @@
 import type { NotebookMeta, PageData } from '../types/schema.ts';
 import { exportFileName } from '../utils/pageRange.ts';
+import { collectNotebookAssetIds } from '../db/pageAssets.ts';
 import { exportNotebookToPdf } from './pdfExport.ts';
+import { getPdfPieceBlob } from './pdfPieces.ts';
 import { loadPdfDocument, releasePdfDocument, renderPdfPageToCanvas } from './pdfLoader.ts';
 
 export type ExportFormat = 'pdf' | 'image';
@@ -20,11 +22,17 @@ export async function buildExportFiles(
 ): Promise<File[]> {
   const total = notebook.pages.length;
   const refs = pageNumbers.map((n) => notebook.pages[n - 1]);
+  const pieces = new Map<string, ArrayBuffer>();
+  for (const id of collectNotebookAssetIds({ pages: refs })) {
+    const piece = await getPdfPieceBlob(id);
+    if (piece) pieces.set(id, await piece.arrayBuffer());
+  }
   const bytes = await exportNotebookToPdf(
     notebook,
     sourcePdf ? await sourcePdf.arrayBuffer() : null,
     pagesById,
     refs.map((p) => p.pageId),
+    pieces,
   );
   const pdf = new File([bytes as Uint8Array<ArrayBuffer>], exportFileName(notebook.title, pageNumbers, total, 'pdf'), {
     type: 'application/pdf',

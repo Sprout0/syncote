@@ -58,6 +58,8 @@ const data = (pageId: string, elements: TextElement[]): PageData => ({
   elements,
 });
 
+const noDoc = () => null;
+
 describe('search matching', () => {
   it('ignores case and whitespace and maps back to the original text', () => {
     expect(findMatchRanges('Hello World', 'world')).toEqual([[6, 11]]);
@@ -190,7 +192,7 @@ describe('search panel', () => {
     const jumps: string[] = [];
     act(() =>
       root.render(
-        <PageSearchPanel notebook={notebook} pdfDoc={null} onJumpToPageId={(id) => jumps.push(id)} />,
+        <PageSearchPanel notebook={notebook} docFor={noDoc} onJumpToPageId={(id) => jumps.push(id)} />,
       ),
     );
     const input = container.querySelector<HTMLInputElement>('#input-page-search')!;

@@ -19,6 +19,12 @@ const documentCache = new Map<string, PDFDocumentProxy>();
 const loadingCache = new Map<string, Promise<PDFDocumentProxy>>();
 const activeRenderTasks = new WeakMap<HTMLCanvasElement, RenderTask>();
 
+/** One worker for all PDF pieces: a notebook can have many of them, each only a few pages */
+let pieceWorker: pdfjsLib.PDFWorker | null = null;
+
+export const pdfPieceKey = (assetId: string): string => `piece:${assetId}`;
+
+/** @param notebookId cache key: a notebook id, or `pdfPieceKey(assetId)` */
 export async function loadPdfDocument(notebookId: string, blob: Blob): Promise<PDFDocumentProxy> {
   const existing = documentCache.get(notebookId);
   if (existing) return existing;
@@ -29,9 +35,12 @@ export async function loadPdfDocument(notebookId: string, blob: Blob): Promise<P
   const taskPromise = (async () => {
     const buffer = await blob.arrayBuffer();
     const data = new Uint8Array(buffer);
+    const isPiece = notebookId.startsWith(pdfPieceKey(''));
+    if (isPiece) pieceWorker ??= new pdfjsLib.PDFWorker();
     const loadingTask = pdfjsLib.getDocument({
       data,
       useSystemFonts: true,
+      ...(isPiece && pieceWorker ? { worker: pieceWorker } : {}),
     });
     const doc = await loadingTask.promise;
     documentCache.set(notebookId, doc);

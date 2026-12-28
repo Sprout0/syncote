@@ -1,14 +1,20 @@
 // @vitest-environment node
 // (Node's Blob is a real one that IndexedDB can store and slice; jsdom's is not)
 import 'fake-indexeddb/auto';
+import type { PDFDocumentProxy } from 'pdfjs-dist/types/src/display/api';
 import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRef } from 'pdf-lib';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createBackup, readBackup, restoreBackup } from '../db/backup.ts';
 import { blobToDataUrl, collectNotebookAssetIds, resetAssetCachesForTests } from '../db/pageAssets.ts';
 import { db, getAssetRecord, getNotebookMeta, pruneUnusedAssets } from '../db/storage.ts';
+import { autoDetectPdfDates } from '../engine/dateDetect.ts';
+import { buildExportFiles } from '../engine/exportFiles.ts';
+import { thumbnailKey } from '../engine/pageThumbnail.ts';
 import { extractPdfPages, getPdfPieceBlob, savePdfPiece } from '../engine/pdfPieces.ts';
+import { templateElementsForPage } from '../engine/sampleDiaryLayout.ts';
 import { inspectStorageBreakdown } from '../engine/storageDiagnostics.ts';
 import { SYNCOTE_SCHEMA_VERSION, type NotebookMeta, type PageRef } from '../types/schema.ts';
+import { findPdfPageIndex, getPageSummaryLabel } from '../utils/pageOps.ts';
 
 // In-memory Google Drive
 const drive = vi.hoisted(() => {
@@ -221,5 +227,62 @@ describe('PDF pieces on a second device', () => {
     await sync();
     expect((await getNotebookMeta('nb1'))!.pages).toHaveLength(2);
     expect(await getPdfPieceBlob(id)).not.toBeNull();
+  });
+});
+
+describe('notebooks with a source PDF and pieces', () => {
+  const sourceRef = (pageId: string, pdfPageNumber: number): PageRef => ({ ...pieceRef(pageId, '', pdfPageNumber), pdfAssetId: undefined });
+  const textDoc = (texts: string[]) =>
+    ({
+      getPage: async (n: number) => ({ getTextContent: async () => ({ items: [{ str: texts[n - 1] }] }) }),
+    }) as unknown as PDFDocumentProxy;
+
+  it('원본 PDF와 조각이 섞인 노트를 내보내면 각 쪽의 배경이 맞다', async () => {
+    // Two pieces and the source PDF, each with a page 1 and links of their own
+    const a = await savePdfPiece(await extractPdfPages(await makePdf([310, 320], [[1, 2]]), [1, 2]));
+    const b = await savePdfPiece(await extractPdfPages(await makePdf([410, 420], [[2, 1]]), [1, 2]));
+    const nb = {
+      ...notebook([sourceRef('s2', 2), pieceRef('a1', a, 1), pieceRef('b2', b, 2), sourceRef('s1', 1), pieceRef('a2', a, 2), pieceRef('b1', b, 1)]),
+      hasSourcePdf: true,
+    };
+    const source = new Blob([await makePdf([210, 220], [[1, 2]])]);
+    const [file] = await buildExportFiles(nb, source, new Map(), [1, 2, 3, 4, 5, 6], 'pdf');
+    const doc = await PDFDocument.load(await file.arrayBuffer());
+    expect(doc.getPages().map((p) => p.getWidth())).toEqual([220, 310, 420, 210, 320, 410]);
+    expect(await linkTargets(file)).toEqual([[], [5], [6], [1], [], []]);
+  });
+
+  it('조각 안의 링크는 같은 조각의 쪽으로만 이동한다', () => {
+    const pages = [sourceRef('s1', 1), sourceRef('s2', 2), pieceRef('a2', 'as_a', 2), pieceRef('b2', 'as_b', 2)];
+    expect(findPdfPageIndex(pages, 2, pages[2])).toBe(2);
+    expect(findPdfPageIndex(pages, 2, pages[3])).toBe(3);
+    expect(findPdfPageIndex(pages, 1, pages[3])).toBe(-1);
+    expect(findPdfPageIndex(pages, 2, pages[0])).toBe(1);
+  });
+
+  it('목차와 날짜 찾기는 조각 쪽을 원본 쪽으로 착각하지 않는다', async () => {
+    const pages = [pieceRef('a1', 'as_a', 1), sourceRef('s1', 1)];
+    // Outline entries belong to the source PDF
+    expect(findPdfPageIndex(pages, 1)).toBe(1);
+    const main = textDoc(['2027년 1월 1일']);
+    const piece = textDoc(['2027년 5월 5일']);
+    expect(await autoDetectPdfDates((p) => (p.pdfAssetId ? piece : main), pages)).toEqual({
+      '2027-01-01': 's1',
+      '2027-05-05': 'a1',
+    });
+    // A piece that is still downloading is skipped
+    expect(await autoDetectPdfDates((p) => (p.pdfAssetId ? null : main), pages)).toEqual({ '2027-01-01': 's1' });
+  });
+
+  it('기본 다이어리의 자동 트래커가 조각 쪽에 생기지 않는다', () => {
+    const template = { kind: 'sample-diary', year: 2027, orientation: 'landscape', layout: 'weekly' } as const;
+    const withBlocks = Array.from({ length: 80 }, (_, i) => i + 1).find((n) => templateElementsForPage(template, sourceRef('p', n)).length > 0)!;
+    expect(withBlocks).toBeGreaterThan(0);
+    expect(templateElementsForPage(template, pieceRef('p', 'as_a', withBlocks))).toEqual([]);
+  });
+
+  it('미리보기는 배경이 다른 조각을 구분한다', () => {
+    expect(thumbnailKey(pieceRef('p', 'as_a', 1), undefined, true)).not.toBe(thumbnailKey(pieceRef('p', 'as_b', 1), undefined, true));
+    expect(getPageSummaryLabel(pieceRef('p', 'as_a', 7), 0)).toBe('1쪽 (PDF)');
   });
 });

@@ -13,7 +13,6 @@ import type {
   NotebookMeta,
   PageData,
   PageElement,
-  PageRef,
   StickerElement,
   Stroke,
   TextElement,
@@ -545,6 +544,8 @@ export async function exportNotebookToPdf(
   pagesById: Map<string, PageData>,
   /** Only these pages; all when left out */
   pageIds?: string[],
+  /** PDF pieces that pages refer to, by asset id */
+  pieces: Map<string, ArrayBuffer> = new Map(),
 ): Promise<Uint8Array> {
   const chosen = pageIds ? new Set(pageIds) : null;
   const pageRefs = chosen ? notebook.pages.filter((p) => chosen.has(p.pageId)) : notebook.pages;
@@ -552,23 +553,30 @@ export async function exportNotebookToPdf(
   outDoc.setTitle(notebook.title);
   outDoc.setCreator('Syncote');
 
-  let srcDoc: PDFDocument | null = null;
-  if (sourcePdfBytes) {
-    srcDoc = await PDFDocument.load(sourcePdfBytes, { ignoreEncryption: true });
+  // PDF backgrounds: from the source PDF ('') and from each PDF piece
+  const backgrounds = new Map<string, PDFPage>();
+  const sources: { copies: PDFPage[]; exported: Map<number, PDFPage> }[] = [];
+  const sourceKeys = new Set(pageRefs.filter((p) => p.sourceType === 'pdf').map((p) => p.pdfAssetId ?? ''));
+  for (const key of sourceKeys) {
+    const sourceBytes = key ? pieces.get(key) : sourcePdfBytes;
+    if (!sourceBytes) continue;
+    const srcDoc = await PDFDocument.load(sourceBytes, { ignoreEncryption: true });
+    const refs = pageRefs.filter(
+      (p) =>
+        p.sourceType === 'pdf' &&
+        (p.pdfAssetId ?? '') === key &&
+        p.pdfPageNumber &&
+        p.pdfPageNumber <= srcDoc.getPageCount(),
+    );
+    const indexes = refs.map((p) => p.pdfPageNumber! - 1);
+    const copies = await copySourcePages(outDoc, srcDoc, indexes);
+    const exported = new Map<number, PDFPage>();
+    refs.forEach((ref, i) => {
+      backgrounds.set(ref.pageId, copies[i]);
+      if (!exported.has(indexes[i])) exported.set(indexes[i], copies[i]);
+    });
+    sources.push({ copies, exported });
   }
-
-  const sourceIndexOf = (ref: PageRef): number | null => {
-    if (ref.sourceType !== 'pdf' || !srcDoc || !ref.pdfPageNumber) return null;
-    const index = ref.pdfPageNumber - 1;
-    return index >= 0 && index < srcDoc.getPageCount() ? index : null;
-  };
-  const sourceIndexes = pageRefs.map(sourceIndexOf).filter((i): i is number => i !== null);
-  const sourceCopies = srcDoc ? await copySourcePages(outDoc, srcDoc, sourceIndexes) : [];
-  const exportedSource = new Map<number, PDFPage>();
-  sourceIndexes.forEach((index, i) => {
-    if (!exportedSource.has(index)) exportedSource.set(index, sourceCopies[i]);
-  });
-  let nextCopy = 0;
 
   const pdfPageById = new Map<string, PDFPage>();
   const exportedPages: Array<{
@@ -586,9 +594,8 @@ export async function exportNotebookToPdf(
       pageData?.elements ?? [],
     );
 
-    if (sourceIndexOf(pageRef) !== null) {
-      const copied = sourceCopies[nextCopy];
-      nextCopy += 1;
+    const copied = backgrounds.get(pageRef.pageId);
+    if (copied) {
       const intrinsicAngle = copied.getRotation().angle;
       const totalRot = (intrinsicAngle + pageRef.rotation) % 360;
       if (pageRef.rotation !== 0) {
@@ -673,7 +680,7 @@ export async function exportNotebookToPdf(
     exportedPages.push({ pdfPage: added, frame: templateFrame, elements: pageData?.elements ?? [] });
   }
 
-  reconnectLinks(outDoc, exportedSource, sourceCopies);
+  for (const { exported, copies } of sources) reconnectLinks(outDoc, exported, copies);
   for (const entry of exportedPages) {
     for (const el of entry.elements) {
       if (!el.linkPageId) continue;

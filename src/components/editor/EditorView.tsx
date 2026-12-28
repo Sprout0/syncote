@@ -10,7 +10,6 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import type { PDFDocumentProxy } from 'pdfjs-dist/types/src/display/api';
 import { getNotebookPdfBlob } from '../../db/storage.ts';
 import { getTouchDistance } from '../../engine/gestures.ts';
 import {
@@ -27,7 +26,7 @@ import {
   extractClipboardImageFile,
   formatBytes,
 } from '../../engine/imageOptimize.ts';
-import { extractPdfOutline, loadPdfDocument } from '../../engine/pdfLoader.ts';
+import { extractPdfOutline } from '../../engine/pdfLoader.ts';
 import { useAppStore } from '../../store/useAppStore.ts';
 import type {
   ImageElement,
@@ -39,6 +38,7 @@ import type {
 } from '../../types/schema.ts';
 import {
   createId,
+  findPdfPageIndex,
   getEffectivePageDimensionsPt,
   sanitizeExternalUrl,
 } from '../../utils/pageOps.ts';
@@ -56,6 +56,7 @@ import { HabitManagerDialog, TrackerInsertDialog } from './TrackerDialogs.tsx';
 import { renderPageThumbnail, thumbnailKey } from '../../engine/pageThumbnail.ts';
 import { StickerDrawer } from './StickerDrawer.tsx';
 import { ZoomWindow } from './ZoomWindow.tsx';
+import { usePdfSources } from './usePdfSources.ts';
 
 interface EditorViewProps {
   notebook: NotebookMeta;
@@ -164,7 +165,7 @@ export function EditorView({ notebook }: EditorViewProps) {
   const imageInputRef = useRef<HTMLInputElement>(null);
   const preferInternalClipboardRef = useRef(false);
 
-  const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null);
+  const { mainDoc, docFor } = usePdfSources(notebook);
   const [outline, setOutline] = useState<PdfOutlineItem[]>([]);
   // Usable area of the page viewport (inside its padding), for fitting pages
   const [viewportBox, setViewportBox] = useState({ w: 920, h: 1100 });
@@ -339,24 +340,14 @@ export function EditorView({ notebook }: EditorViewProps) {
 
   useEffect(() => {
     let active = true;
-    if (!notebook.hasSourcePdf) return;
-
-    void (async () => {
-      const blob = await getNotebookPdfBlob(notebook.id);
-      if (!blob || !active) return;
-      const doc = await loadPdfDocument(notebook.id, blob);
-      if (!active) return;
-      setPdfDoc(doc);
-      const items = await extractPdfOutline(doc);
+    if (!mainDoc) return;
+    void extractPdfOutline(mainDoc).then((items) => {
       if (active) setOutline(items);
-    })().catch(() => {
-      if (active) showToast('PDF 문서를 로드하지 못했습니다.');
     });
-
     return () => {
       active = false;
     };
-  }, [notebook.id, notebook.hasSourcePdf, showToast]);
+  }, [mainDoc]);
 
   useEffect(() => {
     const el = viewportRef.current;
@@ -429,9 +420,8 @@ export function EditorView({ notebook }: EditorViewProps) {
         return;
       }
       if (link.targetPdfPageNumber) {
-        const targetIdx = notebook.pages.findIndex(
-          (p) => p.sourceType === 'pdf' && p.pdfPageNumber === link.targetPdfPageNumber,
-        );
+        const from = notebook.pages.find((p) => p.pageId === fromPageId);
+        const targetIdx = findPdfPageIndex(notebook.pages, link.targetPdfPageNumber, from);
         if (targetIdx >= 0) {
           jumpToPageByIndex(targetIdx, fromPageId);
           showToast(`${targetIdx + 1}페이지로 이동했습니다.`);
@@ -453,8 +443,9 @@ export function EditorView({ notebook }: EditorViewProps) {
   // Library cover: after the first page changes, redraw it (with handwriting) as the cover
   const coverPage = notebook.pages[0];
   const coverData = coverPage ? pagesData[coverPage.pageId] : undefined;
-  const coverReady = Boolean(coverPage) && (!notebook.hasSourcePdf || Boolean(pdfDoc));
-  const coverKey = coverReady && coverPage ? thumbnailKey(coverPage, coverData, Boolean(pdfDoc), notebook) : '';
+  const coverDoc = coverPage ? docFor(coverPage) : null;
+  const coverReady = coverPage && (coverPage.sourceType !== 'pdf' || coverDoc);
+  const coverKey = coverReady ? thumbnailKey(coverPage, coverData, Boolean(coverDoc), notebook) : '';
   const coverBaseKeyRef = useRef<string | null>(null);
   const coverPendingRef = useRef<(() => void) | null>(null);
   useEffect(() => {
@@ -468,7 +459,7 @@ export function EditorView({ notebook }: EditorViewProps) {
     const run = () => {
       coverPendingRef.current = null;
       coverBaseKeyRef.current = coverKey;
-      void renderPageThumbnail(coverPage, coverData, pdfDoc, 320, notebook)
+      void renderPageThumbnail(coverPage, coverData, coverDoc, 320, notebook)
         // The cover is only a preview: a failed save must not surface as an error
         .then((url) => (url ? useAppStore.getState().setNotebookThumbnail(notebookId, url) : undefined))
         .catch(() => undefined);
@@ -476,7 +467,7 @@ export function EditorView({ notebook }: EditorViewProps) {
     coverPendingRef.current = run;
     const timer = window.setTimeout(run, 2500);
     return () => window.clearTimeout(timer);
-  }, [coverKey, coverPage, coverData, pdfDoc, notebook]);
+  }, [coverKey, coverPage, coverData, coverDoc, notebook]);
   // Leaving the notebook before the delay: still update the cover
   useEffect(() => () => coverPendingRef.current?.(), []);
 
@@ -564,9 +555,7 @@ export function EditorView({ notebook }: EditorViewProps) {
 
   const handleJumpToPdfPageNumber = useCallback(
     (pdfPageNumber: number) => {
-      const idx = notebook.pages.findIndex(
-        (p) => p.sourceType === 'pdf' && p.pdfPageNumber === pdfPageNumber,
-      );
+      const idx = findPdfPageIndex(notebook.pages, pdfPageNumber);
       if (idx >= 0) jumpToPageByIndex(idx);
     },
     [notebook.pages, jumpToPageByIndex],
@@ -1183,7 +1172,7 @@ export function EditorView({ notebook }: EditorViewProps) {
                 <PageCanvas
                   key={pg.pageId}
                   pageRef={pg}
-                  pdfDoc={pdfDoc}
+                  pdfDoc={docFor(pg)}
                   cssWidth={cssWidth}
                   cssHeight={cssHeight}
                   zoom={zoom}
@@ -1393,7 +1382,7 @@ export function EditorView({ notebook }: EditorViewProps) {
         {zoomWindowOpen && currentPage && (
           <ZoomWindow
             pageRef={currentPage}
-            pdfDoc={pdfDoc}
+            pdfDoc={docFor(currentPage)}
             strokes={pagesData[currentPage.pageId]?.strokes ?? []}
           />
         )}
@@ -1423,7 +1412,7 @@ export function EditorView({ notebook }: EditorViewProps) {
         {pageDrawerOpen && (
           <PageDrawer
             notebook={notebook}
-            pdfDoc={pdfDoc}
+            docFor={docFor}
             outline={outline}
             onJumpToPageId={handleJumpToPageId}
             onJumpToPdfPageNumber={handleJumpToPdfPageNumber}
