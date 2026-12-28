@@ -133,6 +133,7 @@ import {
   createTemplatePageRef,
   type PagePosition,
 } from '../utils/pageOps.ts';
+import { nextCoverColor } from '../utils/coverColor.ts';
 
 export type LibraryFilter = 'all' | 'favorites' | 'trash';
 
@@ -644,7 +645,12 @@ async function openQuickMemoPage(): Promise<void> {
       pageId = added.pageId;
     }
   } else {
-    memo = await createTemplateNotebook({ title: '빠른 메모', template: 'lined', isQuickMemo: true });
+    memo = await createTemplateNotebook({
+      title: '빠른 메모',
+      template: 'lined',
+      coverColor: nextCoverColor(get().notebooks),
+      isQuickMemo: true,
+    });
     pageId = memo.pages[0].pageId;
     const created = memo;
     set((s) => ({ notebooks: [created, ...s.notebooks] }));
@@ -1302,6 +1308,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         blob: file,
         folderId,
         tags,
+        coverColor: nextCoverColor(get().notebooks),
         markPrimaryIfNone: false,
       });
       set((s) => ({ notebooks: [nb, ...s.notebooks], loading: false }));

@@ -1318,7 +1318,7 @@ describe('Milestone 3: conflictMerge, Drive incremental sync, Google Calendar & 
     const libEl = mountEl(createElement(LibraryView));
     const libSyncBtn = libEl.querySelector('#btn-library-sync') as HTMLButtonElement;
     expect(libSyncBtn).toBeTruthy();
-    expect(libSyncBtn.textContent).toContain('Google 동기화');
+    expect(libSyncBtn.getAttribute('aria-label')).toBe('동기화 상태: 연결 안 됨');
     act(() => {
       libSyncBtn.click();
     });

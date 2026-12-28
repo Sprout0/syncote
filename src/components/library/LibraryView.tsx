@@ -1,14 +1,13 @@
 import { Suspense, lazy, useMemo, useRef, useState, type DragEvent } from 'react';
 import {
-  AlertCircle,
   BookOpen,
   Calendar,
+  ChevronRight,
   Cloud,
   CloudOff,
   FileUp,
   FolderPlus,
   Menu,
-  Moon,
   NotebookPen,
   Pencil,
   Plus,
@@ -17,13 +16,15 @@ import {
   Settings,
   Sparkles,
   Star,
-  Sun,
   Trash2,
 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore.ts';
 import { getTodayDateKey } from '../../utils/pageOps.ts';
 import { LIBRARY_SORT_LABELS, sortNotebooks } from '../../utils/librarySort.ts';
 import type { LibrarySort } from '../../types/schema.ts';
+import { nextCoverColor } from '../../utils/coverColor.ts';
+import { PHONE_QUERY, useMediaQuery } from '../../utils/useMediaQuery.ts';
+import { CreateMenu } from './CreateMenu.tsx';
 import { NewNotebookModal } from './NewNotebookModal.tsx';
 import { SampleDiaryModal } from './SampleDiaryModal.tsx';
 import { NotebookCard } from './NotebookCard.tsx';
@@ -73,7 +74,6 @@ export function LibraryView() {
     restoreNotebook,
     permanentlyDeleteNotebook,
     emptyTrash,
-    setThemeMode,
     setSettingsOpen,
     syncNow,
   } = useAppStore();
@@ -85,6 +85,7 @@ export function LibraryView() {
   const [newFolderName, setNewFolderName] = useState('');
   const [addingFolder, setAddingFolder] = useState(false);
   const [renamingFolder, setRenamingFolder] = useState<{ id: string; name: string } | null>(null);
+  const isPhone = useMediaQuery(PHONE_QUERY);
   const pdfInputRef = useRef<HTMLInputElement>(null);
 
   const activeNotebooks = useMemo(
@@ -151,7 +152,7 @@ export function LibraryView() {
     if (selectedFolderId) {
       return folders.find((f) => f.id === selectedFolderId)?.name ?? '폴더';
     }
-    return '전체 노트북';
+    return '전체 노트';
   }, [selectedTag, libraryFilter, selectedFolderId, folders]);
 
   const handleCreateFolder = async () => {
@@ -176,12 +177,27 @@ export function LibraryView() {
     }
   };
 
-  const todayDisplay = getTodayDateKey();
-  const isDark =
-    settings.themeMode === 'dark' ||
-    (settings.themeMode === 'system' &&
-      typeof window !== 'undefined' &&
-      window.matchMedia?.('(prefers-color-scheme: dark)').matches);
+  const [todayYear, todayMonth, todayDay] = getTodayDateKey().split('-').map(Number);
+  const todayText = `${todayMonth}월 ${todayDay}일`;
+  const weekday = new Date(todayYear, todayMonth - 1, todayDay).toLocaleDateString('ko-KR', {
+    weekday: 'long',
+  });
+  const openToday = () => {
+    setSidebarOpen(false);
+    void openTodayDiaryPage();
+  };
+
+  const [syncLabel, syncTone] = !googleConnected
+    ? ['연결 안 됨', 'is-warn']
+    : syncStatus === 'syncing'
+      ? ['동기화 중', '']
+      : syncStatus === 'offline'
+        ? ['오프라인', 'is-off']
+        : googleSessionExpired || syncStatus === 'error'
+          ? ['다시 연결 필요', 'is-error']
+          : pendingSyncCount > 0
+            ? [`올릴 변경 ${pendingSyncCount}건`, 'is-pending']
+            : ['동기화됨', 'is-ok'];
 
   return (
     <div
@@ -213,48 +229,34 @@ export function LibraryView() {
           </button>
         </div>
 
-        {/* Today's Diary One-Tap Card */}
-        <div className="today-diary-card">
-          <div className="today-diary-card-header">
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
-              <Calendar size={14} /> 오늘의 다이어리
+        {primaryDiary ? (
+          <button type="button" id="btn-today-diary" className="today-btn" onClick={openToday}>
+            <Calendar size={20} />
+            <span>
+              <strong>오늘 페이지 열기</strong>
+              <span>
+                {todayText} {weekday}
+              </span>
             </span>
-            <span>{todayDisplay}</span>
-          </div>
-
-          {primaryDiary ? (
-            <>
-              <div className="today-diary-card-title">{primaryDiary.title}</div>
-              <button
-                type="button"
-                id="btn-today-diary"
-                className="btn btn-primary"
-                onClick={() => {
-                  setSidebarOpen(false);
-                  void openTodayDiaryPage();
-                }}
-              >
-                오늘 페이지 바로 열기
-              </button>
-            </>
-          ) : (
-            <>
-              <div style={{ fontSize: '12.5px', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
-                대표 다이어리를 지정하면 오늘 날짜 페이지로 바로 진입할 수 있습니다.
-              </div>
-              <button
-                type="button"
-                className="btn"
-                onClick={() => {
-                  setSidebarOpen(false);
-                  setSampleDiaryOpen(true);
-                }}
-              >
-                <Sparkles size={14} /> 2027 기본 다이어리로 시작
-              </button>
-            </>
-          )}
-        </div>
+          </button>
+        ) : (
+          <button
+            type="button"
+            id="btn-start-diary"
+            className="today-btn is-soft"
+            disabled={loading}
+            onClick={() => {
+              setSidebarOpen(false);
+              setSampleDiaryOpen(true);
+            }}
+          >
+            <Sparkles size={20} />
+            <span>
+              <strong>2027 기본 다이어리로 시작</strong>
+              <span>오늘 페이지를 한 번에 열 수 있어요</span>
+            </span>
+          </button>
+        )}
 
         {/* Core Filters */}
         <nav className="sidebar-section" aria-label="기본 보기">
@@ -273,7 +275,7 @@ export function LibraryView() {
             }}
           >
             <span className="sidebar-nav-left">
-              <BookOpen size={15} />
+              <BookOpen size={18} />
               <span className="sidebar-nav-label">전체 노트</span>
             </span>
             <span className="sidebar-nav-count">{activeNotebooks.length}</span>
@@ -290,7 +292,7 @@ export function LibraryView() {
             }}
           >
             <span className="sidebar-nav-left">
-              <Star size={15} />
+              <Star size={18} />
               <span className="sidebar-nav-label">즐겨찾기</span>
             </span>
             <span className="sidebar-nav-count">
@@ -310,7 +312,7 @@ export function LibraryView() {
             }}
           >
             <span className="sidebar-nav-left">
-              <Trash2 size={15} />
+              <Trash2 size={18} />
               <span className="sidebar-nav-label">휴지통</span>
             </span>
             <span className="sidebar-nav-count">{trashedNotebooks.length}</span>
@@ -324,12 +326,11 @@ export function LibraryView() {
             <button
               type="button"
               className="icon-btn"
-              style={{ width: 24, height: 24 }}
               onClick={() => setAddingFolder((v) => !v)}
               aria-label="새 폴더 추가"
               title="새 폴더"
             >
-              <FolderPlus size={14} />
+              <FolderPlus size={18} />
             </button>
           </div>
 
@@ -425,18 +426,16 @@ export function LibraryView() {
                 </button>
                 <button
                   type="button"
-                  className="icon-btn"
-                  style={{ width: 26, height: 26 }}
+                  className="icon-btn folder-tool-btn"
                   onClick={() => setRenamingFolder({ id: fld.id, name: fld.name })}
                   aria-label={`${fld.name} 폴더 이름·색 변경`}
                   title="이름·색 변경"
                 >
-                  <Pencil size={13} />
+                  <Pencil size={15} />
                 </button>
                 <button
                   type="button"
-                  className="icon-btn"
-                  style={{ width: 26, height: 26 }}
+                  className="icon-btn folder-tool-btn"
                   onClick={() => {
                     if (window.confirm(`"${fld.name}" 폴더를 삭제할까요?`)) {
                       void removeFolder(fld.id);
@@ -445,7 +444,7 @@ export function LibraryView() {
                   aria-label={`${fld.name} 폴더 삭제`}
                   title="폴더 삭제"
                 >
-                  <Trash2 size={13} />
+                  <Trash2 size={15} />
                 </button>
               </div>
             );
@@ -481,180 +480,136 @@ export function LibraryView() {
 
       <main className="library-main">
         <header className="library-topbar">
-          <div className="library-search-wrap">
-            <button
-              type="button"
-              className="icon-btn mobile-menu-btn"
-              onClick={() => setSidebarOpen(true)}
-              aria-label="사이드바 열기"
-            >
-              <Menu size={18} />
-            </button>
+          <button
+            type="button"
+            className="icon-btn bar-btn mobile-menu-btn"
+            onClick={() => setSidebarOpen(true)}
+            aria-label="사이드바 열기"
+          >
+            <Menu size={20} />
+          </button>
 
-            <div className="library-search-box">
-              <Search size={15} className="library-search-icon" />
-              <input
-                id="input-library-search"
-                className="library-search-input"
-                type="search"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="노트 제목 또는 태그 검색..."
-              />
-            </div>
+          <div className="library-search-box">
+            <Search size={18} className="library-search-icon" />
+            <input
+              id="input-library-search"
+              className="library-search-input"
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder={isPhone ? '노트 검색' : '노트 제목 또는 태그 검색'}
+              aria-label="노트 제목 또는 태그 검색"
+            />
           </div>
 
-          <div className="library-actions">
-            <input
-              ref={pdfInputRef}
-              type="file"
-              accept="application/pdf,.pdf"
-              className="sr-only"
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (file) {
-                  void importPdfFile(file, selectedFolderId);
-                  e.target.value = '';
-                }
-              }}
-            />
+          <input
+            ref={pdfInputRef}
+            type="file"
+            accept="application/pdf,.pdf"
+            className="sr-only"
+            aria-label="PDF 파일 선택"
+            tabIndex={-1}
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) {
+                void importPdfFile(file, selectedFolderId);
+                e.target.value = '';
+              }
+            }}
+          />
 
-            <button
-              type="button"
-              id="btn-sample-diary"
-              className="btn"
-              disabled={loading}
-              onClick={() => setSampleDiaryOpen(true)}
-            >
-              <Sparkles size={15} /> 2027 기본 다이어리
-            </button>
-
-            <button
-              type="button"
-              id="btn-import-pdf"
-              className="btn"
-              disabled={loading}
-              onClick={() => pdfInputRef.current?.click()}
-            >
-              <FileUp size={15} /> PDF 불러오기
-            </button>
-
+          {!isPhone && (
             <button
               type="button"
               id="btn-quick-memo"
-              className="btn"
+              className="icon-btn bar-btn"
               disabled={loading}
               onClick={() => void openQuickMemo()}
-              title="'빠른 메모' 노트에 새 페이지를 추가하고 바로 엽니다"
+              aria-label="빠른 메모"
+              title="빠른 메모 ('빠른 메모' 노트에 새 페이지를 추가하고 바로 엽니다)"
             >
-              <NotebookPen size={15} /> 빠른 메모
+              <NotebookPen size={20} />
             </button>
+          )}
 
-            <button
-              type="button"
-              id="btn-new-notebook"
-              className="btn btn-primary"
-              disabled={loading}
-              onClick={() => setNewModalOpen(true)}
-            >
-              <Plus size={15} /> 새 노트북
-            </button>
+          <button
+            type="button"
+            id="btn-library-calendar"
+            className="icon-btn bar-btn"
+            onClick={() => setCalendarOpen(true)}
+            aria-label="캘린더"
+            title="캘린더 (일정 · 날짜별 다이어리 페이지)"
+          >
+            <Calendar size={20} />
+          </button>
 
-            <button
-              type="button"
-              id="btn-library-calendar"
-              className="btn"
-              onClick={() => setCalendarOpen(true)}
-              title="월간 캘린더 (일정 · 날짜별 다이어리 페이지)"
-            >
-              <Calendar size={15} /> 캘린더
-            </button>
+          <button
+            type="button"
+            id="btn-library-sync"
+            className="icon-btn bar-btn library-sync-btn"
+            disabled={syncStatus === 'syncing'}
+            onClick={() => {
+              if (googleConnected && !googleSessionExpired) {
+                void syncNow();
+              } else {
+                setSettingsOpen(true);
+              }
+            }}
+            aria-label={`동기화 상태: ${syncLabel}`}
+            title={`Google 동기화 · ${syncLabel}`}
+          >
+            {syncStatus === 'syncing' ? (
+              <RefreshCw size={20} className="sync-spin" />
+            ) : googleConnected && syncStatus === 'offline' ? (
+              <CloudOff size={20} />
+            ) : (
+              <Cloud size={20} />
+            )}
+            {syncTone && <span className={`sync-dot ${syncTone}`} aria-hidden="true" />}
+          </button>
 
-            <button
-              type="button"
-              id="btn-library-sync"
-              className={`btn sync-pill ${
-                syncStatus === 'syncing'
-                  ? 'is-syncing'
-                  : syncStatus === 'offline'
-                    ? 'is-offline'
-                    : googleSessionExpired || syncStatus === 'error'
-                      ? 'is-error'
-                      : googleConnected
-                        ? 'is-connected'
-                        : ''
-              }`}
-              disabled={syncStatus === 'syncing'}
-              onClick={() => {
-                if (googleConnected && !googleSessionExpired) {
-                  void syncNow();
-                } else {
-                  setSettingsOpen(true);
-                }
-              }}
-              title="Google Drive 동기화 상태 및 실행"
-            >
-              {syncStatus === 'syncing' ? (
-                <RefreshCw size={15} className="sync-spin" />
-              ) : syncStatus === 'offline' ? (
-                <CloudOff size={15} />
-              ) : googleSessionExpired || syncStatus === 'error' ? (
-                <AlertCircle size={15} />
-              ) : (
-                <Cloud size={15} />
-              )}
-              <span>
-                {!googleConnected
-                  ? 'Google 동기화'
-                  : syncStatus === 'syncing'
-                    ? '동기화 중...'
-                    : syncStatus === 'offline'
-                      ? '오프라인'
-                      : googleSessionExpired || syncStatus === 'error'
-                        ? '재연결 필요'
-                        : pendingSyncCount > 0
-                          ? '동기화'
-                          : '동기화됨'}
-              </span>
-              {googleConnected && pendingSyncCount > 0 && syncStatus !== 'syncing' && (
-                <span className="sync-pill-count">{pendingSyncCount}</span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              id="btn-library-theme"
-              className="icon-btn"
-              onClick={() => setThemeMode(isDark ? 'light' : 'dark')}
-              aria-label="테마 전환"
-              title={isDark ? '라이트 모드' : '다크 모드'}
-            >
-              {isDark ? <Sun size={17} /> : <Moon size={17} />}
-            </button>
-          </div>
+          <CreateMenu
+            disabled={loading}
+            withQuickMemo={isPhone}
+            onNewNotebook={() => setNewModalOpen(true)}
+            onImportPdf={() => pdfInputRef.current?.click()}
+            onSampleDiary={() => setSampleDiaryOpen(true)}
+            onQuickMemo={() => void openQuickMemo()}
+          />
         </header>
 
         <section className="library-content">
+          {primaryDiary && libraryFilter !== 'trash' && (
+            <button type="button" className="today-strip" onClick={openToday}>
+              <Calendar size={20} />
+              <span>
+                <strong>오늘 페이지 열기</strong>
+                <span>
+                  {todayText} · {primaryDiary.title}
+                </span>
+              </span>
+              <ChevronRight size={18} />
+            </button>
+          )}
+
           <div className="library-section-heading">
             <h2>{activeFolderTitle}</h2>
-            <div className="library-section-tools">
-              <span className="library-section-meta">{filteredNotebooks.length}개 항목</span>
-              {libraryFilter !== 'trash' && (
-                <select
-                  id="select-library-sort"
-                  className="select-input library-sort-select"
-                  value={settings.librarySort}
-                  onChange={(e) => setLibrarySort(e.target.value as LibrarySort)}
-                  aria-label="노트 정렬"
-                >
-                  {Object.entries(LIBRARY_SORT_LABELS).map(([value, label]) => (
-                    <option key={value} value={value}>
-                      {label}
-                    </option>
-                  ))}
-                </select>
-              )}
-            </div>
+            <span className="library-section-meta">{filteredNotebooks.length}권</span>
+            {libraryFilter !== 'trash' && (
+              <select
+                id="select-library-sort"
+                className="select-input library-sort-select"
+                value={settings.librarySort}
+                onChange={(e) => setLibrarySort(e.target.value as LibrarySort)}
+                aria-label="노트 정렬"
+              >
+                {Object.entries(LIBRARY_SORT_LABELS).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
 
           {libraryFilter === 'trash' && (
@@ -766,6 +721,7 @@ export function LibraryView() {
       {newModalOpen && (
         <NewNotebookModal
           folders={folders}
+          defaultCoverColor={nextCoverColor(notebooks)}
           defaultFolderId={selectedFolderId}
           onClose={() => setNewModalOpen(false)}
           onCreateTemplate={async (params) => {

@@ -6,15 +6,16 @@ import type {
   TextDefaultsConfig,
 } from '../types/schema.ts';
 
+/** Clearly different from each other; white text stays readable on all of them */
 export const COVER_PALETTE = [
-  '#2c3e50', // Slate Navy
-  '#374151', // Charcoal Ink
-  '#3f6251', // Sage Forest
-  '#7c4d3a', // Terracotta Leather
-  '#5b4b6b', // Plum Muted
-  '#486581', // Dusty Cobalt
-  '#8c6d46', // Warm Ochre
-  '#4a5568', // Steel Grey
+  '#2f6f62', // Pine
+  '#8a3f52', // Wine
+  '#2c4a7c', // Navy
+  '#97552f', // Leather
+  '#5d4a86', // Plum
+  '#7d6526', // Ochre
+  '#4f6b34', // Moss
+  '#3d4757', // Ink
 ];
 
 /** Mid tones that stay visible as a small icon in the light and the dark theme */
