@@ -701,6 +701,12 @@
   outline-offset: 2px;
 }
 
+/* Dragging a locked object pans the page */
+.page-el-box.is-locked {
+  touch-action: pan-x pan-y;
+  cursor: default;
+}
+
 .page-el-media {
   width: 100%;
   height: 100%;

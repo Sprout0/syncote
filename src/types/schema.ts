@@ -158,6 +158,8 @@ export interface ElementLayerOptions {
   opacity?: number;
   /** Page (pageId in the same notebook) this element jumps to; shown with a 🔗 badge */
   linkPageId?: string;
+  /** Fixed in place (see engine/elementLock.ts) */
+  locked?: boolean;
 }
 
 export interface TextElement extends ElementLayerOptions {

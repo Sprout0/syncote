@@ -13,6 +13,8 @@ import {
   Layers,
   Link2,
   ListTodo,
+  Lock,
+  LockOpen,
   Move,
   RotateCw,
   Trash2,
@@ -30,6 +32,7 @@ import {
   isBelowInk,
   type ElementOrderAction,
 } from '../../engine/elementOrder.ts';
+import { canLock, isLocked } from '../../engine/elementLock.ts';
 import type {
   ActiveTool,
   PageElement,
@@ -71,6 +74,7 @@ interface ElementsOverlayProps {
   onLiveDragChange?: (drag: ElementLiveDrag | null) => void;
   onReorderElement?: (pageId: string, elementId: string, action: ElementOrderAction) => void;
   onSetElementBelowInk?: (pageId: string, elementId: string, belowInk: boolean) => void;
+  onSetElementsLocked?: (pageId: string, ids: string[], locked: boolean) => void;
   cssWidth: number;
   cssHeight: number;
   elements: PageElement[];
@@ -165,6 +169,7 @@ export function ElementsOverlay({
   onLiveDragChange,
   onReorderElement,
   onSetElementBelowInk,
+  onSetElementsLocked,
   cssWidth,
   cssHeight,
   elements,
@@ -212,10 +217,15 @@ export function ElementsOverlay({
     lastPatch: { x?: number; y?: number; w?: number; h?: number; rotation?: number } | null;
   } | null>(null);
 
+  /** Press on a locked object that is a tap unless it moves */
+  const lockedPressRef = useRef<{ elId: string; x: number; y: number } | null>(null);
+
   const isElementInteractive = (el: PageElement): boolean => {
     if (readOnlyMode) {
       return el.kind === 'tape';
     }
+    // Everything but the hand tool works on the page as if it were not there
+    if (isLocked(el)) return activeTool === 'hand';
     if (el.id === selectedElementId || el.id === editingTextId) return true;
     if (activeTool === 'hand') return true;
     if (activeTool === 'text' && el.kind === 'text') return true;
@@ -230,6 +240,11 @@ export function ElementsOverlay({
     el: PageElement,
     type: 'move' | 'resize' | 'rotate',
   ) => {
+    if (isLocked(el)) {
+      // Not captured or stopped, so that dragging pans the page
+      lockedPressRef.current = { elId: el.id, x: e.clientX, y: e.clientY };
+      return;
+    }
     e.stopPropagation();
     const target = e.currentTarget as HTMLElement;
     try {
@@ -312,6 +327,19 @@ export function ElementsOverlay({
     el: PageElement,
     cancelled = false,
   ) => {
+    if (isLocked(el)) {
+      const press = lockedPressRef.current;
+      lockedPressRef.current = null;
+      if (cancelled || press?.elId !== el.id) return;
+      if (Math.hypot(e.clientX - press.x, e.clientY - press.y) > 6) return;
+      if (el.kind === 'tape') {
+        onToggleTapeReveal(pageId, el.id);
+        onSelectElement(el.id);
+      } else {
+        onSelectElement(el.id === selectedElementId ? null : el.id);
+      }
+      return;
+    }
     const d = dragStateRef.current;
     if (!d || d.elId !== el.id) return;
     dragStateRef.current = null;
@@ -351,6 +379,26 @@ export function ElementsOverlay({
     }
   };
 
+  const renderUnlockBar = (el: PageElement) => (
+    <div
+      className="element-floating-bar"
+      // The object itself lets the pen through; near the top edge the bar would leave the page
+      style={{ pointerEvents: 'auto', ...(el.y < 0.08 ? { top: 8, bottom: 'auto', left: 8 } : {}) }}
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={(e) => e.stopPropagation()}
+    >
+      <button
+        type="button"
+        className="el-bar-btn"
+        onClick={() => onSetElementsLocked?.(pageId, [el.id], false)}
+        title="잠금 해제"
+        aria-label="잠금 해제"
+      >
+        <LockOpen size={13} /> 잠금 해제
+      </button>
+    </div>
+  );
+
   /** Opacity slider + "under/over handwriting" toggle + forward/backward. */
   const renderLayerControls = (el: PageElement) => {
     const below = isBelowInk(el);
@@ -370,6 +418,17 @@ export function ElementsOverlay({
             aria-label={el.linkPageId ? '링크 바꾸기' : '링크 연결'}
           >
             <Link2 size={13} />
+          </button>
+        )}
+        {onSetElementsLocked && canLock(el) && (
+          <button
+            type="button"
+            className="el-bar-btn"
+            onClick={() => onSetElementsLocked(pageId, [el.id], true)}
+            title="잠그기 (움직이지 않게 고정)"
+            aria-label="잠그기"
+          >
+            <Lock size={13} />
           </button>
         )}
         <span className="el-bar-sep" />
@@ -609,7 +668,8 @@ export function ElementsOverlay({
       data-layer={layer}
     >
       {layerElements.map((el) => {
-        const isEditing = !readOnlyMode && el.id === editingTextId;
+        const locked = isLocked(el);
+        const isEditing = !readOnlyMode && !locked && el.id === editingTextId;
         const isGhost = !visualOnly && isBelowInk(el) && !isEditing;
         const interactive = !visualOnly && isElementInteractive(el);
         const isSelected =
@@ -625,7 +685,7 @@ export function ElementsOverlay({
           activePatch?.opacity !== undefined
             ? clampElementOpacity(activePatch.opacity)
             : getElementOpacity(el);
-        const ghostClass = isGhost ? 'is-ghost' : '';
+        const ghostClass = `${isGhost ? 'is-ghost' : ''} ${locked ? 'is-locked' : ''}`;
 
         const baseStyle: React.CSSProperties = {
           left: `${effX * 100}%`,
@@ -682,7 +742,8 @@ export function ElementsOverlay({
                 </span>
               )}
 
-              {isSelected && (
+              {isSelected && locked && renderUnlockBar(el)}
+              {isSelected && !locked && (
                 <>
                   <div
                     className="element-floating-bar"
@@ -770,7 +831,8 @@ export function ElementsOverlay({
                 <VectorStickerSvg sticker={el} opacity={effOpacity} />
               )}
 
-              {isSelected && (
+              {isSelected && locked && renderUnlockBar(el)}
+              {isSelected && !locked && (
                 <>
                   <div
                     className="element-floating-bar"
@@ -1019,8 +1081,11 @@ export function ElementsOverlay({
               fontStyle: el.italic ? 'italic' : 'normal',
               textAlign: el.align,
             }}
+            onPointerDown={locked ? (e) => startManipulation(e, el, 'move') : undefined}
+            onPointerUp={locked ? (e) => finishManipulation(e, el, false) : undefined}
+            onPointerCancel={locked ? (e) => finishManipulation(e, el, true) : undefined}
             onClick={(e) => {
-              if (!interactive) return;
+              if (!interactive || locked) return;
               e.stopPropagation();
               onSelectElement(el.id);
               onStartEditText(el.id);
@@ -1035,7 +1100,8 @@ export function ElementsOverlay({
                 }}
               />
             )}
-            {isSelected && (
+            {isSelected && locked && renderUnlockBar(el)}
+            {isSelected && !locked && (
               <>
                 {renderTextFormatBar(el)}
                 <button
@@ -1068,13 +1134,14 @@ export function ElementsOverlay({
               <div
                 className="el-checklist"
                 onClick={(e) => e.stopPropagation()}
-                onPointerDown={(e) => e.stopPropagation()}
+                onPointerDown={locked ? undefined : (e) => e.stopPropagation()}
               >
                 {el.checklist.map((item) => (
                   <div key={item.id} className="el-checklist-row">
                     <button
                       type="button"
                       className="el-checklist-toggle"
+                      onPointerDown={(e) => e.stopPropagation()}
                       onClick={() => {
                         const next = el.checklist.map((c) =>
                           c.id === item.id ? { ...c, checked: !c.checked } : c,

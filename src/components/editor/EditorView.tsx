@@ -104,6 +104,7 @@ export function EditorView({ notebook }: EditorViewProps) {
     deletePageElement,
     reorderPageElement,
     setPageElementBelowInk,
+    setElementsLocked,
     restoreToolAfterImageInsert,
     toggleMaskingTapeReveal,
     setSelectedElementId,
@@ -1241,6 +1242,7 @@ export function EditorView({ notebook }: EditorViewProps) {
                   onDeleteElement={deletePageElement}
                   onReorderElement={reorderPageElement}
                   onSetElementBelowInk={setPageElementBelowInk}
+                  onSetElementsLocked={setElementsLocked}
                   onToggleTapeReveal={toggleMaskingTapeReveal}
                   onSelectElement={setSelectedElementId}
                   onStartEditText={setEditingTextId}
