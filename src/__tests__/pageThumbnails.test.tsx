@@ -13,6 +13,8 @@ vi.mock('../engine/inkRenderer.ts', async (importOriginal) => {
   };
 });
 
+import { useAppStore } from '../store/useAppStore.ts';
+import { PageDrawer } from '../components/editor/PageDrawer.tsx';
 import { PageThumbnailGrid, THUMB_LONG_PRESS_MS } from '../components/editor/PageThumbnailGrid.tsx';
 import {
   drawPageContent,
@@ -262,6 +264,178 @@ describe('page preview grid', () => {
     act(() => root.unmount());
     expect(vi.getTimerCount()).toBe(0);
     root = createRoot(container);
+  });
+});
+
+describe('selecting several pages', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+  const nbOf = (id: string, pageIds: string[], extra: Partial<NotebookMeta> = {}) =>
+    ({
+      schemaVersion: SYNCOTE_SCHEMA_VERSION,
+      id,
+      title: id,
+      folderId: null,
+      pages: pageIds.map((pageId) => ({
+        pageId, sourceType: 'template', template: 'lined', widthPt: 600, heightPt: 800, rotation: 0,
+      })),
+      dateMap: {},
+      ...extra,
+    }) as unknown as NotebookMeta;
+  const mine = nbOf('내 노트', ['p1', 'p2', 'p3']);
+  const other = nbOf('다른 노트', ['q1', 'q2']);
+  const transfer = vi.fn(async (_p: unknown) => true);
+  const remove = vi.fn(async (_ids: string[]) => undefined);
+  const jump = vi.fn();
+  const original = useAppStore.getState();
+
+  const render = (notebook = mine) =>
+    act(() =>
+      root.render(
+        <PageDrawer notebook={notebook} docFor={noDoc} outline={[]} onJumpToPageId={jump} onJumpToPdfPageNumber={vi.fn()} />,
+      ),
+    );
+  const $ = <T extends HTMLElement = HTMLButtonElement>(selector: string) => container.querySelector<T>(selector)!;
+  const click = (selector: string) => act(() => $(selector).click());
+  const cell = (i: number) => $(`[data-grid-index="${i}"]`);
+  const press = (i: number, holdMs = 0) => {
+    const fire = (type: string) =>
+      act(() => {
+        cell(i).dispatchEvent(new PointerEvent(type, { bubbles: true, clientX: 10, clientY: 10, pointerId: 7, button: 0 }));
+      });
+    fire('pointerdown');
+    if (holdMs) act(() => vi.advanceTimersByTime(holdMs));
+    fire('pointerup');
+  };
+  const chosen = () => [0, 1, 2].filter((i) => cell(i)?.getAttribute('aria-pressed') === 'true');
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.clearAllMocks();
+    resetThumbnailCacheForTests();
+    useAppStore.setState({
+      notebooks: [mine, other, nbOf('버린 노트', ['t1'], { trashedAt: 5 })],
+      folders: [],
+      activeNotebookId: mine.id,
+      currentPageId: 'p1',
+      pagesData: {},
+      transferSelectedPages: transfer,
+      deletePages: remove,
+    });
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    render();
+    click('#btn-page-view-grid');
+    click('#btn-select-pages');
+  });
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    vi.useRealTimers();
+    useAppStore.setState({ transferSelectedPages: original.transferSelectedPages, deletePages: original.deletePages });
+  });
+
+  it('선택 중 누르면 이동하지 않고 체크된다', () => {
+    press(1);
+    press(2);
+    expect(chosen()).toEqual([1, 2]);
+    expect($('.page-select-count').textContent).toBe('2쪽 선택');
+    press(1);
+    expect(chosen()).toEqual([2]);
+    expect(jump).not.toHaveBeenCalled();
+    click('#btn-select-cancel');
+    press(1);
+    expect(jump).toHaveBeenCalledWith('p2');
+  });
+
+  it('선택 중에는 끌기가 시작되지 않는다', () => {
+    press(0, THUMB_LONG_PRESS_MS + 10);
+    expect(container.querySelector('.thumb-drag-ghost')).toBeNull();
+    expect(chosen()).toEqual([0]);
+  });
+
+  it('키보드로도 고를 수 있다', () => {
+    act(() => {
+      cell(1).dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    expect(chosen()).toEqual([1]);
+    expect(jump).not.toHaveBeenCalled();
+  });
+
+  it('전부 선택하면 이동·삭제가 꺼지고 복사는 켜져 있다', () => {
+    const disabled = () => ['move', 'copy', 'delete'].filter((a) => $(`#btn-select-${a}`).disabled);
+    expect(disabled()).toEqual(['move', 'copy', 'delete']);
+    press(0);
+    expect(disabled()).toEqual([]);
+    click('#btn-select-all');
+    expect(chosen()).toEqual([0, 1, 2]);
+    expect(disabled()).toEqual(['move', 'delete']);
+  });
+
+  it('노트를 바꾸면 선택이 풀린다', () => {
+    press(0);
+    render(other);
+    expect(container.querySelector('.page-select-count')).toBeNull();
+    render(mine);
+    expect(chosen()).toEqual([]);
+  });
+
+  it('삭제하면 고른 쪽을 한 번에 지우고 선택을 끝낸다', async () => {
+    press(2);
+    press(0);
+    await act(async () => $('#btn-select-delete').click());
+    expect(remove).toHaveBeenCalledWith(['p1', 'p3']);
+    expect(container.querySelector('.page-select-count')).toBeNull();
+  });
+
+  it('노트와 위치를 골라 옮긴다 (휴지통 노트는 나오지 않는다)', async () => {
+    press(0);
+    press(1);
+    click('#btn-select-move');
+    const rows = () => [...container.querySelectorAll('.transfer-row')].map((r) => r.querySelector('.page-link-row-label')!.textContent);
+    expect(rows()).toEqual(['내 노트', '다른 노트']);
+    expect($('.transfer-row').textContent).toContain('이 노트');
+    expect($('#btn-transfer-run').disabled).toBe(true);
+    act(() => container.querySelectorAll<HTMLButtonElement>('.transfer-row')[1].click());
+    click('#transfer-at-after');
+    const input = $<HTMLInputElement>('#input-transfer-after');
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '1');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => $('#btn-transfer-run').click());
+    expect(transfer).toHaveBeenCalledWith({
+      targetId: '다른 노트', pageIds: ['p1', 'p2'], position: { at: 'after', pageId: 'q1' }, mode: 'move',
+    });
+    expect(container.querySelector('#page-transfer')).toBeNull();
+    expect(container.querySelector('.page-select-count')).toBeNull();
+  });
+
+  it('실패하면 창과 선택을 그대로 둔다', async () => {
+    transfer.mockResolvedValueOnce(false);
+    press(0);
+    click('#btn-select-copy');
+    act(() => container.querySelectorAll<HTMLButtonElement>('.transfer-row')[1].click());
+    await act(async () => $('#btn-transfer-run').click());
+    expect(transfer).toHaveBeenCalledWith({ targetId: '다른 노트', pageIds: ['p1'], position: { at: 'end' }, mode: 'copy' });
+    expect(container.querySelector('#page-transfer')).not.toBeNull();
+    expect(chosen()).toEqual([0]);
+  });
+
+  it('트래커 블록이 있는 쪽은 다른 노트로 보내기 전에 기록이 따라가지 않는다고 알린다', () => {
+    act(() =>
+      useAppStore.setState({
+        pagesData: { p1: { pageId: 'p1', strokes: [], elements: [{ id: 'k', kind: 'tracker', trackerType: 'today' }] } as unknown as PageData },
+      }),
+    );
+    press(0);
+    click('#btn-select-move');
+    expect(container.querySelector('.transfer-note')).toBeNull();
+    act(() => container.querySelectorAll<HTMLButtonElement>('.transfer-row')[1].click());
+    expect($('.transfer-note').textContent).toContain('기록');
+    act(() => container.querySelectorAll<HTMLButtonElement>('.transfer-row')[0].click());
+    expect(container.querySelector('.transfer-note')).toBeNull();
   });
 });
 

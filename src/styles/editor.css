@@ -2025,6 +2025,61 @@
 .thumb-grid.is-dragging .thumb-cell {
   touch-action: none;
 }
+.thumb-cell.is-selected .thumb-paper {
+  box-shadow:
+    0 0 0 2px var(--accent),
+    0 1px 3px rgba(0, 0, 0, 0.08);
+}
+.thumb-check {
+  position: absolute;
+  top: 5px;
+  left: 5px;
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 1.5px solid var(--accent);
+  background: rgba(255, 255, 255, 0.85);
+  color: #fff;
+}
+.thumb-cell.is-selected .thumb-check {
+  background: var(--accent);
+}
+.page-drawer-footer[hidden] {
+  display: none;
+}
+.page-select-top,
+.page-select-actions,
+.transfer-places {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.page-select-count {
+  flex: 1;
+  font-size: 13px;
+}
+.page-select-actions .btn,
+.transfer-places .btn {
+  flex: 1;
+  justify-content: center;
+}
+.transfer-places .btn.is-active {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.transfer-places .text-input {
+  width: 78px;
+  flex: none;
+}
+.transfer-note {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
 .thumb-drag-ghost {
   position: fixed;
   z-index: 400;

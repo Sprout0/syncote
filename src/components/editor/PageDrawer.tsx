@@ -7,7 +7,9 @@ import {
   CalendarSearch,
   LayoutGrid,
   List,
+  ListChecks,
   Copy,
+  FolderInput,
   FilePlus2,
   RotateCw,
   Trash2,
@@ -18,6 +20,7 @@ import { TEMPLATE_LABELS } from '../../db/defaults.ts';
 import { autoDetectPdfDates, buildSequentialDateMap } from '../../engine/dateDetect.ts';
 import { getPageSummaryLabel } from '../../utils/pageOps.ts';
 import { PageSearchPanel } from './PageSearchPanel.tsx';
+import { PageTransferModal } from './PageTransferModal.tsx';
 import { PageThumbnailGrid } from './PageThumbnailGrid.tsx';
 import { channelStorageKey } from '../../utils/appChannel.ts';
 import { useAppStore } from '../../store/useAppStore.ts';
@@ -62,6 +65,7 @@ export function PageDrawer({
     rotatePage,
     movePageOrder,
     deletePage,
+    deletePages,
     showToast,
   } = useAppStore();
 
@@ -79,6 +83,23 @@ export function PageDrawer({
   const [selectedTemplate, setSelectedTemplate] = useState<PaperTemplate>('lined');
   const [seqStartDate, setSeqStartDate] = useState<string>(getTodayDateKey());
   const [detecting, setDetecting] = useState(false);
+
+  // Choosing several pages (preview grid); belongs to one notebook
+  const [selection, setSelection] = useState<{ notebookId: string; ids: ReadonlySet<string> } | null>(null);
+  const [transferMode, setTransferMode] = useState<'move' | 'copy' | null>(null);
+  if (selection && selection.notebookId !== notebook.id) {
+    setSelection(null);
+    setTransferMode(null);
+  }
+  const selecting = Boolean(selection) && tab === 'pages' && pageView === 'grid';
+  // In page order; without pages that are gone by now
+  const selectedIds = notebook.pages.map((p) => p.pageId).filter((id) => selection?.ids.has(id));
+  const allSelected = selectedIds.length === notebook.pages.length;
+  const select = (ids: Iterable<string>) => setSelection({ notebookId: notebook.id, ids: new Set(ids) });
+  const endSelection = () => {
+    setSelection(null);
+    setTransferMode(null);
+  };
 
   const bookmarkedPages = notebook.pages
     .map((p, idx) => ({ page: p, idx }))
@@ -116,6 +137,7 @@ export function PageDrawer({
   };
 
   return (
+    <>
     <aside
       className={`page-drawer ${tab === 'pages' && pageView === 'grid' ? 'is-grid' : ''}`}
       aria-label="페이지 관리 서랍"
@@ -187,6 +209,17 @@ export function PageDrawer({
               >
                 <LayoutGrid size={13} /> 미리보기
               </button>
+              {pageView === 'grid' && (
+                <button
+                  type="button"
+                  id="btn-select-pages"
+                  className={selecting ? 'is-active' : ''}
+                  aria-pressed={selecting}
+                  onClick={() => (selecting ? endSelection() : select([]))}
+                >
+                  <ListChecks size={13} /> 선택
+                </button>
+              )}
             </div>
             {/* External PDF Diary Date Mapping Box */}
             <div className="drawer-date-box">
@@ -236,6 +269,10 @@ export function PageDrawer({
                 currentPageId={currentPageId}
                 onJumpToPageId={onJumpToPageId}
                 onMovePage={(from, to) => void movePageOrder(from, to)}
+                selected={selecting ? selection?.ids : null}
+                onToggleSelect={(id) =>
+                  select(selectedIds.includes(id) ? selectedIds.filter((s) => s !== id) : [...selectedIds, id])
+                }
               />
             )}
 
@@ -395,7 +432,58 @@ export function PageDrawer({
           ))}
       </div>
 
-      <div className="page-drawer-footer">
+      {selecting && (
+        <div className="page-drawer-footer page-select-bar" role="toolbar" aria-label="선택한 페이지">
+          <div className="page-select-top">
+            <strong className="page-select-count">{selectedIds.length}쪽 선택</strong>
+            <button
+              type="button"
+              id="btn-select-all"
+              className="btn"
+              onClick={() => select(allSelected ? [] : notebook.pages.map((p) => p.pageId))}
+            >
+              {allSelected ? '전체 해제' : '전체 선택'}
+            </button>
+            <button type="button" id="btn-select-cancel" className="btn" onClick={endSelection}>
+              취소
+            </button>
+          </div>
+          <div className="page-select-actions">
+            <button
+              type="button"
+              id="btn-select-move"
+              className="btn"
+              disabled={selectedIds.length === 0 || allSelected}
+              onClick={() => setTransferMode('move')}
+            >
+              <FolderInput size={14} /> 이동
+            </button>
+            <button
+              type="button"
+              id="btn-select-copy"
+              className="btn"
+              disabled={selectedIds.length === 0}
+              onClick={() => setTransferMode('copy')}
+            >
+              <Copy size={14} /> 복사
+            </button>
+            <button
+              type="button"
+              id="btn-select-delete"
+              className="btn"
+              style={{ color: 'var(--danger)' }}
+              disabled={selectedIds.length === 0 || allSelected}
+              onClick={() => {
+                endSelection();
+                void deletePages(selectedIds);
+              }}
+            >
+              <Trash2 size={14} /> 삭제
+            </button>
+          </div>
+        </div>
+      )}
+      <div className="page-drawer-footer" hidden={selecting}>
         <select
           className="select-input"
           style={{ height: 34, fontSize: 12.5 }}
@@ -419,5 +507,15 @@ export function PageDrawer({
         </button>
       </div>
     </aside>
+    {selecting && transferMode && (
+      <PageTransferModal
+        notebook={notebook}
+        pageIds={selectedIds}
+        mode={transferMode}
+        onClose={() => setTransferMode(null)}
+        onDone={endSelection}
+      />
+    )}
+    </>
   );
 }
