@@ -15,6 +15,7 @@ import {
 } from '../../engine/gestures.ts';
 import { IMAGE_QUALITY_PRESETS } from '../../engine/imageOptimize.ts';
 import { useAppStore } from '../../store/useAppStore.ts';
+import { BackupCard } from './BackupCard.tsx';
 import { StorageStatusCard } from './StorageStatusCard.tsx';
 import { ToolbarSettingsPanel } from './ToolbarSettingsPanel.tsx';
 import { getBuildGoogleClientId, getConfiguredClientId } from '../../sync/googleAuth.ts';
@@ -495,6 +496,8 @@ export function SettingsModal() {
             </div>
           )}
         </div>
+
+        <BackupCard />
 
         <StorageStatusCard />
 
