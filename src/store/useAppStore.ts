@@ -22,6 +22,7 @@ import {
   saveAppSettings,
   savePageData,
   setPrimaryDiary,
+  setStickerCategory,
   restorePageData,
   updateNotebookMeta,
   type NotebookPatch,
@@ -335,7 +336,10 @@ export interface AppState {
   setPendingCropFile: (file: File | null) => void;
   setRecropTarget: (target: RecropTarget | null) => void;
   addCustomSticker: (item: StickerItem) => Promise<void>;
-  removeCustomSticker: (id: string) => Promise<void>;
+  /** Same without a message, for adding many */
+  addCustomStickers: (items: StickerItem[]) => Promise<void>;
+  moveStickersToCategory: (ids: string[], category: string) => Promise<void>;
+  removeCustomStickers: (ids: string[]) => Promise<void>;
   placeStickerOnPage: (
     pageId: string,
     sticker: StickerItem,
@@ -1995,15 +1999,25 @@ export const useAppStore = create<AppState>((set, get) => ({
   setRecropTarget: (recropTarget) => set({ recropTarget }),
 
   addCustomSticker: async (item) => {
-    await addStickers([item]);
-    set((s) => ({ stickers: [item, ...s.stickers] }));
+    await get().addCustomStickers([item]);
     get().showToast(`스티커 "${item.name}"을(를) 스티커북에 저장했습니다.`);
+  },
+
+  addCustomStickers: async (items) => {
+    await addStickers(items);
+    set({ stickers: await listStickers() });
     scheduleAutoSync();
   },
 
-  removeCustomSticker: async (id) => {
-    await deleteStickers([id]);
-    set((s) => ({ stickers: s.stickers.filter((st) => st.id !== id) }));
+  moveStickersToCategory: async (ids, category) => {
+    await setStickerCategory(ids, category);
+    set({ stickers: await listStickers() });
+    scheduleAutoSync();
+  },
+
+  removeCustomStickers: async (ids) => {
+    await deleteStickers(ids);
+    set({ stickers: await listStickers() });
     scheduleAutoSync();
   },
 
