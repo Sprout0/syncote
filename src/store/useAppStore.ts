@@ -573,6 +573,97 @@ async function patchNotebook(
   return updated;
 }
 
+let pageDeletions: Promise<void> = Promise.resolve();
+
+async function deletePageNow(pageId: string): Promise<void> {
+  const { getState: get } = useAppStore;
+  const nb = get().notebooks.find((n) => n.id === get().activeNotebookId);
+  if (!nb || nb.pages.length <= 1) {
+    get().showToast('최소 1개의 페이지가 필요합니다.');
+    return;
+  }
+  if (!nb.pages.some((p) => p.pageId === pageId)) return;
+
+  // Kept for 되돌리기. Revision 0 = never saved (default diary block shown from its template)
+  const content = get().pagesData[pageId];
+  const history = get().historyByPage[pageId];
+  const dates = Object.keys(nb.dateMap).filter((d) => nb.dateMap[d] === pageId);
+  let index = -1;
+  let ref: PageRef | undefined;
+  let nextPageId: string | null = null;
+
+  await settlePageSave(pageId);
+  await deletePageData(pageId, nb.id);
+  const updated = await patchNotebook(
+    nb.id,
+    (cur) => {
+      index = cur.pages.findIndex((p) => p.pageId === pageId);
+      ref = cur.pages[index];
+      const pages = cur.pages.filter((p) => p.pageId !== pageId);
+      nextPageId = pages[Math.min(Math.max(index, 0), pages.length - 1)]?.pageId ?? null;
+      return {
+        pages,
+        dateMap: Object.fromEntries(Object.entries(cur.dateMap).filter(([, id]) => id !== pageId)),
+        lastOpenedPageId: nextPageId ?? undefined,
+      };
+    },
+    (s) => {
+      const pagesData = { ...s.pagesData };
+      const historyByPage = { ...s.historyByPage };
+      delete pagesData[pageId];
+      delete historyByPage[pageId];
+      return {
+        pagesData,
+        historyByPage,
+        currentPageId: s.currentPageId === pageId ? nextPageId : s.currentPageId,
+      };
+    },
+  );
+  if (!updated) return;
+
+  const restore = async () => {
+    if (!ref) return;
+    const restoredRef = ref;
+    const saved = content && content.revision > 0 ? content : null;
+    const at = await restorePageData(pageId, nb.id, saved);
+    await patchNotebook(
+      nb.id,
+      (cur) => {
+        const pages = cur.pages.filter((p) => p.pageId !== pageId);
+        // Later than the deletion, so other devices bring the page back too
+        pages.splice(Math.min(index, pages.length), 0, { ...restoredRef, changedAt: at });
+        return {
+          pages,
+          dateMap: { ...Object.fromEntries(dates.map((d) => [d, pageId])), ...cur.dateMap },
+          lastOpenedPageId: pageId,
+        };
+      },
+      (s) =>
+        s.activeNotebookId === nb.id
+          ? {
+              currentPageId: pageId,
+              pagesData: content
+                ? {
+                    ...s.pagesData,
+                    [pageId]: saved
+                      ? { ...content, revision: content.revision + 1, updatedAt: at }
+                      : content,
+                  }
+                : s.pagesData,
+              historyByPage: history ? { ...s.historyByPage, [pageId]: history } : s.historyByPage,
+            }
+          : {},
+    );
+    get().showToast('페이지를 되돌렸습니다.');
+  };
+  get().showToast('페이지를 삭제했습니다.', {
+    label: '되돌리기',
+    run: () => {
+      void restore().catch(() => get().showToast('페이지를 되돌리지 못했습니다.'));
+    },
+  });
+}
+
 /** Optimistic tracker update (taps feel instant), then saved + queued for sync */
 async function persistTracker(
   get: () => AppState,
@@ -1520,92 +1611,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
   },
 
-  deletePage: async (pageId) => {
-    const nb = get().notebooks.find((n) => n.id === get().activeNotebookId);
-    if (!nb || nb.pages.length <= 1) {
-      get().showToast('최소 1개의 페이지가 필요합니다.');
-      return;
-    }
-    if (!nb.pages.some((p) => p.pageId === pageId)) return;
-
-    // Kept for 되돌리기. Revision 0 = never saved (default diary block shown from its template)
-    const content = get().pagesData[pageId];
-    const history = get().historyByPage[pageId];
-    const dates = Object.keys(nb.dateMap).filter((d) => nb.dateMap[d] === pageId);
-    let index = -1;
-    let ref: PageRef | undefined;
-    let nextPageId: string | null = null;
-
-    await settlePageSave(pageId);
-    await deletePageData(pageId, nb.id);
-    const updated = await patchNotebook(
-      nb.id,
-      (cur) => {
-        index = cur.pages.findIndex((p) => p.pageId === pageId);
-        ref = cur.pages[index];
-        const pages = cur.pages.filter((p) => p.pageId !== pageId);
-        nextPageId = pages[Math.min(Math.max(index, 0), pages.length - 1)]?.pageId ?? null;
-        return {
-          pages,
-          dateMap: Object.fromEntries(Object.entries(cur.dateMap).filter(([, id]) => id !== pageId)),
-          lastOpenedPageId: nextPageId ?? undefined,
-        };
-      },
-      (s) => {
-        const pagesData = { ...s.pagesData };
-        const historyByPage = { ...s.historyByPage };
-        delete pagesData[pageId];
-        delete historyByPage[pageId];
-        return {
-          pagesData,
-          historyByPage,
-          currentPageId: s.currentPageId === pageId ? nextPageId : s.currentPageId,
-        };
-      },
-    );
-    if (!updated) return;
-
-    const restore = async () => {
-      if (!ref) return;
-      const restoredRef = ref;
-      const saved = content && content.revision > 0 ? content : null;
-      const at = await restorePageData(pageId, nb.id, saved);
-      await patchNotebook(
-        nb.id,
-        (cur) => {
-          const pages = cur.pages.filter((p) => p.pageId !== pageId);
-          // Later than the deletion, so other devices bring the page back too
-          pages.splice(Math.min(index, pages.length), 0, { ...restoredRef, changedAt: at });
-          return {
-            pages,
-            dateMap: { ...Object.fromEntries(dates.map((d) => [d, pageId])), ...cur.dateMap },
-            lastOpenedPageId: pageId,
-          };
-        },
-        (s) =>
-          s.activeNotebookId === nb.id
-            ? {
-                currentPageId: pageId,
-                pagesData: content
-                  ? {
-                      ...s.pagesData,
-                      [pageId]: saved
-                        ? { ...content, revision: content.revision + 1, updatedAt: at }
-                        : content,
-                    }
-                  : s.pagesData,
-                historyByPage: history ? { ...s.historyByPage, [pageId]: history } : s.historyByPage,
-              }
-            : {},
-      );
-      get().showToast('페이지를 되돌렸습니다.');
-    };
-    get().showToast('페이지를 삭제했습니다.', {
-      label: '되돌리기',
-      run: () => {
-        void restore().catch(() => get().showToast('페이지를 되돌리지 못했습니다.'));
-      },
-    });
+  deletePage: (pageId) => {
+    // One at a time, so quick taps cannot delete the last page
+    const job = pageDeletions.then(() => deletePageNow(pageId));
+    pageDeletions = job.catch(() => undefined);
+    return job;
   },
 
   commitNewStroke: (pageId, stroke) => {
