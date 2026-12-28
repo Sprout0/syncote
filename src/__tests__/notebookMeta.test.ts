@@ -213,3 +213,12 @@ describe('deleting a page', () => {
     expect(ids(mergeNotebookMeta(other, await stored(), tomb))).toEqual(['p1', 'p2', 'p3']);
   });
 });
+
+describe('deleting pages quickly one after the other', () => {
+  it('always leaves one page', async () => {
+    await openNb(nb({ pages: [pg('p1'), pg('p2')] }));
+    await Promise.all([S().deletePage('p1'), S().deletePage('p2')]);
+    expect(ids(await stored())).toEqual(['p2']);
+    expect(S().currentPageId).toBe('p2');
+  });
+});
