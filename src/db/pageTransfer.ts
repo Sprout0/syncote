@@ -13,6 +13,7 @@ import {
 import { createId, insertPagesAt, movePagesWithin, type PagePosition } from '../utils/pageOps.ts';
 import type { AssetRecord } from './pageAssets.ts';
 import {
+  addWholeNotebook,
   db,
   indexQueueOp,
   loadTombstonesInCurrentTx,
@@ -212,6 +213,12 @@ async function copyRows(
   });
 }
 
+async function sourcePdf(notebookId: string): Promise<Blob> {
+  const pdf = await db.pdfBlobs.get(notebookId);
+  if (pdf) return pdf.blob;
+  throw new PageTransferError('이 노트의 원본 PDF가 아직 이 기기에 없습니다. 동기화한 뒤 다시 시도해 주세요.');
+}
+
 /** The source-PDF pages among `pageIds` as a PDF piece; null if there are none */
 async function pieceFor(
   source: NotebookMeta,
@@ -221,11 +228,7 @@ async function pieceFor(
     .filter((p) => pageIds.has(p.pageId) && p.sourceType === 'pdf' && !p.pdfAssetId)
     .flatMap((p) => p.pdfPageNumber ?? []);
   if (numbers.length === 0) return null;
-  const pdf = await db.pdfBlobs.get(source.id);
-  if (!pdf) {
-    throw new PageTransferError('이 노트의 원본 PDF가 아직 이 기기에 없습니다. 동기화한 뒤 다시 시도해 주세요.');
-  }
-  const { piece, pageNumberInPiece } = await cutPdfPiece(pdf.blob, numbers);
+  const { piece, pageNumberInPiece } = await cutPdfPiece(await sourcePdf(source.id), numbers);
   return { record: await pdfPieceRecord(piece), pageNumberInPiece };
 }
 
@@ -332,4 +335,52 @@ export async function transferPages(params: {
       });
     return { newPageIds: newRefs.map((p) => p.pageId), undo };
   });
+}
+
+/** 일기 → 일기 사본 → 일기 사본 2 … (also when a copy is copied) */
+function copyTitle(title: string, taken: Set<string>): string {
+  const base = `${title.replace(/ 사본( \d+)?$/, '')} 사본`;
+  let name = base;
+  for (let n = 2; taken.has(name); n += 1) name = `${base} ${n}`;
+  return name;
+}
+
+/** A separate notebook with the same pages, ink, dates and tracker records */
+export async function duplicateNotebook(notebookId: string): Promise<NotebookMeta> {
+  const source = await usableNotebook(notebookId);
+  if (!source) throw new PageTransferError('노트를 찾지 못했습니다.');
+  const pdf = source.hasSourcePdf ? await sourcePdf(notebookId) : null;
+  const id = createId('nb');
+  const newIds = new Map(source.pages.map((p) => [p.pageId, createId('pg')]));
+  const now = Date.now();
+  // Pages stay on their dates in the copy, so nothing has to be fixed in tracker blocks, and
+  // pages of the default diary that were never saved can stay unsaved
+  const rows = await copyRows(
+    { ...source, dateMap: {}, diaryTemplate: undefined },
+    source.pages,
+    newIds,
+    id,
+    (pageId) => newIds.get(pageId),
+    now,
+  );
+  const { changedAt: _c, isQuickMemo: _q, trashedAt: _t, ...rest } = source;
+  const copy: NotebookMeta = {
+    ...rest,
+    id,
+    title: copyTitle(source.title, new Set((await db.notebooks.toArray()).map((n) => n.title))),
+    favorite: false,
+    isPrimaryDiary: false,
+    pages: source.pages.map(({ changedAt: _changedAt, ...p }) => ({ ...p, pageId: newIds.get(p.pageId)! })),
+    dateMap: Object.fromEntries(
+      Object.entries(source.dateMap).flatMap(([date, pageId]) => {
+        const newId = newIds.get(pageId);
+        return newId ? [[date, newId]] : [];
+      }),
+    ),
+    lastOpenedPageId: newIds.get(source.lastOpenedPageId ?? ''),
+    createdAt: now,
+    updatedAt: now,
+  };
+  await addWholeNotebook(copy, rows, [], pdf);
+  return copy;
 }

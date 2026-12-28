@@ -3,7 +3,7 @@
 import 'fake-indexeddb/auto';
 import { PDFDocument } from 'pdf-lib';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { deletePagesFrom, transferPages } from '../db/pageTransfer.ts';
+import { deletePagesFrom, duplicateNotebook, transferPages } from '../db/pageTransfer.ts';
 import { computeAssetId } from '../db/pageAssets.ts';
 import { db, loadNotebookPages, pruneUnusedAssets, savePageData } from '../db/storage.ts';
 import { getPdfPieceBlob } from '../engine/pdfPieces.ts';
@@ -360,6 +360,90 @@ describe('여러 쪽 삭제', () => {
   it('전부 지우는 것은 막는다', async () => {
     await expect(deletePagesFrom('from', ['a', 'b', 'c', 'd'])).rejects.toThrow('최소 1개의 페이지가 필요합니다.');
     expect(await ids('from')).toHaveLength(4);
+  });
+});
+
+describe('노트 복제', () => {
+  const HABITS = { habits: [{ id: 'h1', name: '물', color: '#000', order: 0, updatedAt: 1 }], entries: { '2027-01-01|h:h1': { v: 1, t: 1 } } };
+  beforeEach(async () => {
+    await db.notebooks.put(
+      nb('book', [pdfPage('p1', 1), paper('p2', { bookmarked: true, changedAt: 5 })], {
+        title: '일기', folderId: 'f1', tags: ['집'], coverColor: '#abcdef', thumbnailDataUrl: PNG, viewMode: 'spread',
+        favorite: true, isPrimaryDiary: true, isQuickMemo: true, hasSourcePdf: true, tracker: HABITS,
+        dateMap: { '2027-01-02': 'p2' }, lastOpenedPageId: 'p2',
+      }),
+    );
+    await db.pdfBlobs.put({ notebookId: 'book', blob: new Blob(['%PDF 원본']), updatedAt: 1 });
+    await savePageData('book', 'p1', [stroke('s1')], [
+      el('t1', 'text', { linkPageId: 'p2' }),
+      el('i1', 'image', { dataUrl: PNG }),
+      el('k1', 'tracker', { trackerType: 'today' }),
+    ]);
+  });
+
+  it('사본의 필기를 바꿔도 원본은 그대로다', async () => {
+    const copy = await duplicateNotebook('book');
+    const [c1] = copy.pages.map((p) => p.pageId);
+    expect((await db.pages.get(c1))!.strokes).toHaveLength(1);
+    await savePageData(copy.id, c1, []);
+    expect((await db.pages.get('p1'))!.strokes).toHaveLength(1);
+    expect(await ids('book')).toEqual(['p1', 'p2']);
+  });
+
+  it('제목·폴더·태그·표지·트래커 기록·원본 PDF를 가져온다', async () => {
+    const copy = await duplicateNotebook('book');
+    expect(await stored(copy.id)).toMatchObject({
+      title: '일기 사본', folderId: 'f1', tags: ['집'], coverColor: '#abcdef', thumbnailDataUrl: PNG,
+      viewMode: 'spread', hasSourcePdf: true, tracker: HABITS,
+    });
+    expect(copy.pages).toMatchObject([{ sourceType: 'pdf', pdfPageNumber: 1 }, { bookmarked: true }]);
+    expect(await (await db.pdfBlobs.get(copy.id))!.blob.text()).toBe('%PDF 원본');
+    const queued = (await db.syncQueue.toArray()).map((q) => q.id);
+    expect(queued).toEqual(
+      expect.arrayContaining([`notebook-meta:${copy.id}`, `notebook-pdf:${copy.id}`, `page:${copy.id}:${copy.pages[0].pageId}`]),
+    );
+  });
+
+  it('링크와 날짜 연결이 사본의 쪽을 가리킨다', async () => {
+    const copy = await duplicateNotebook('book');
+    const [c1, c2] = copy.pages.map((p) => p.pageId);
+    expect(['p1', 'p2']).not.toContain(c2);
+    expect(copy.dateMap).toEqual({ '2027-01-02': c2 });
+    expect(copy.lastOpenedPageId).toBe(c2);
+    const elements = (await loadNotebookPages(copy.id)).get(c1)!.elements!;
+    expect(elements).toMatchObject([{ linkPageId: c2 }, { dataUrl: PNG }, { trackerType: 'today' }]);
+    // Its date still comes from the calendar links, like in the original
+    expect(elements[2]).not.toHaveProperty('dateKey');
+  });
+
+  it('대표 다이어리와 빠른 메모 표시는 빠진다', async () => {
+    const copy = await stored((await duplicateNotebook('book')).id);
+    expect([copy.isPrimaryDiary, copy.favorite, Boolean(copy.isQuickMemo)]).toEqual([false, false, false]);
+    expect((await stored('book')).isPrimaryDiary).toBe(true);
+  });
+
+  it("사본의 사본은 '사본 2'다", async () => {
+    const first = await duplicateNotebook('book');
+    const second = await duplicateNotebook(first.id);
+    expect([first.title, second.title]).toEqual(['일기 사본', '일기 사본 2']);
+    expect((await duplicateNotebook('book')).title).toBe('일기 사본 3');
+  });
+
+  it('원본 PDF가 이 기기에 없으면 복제하지 않는다', async () => {
+    await db.pdfBlobs.clear();
+    await expect(duplicateNotebook('book')).rejects.toThrow('원본 PDF');
+    expect(await db.notebooks.count()).toBe(3);
+  });
+
+  it('방금 쓴 획도 사본에 들어간다', async () => {
+    useAppStore.setState({
+      notebooks: await db.notebooks.toArray(), activeNotebookId: 'book', currentPageId: 'p2', pagesData: {}, historyByPage: {},
+    });
+    S().commitNewStroke('p2', stroke('fresh'));
+    await S().duplicateNotebook('book');
+    const copy = S().notebooks.find((n) => n.title === '일기 사본')!;
+    expect((await db.pages.get(copy.pages[1].pageId))!.strokes).toHaveLength(1);
+    expect(S().activeNotebookId).toBe('book');
   });
 });
 

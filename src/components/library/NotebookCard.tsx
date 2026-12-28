@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   CalendarCheck,
+  Copy,
   FolderInput,
   MoreVertical,
   Pencil,
@@ -20,6 +21,7 @@ interface NotebookCardProps {
   onToggleFavorite: (notebookId: string) => void;
   onPinPrimaryDiary: (notebookId: string) => void;
   onRename: (notebookId: string, newTitle: string) => void;
+  onDuplicate: (notebookId: string) => void;
   onMoveFolder: (notebookId: string, folderId: string | null) => void;
   onUpdateTags: (notebookId: string, tags: string[]) => void;
   onTrash: (notebookId: string) => void;
@@ -34,6 +36,7 @@ export function NotebookCard({
   onToggleFavorite,
   onPinPrimaryDiary,
   onRename,
+  onDuplicate,
   onMoveFolder,
   onUpdateTags,
   onTrash,
@@ -224,6 +227,16 @@ export function NotebookCard({
                 onClick={handleRename}
               >
                 <Pencil size={14} /> 이름 변경
+              </button>
+              <button
+                type="button"
+                className="menu-item-btn"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onDuplicate(notebook.id);
+                }}
+              >
+                <Copy size={14} /> 복제
               </button>
               <button
                 type="button"

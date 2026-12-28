@@ -1035,7 +1035,8 @@ export async function addRestoredShared(folders: Folder[], stickers: StickerItem
   });
 }
 
-export async function addRestoredNotebook(
+/** Adds a complete notebook (from a backup, or a duplicate) */
+export async function addWholeNotebook(
   notebook: NotebookMeta,
   pages: PageData[],
   assets: AssetRecord[],

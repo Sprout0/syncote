@@ -64,6 +64,7 @@ export function LibraryView() {
     openQuickMemo,
     setLibrarySort,
     renameNotebook,
+    duplicateNotebook,
     moveNotebookToFolder,
     toggleNotebookFavorite,
     pinPrimaryDiary,
@@ -733,6 +734,7 @@ export function LibraryView() {
                   onToggleFavorite={(id) => void toggleNotebookFavorite(id)}
                   onPinPrimaryDiary={(id) => void pinPrimaryDiary(id)}
                   onRename={(id, title) => void renameNotebook(id, title)}
+                  onDuplicate={(id) => void duplicateNotebook(id)}
                   onMoveFolder={(id, fId) => void moveNotebookToFolder(id, fId)}
                   onUpdateTags={(id, tags) => void updateNotebookTags(id, tags)}
                   onTrash={(id) => void trashNotebook(id)}

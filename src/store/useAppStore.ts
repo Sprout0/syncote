@@ -28,7 +28,7 @@ import {
   updateNotebookMeta,
   type NotebookPatch,
 } from '../db/storage.ts';
-import { deletePagesFrom, PageTransferError, transferPages } from '../db/pageTransfer.ts';
+import { deletePagesFrom, duplicateNotebook, PageTransferError, transferPages } from '../db/pageTransfer.ts';
 import { DEFAULT_SETTINGS, DEFAULT_STICKERS } from '../db/defaults.ts';
 import { computeFittedNormalizedBox } from '../engine/imageOptimize.ts';
 import {
@@ -267,6 +267,7 @@ export interface AppState {
   openTabIds: string[];
   closeNotebookTab: (notebookId: string) => Promise<void>;
   renameNotebook: (notebookId: string, title: string) => Promise<void>;
+  duplicateNotebook: (notebookId: string) => Promise<void>;
   /** Habit / mood tracker: set one cell (habit done 1/0, mood 1–5 or 0 to clear) */
   setTrackerEntry: (notebookId: string, key: string, value: number) => Promise<void>;
   /** Tracker dialogs: choose a block to insert, or edit the habit list */
@@ -1410,6 +1411,23 @@ export const useAppStore = create<AppState>((set, get) => ({
     sessionStash.drop(notebookId);
   },
 
+  duplicateNotebook: (notebookId) =>
+    queuePageJob(async () => {
+      try {
+        if (!(await flushPendingPageSaves())) throw new PageTransferError(UNSAVED_INK);
+        const copy = await duplicateNotebook(notebookId);
+        set((s) => ({ notebooks: [copy, ...s.notebooks] }));
+        scheduleAutoSync();
+        get().showToast(`‘${copy.title}’ 노트를 만들었습니다.`);
+      } catch (err) {
+        get().showToast(
+          err instanceof PageTransferError
+            ? err.message
+            : '노트를 복제하지 못했습니다. 저장 공간을 확인해 주세요.',
+        );
+      }
+    }),
+
   renameNotebook: async (notebookId, title) => {
     const trimmed = title.trim();
     if (!trimmed) return;
@@ -1760,10 +1778,10 @@ export const useAppStore = create<AppState>((set, get) => ({
         await showStoredPages(notebookIds);
         const title = get().notebooks.find((n) => n.id === targetId)?.title ?? '';
         if (mode === 'copy') {
-          get().showToast(`${pageIds.length}쪽을 ‘${title}’에 복사했습니다.`);
+          get().showToast(`${pageIds.length}쪽을 ‘${title}’ 노트에 복사했습니다.`);
         } else {
           get().showToast(
-            sourceId === targetId ? `${pageIds.length}쪽의 순서를 바꿨습니다.` : `${pageIds.length}쪽을 ‘${title}’(으)로 옮겼습니다.`,
+            sourceId === targetId ? `${pageIds.length}쪽의 순서를 바꿨습니다.` : `${pageIds.length}쪽을 ‘${title}’ 노트로 옮겼습니다.`,
             { label: '되돌리기', run: () => undoPageJob(undo, notebookIds, pageIds, history) },
           );
         }
