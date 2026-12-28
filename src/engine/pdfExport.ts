@@ -13,6 +13,7 @@ import type {
   NotebookMeta,
   PageData,
   PageElement,
+  PageRef,
   StickerElement,
   Stroke,
   TextElement,
@@ -23,6 +24,7 @@ import { canvasHasTransparency } from './imageOptimize.ts';
 import { getStrokeSvgPath } from './inkRenderer.ts';
 import { drawPaperTemplateToPdfPage } from './paperTemplatesPdf.ts';
 import { getElementOpacity, splitElementsByLayer } from './elementOrder.ts';
+import { copySourcePages, reconnectLinks } from './pdfSourcePages.ts';
 import { drawTrackerBlock, type TrackerNotebook } from './trackerRender.ts';
 
 function hexToPdfRgb(hex: string) {
@@ -541,7 +543,11 @@ export async function exportNotebookToPdf(
   notebook: NotebookMeta,
   sourcePdfBytes: Uint8Array | ArrayBuffer | null,
   pagesById: Map<string, PageData>,
+  /** Only these pages; all when left out */
+  pageIds?: string[],
 ): Promise<Uint8Array> {
+  const chosen = pageIds ? new Set(pageIds) : null;
+  const pageRefs = chosen ? notebook.pages.filter((p) => chosen.has(p.pageId)) : notebook.pages;
   const outDoc = await PDFDocument.create();
   outDoc.setTitle(notebook.title);
   outDoc.setCreator('Syncote');
@@ -551,6 +557,19 @@ export async function exportNotebookToPdf(
     srcDoc = await PDFDocument.load(sourcePdfBytes, { ignoreEncryption: true });
   }
 
+  const sourceIndexOf = (ref: PageRef): number | null => {
+    if (ref.sourceType !== 'pdf' || !srcDoc || !ref.pdfPageNumber) return null;
+    const index = ref.pdfPageNumber - 1;
+    return index >= 0 && index < srcDoc.getPageCount() ? index : null;
+  };
+  const sourceIndexes = pageRefs.map(sourceIndexOf).filter((i): i is number => i !== null);
+  const sourceCopies = srcDoc ? await copySourcePages(outDoc, srcDoc, sourceIndexes) : [];
+  const exportedSource = new Map<number, PDFPage>();
+  sourceIndexes.forEach((index, i) => {
+    if (!exportedSource.has(index)) exportedSource.set(index, sourceCopies[i]);
+  });
+  let nextCopy = 0;
+
   const pdfPageById = new Map<string, PDFPage>();
   const exportedPages: Array<{
     pdfPage: PDFPage;
@@ -558,7 +577,7 @@ export async function exportNotebookToPdf(
     elements: PageElement[];
   }> = [];
 
-  for (const pageRef of notebook.pages) {
+  for (const pageRef of pageRefs) {
     const pageData = pagesById.get(pageRef.pageId);
     const trackerCtx = { nb: notebook, pageId: pageRef.pageId };
     const strokes = pageData?.strokes ?? [];
@@ -567,53 +586,51 @@ export async function exportNotebookToPdf(
       pageData?.elements ?? [],
     );
 
-    if (pageRef.sourceType === 'pdf' && srcDoc && pageRef.pdfPageNumber) {
-      const srcIdx = pageRef.pdfPageNumber - 1;
-      if (srcIdx >= 0 && srcIdx < srcDoc.getPageCount()) {
-        const [copied] = await outDoc.copyPages(srcDoc, [srcIdx]);
-        const intrinsicAngle = copied.getRotation().angle;
-        const totalRot = (intrinsicAngle + pageRef.rotation) % 360;
-        if (pageRef.rotation !== 0) {
-          copied.setRotation(degrees(totalRot));
-        }
-        outDoc.addPage(copied);
-
-        const box = copied.getCropBox() ?? copied.getMediaBox();
-        const { widthPt, heightPt } = getEffectivePageDimensionsPt(pageRef);
-
-        const frame: PdfPageFrame = {
-          widthPt,
-          heightPt,
-          box: { x: box.x, y: box.y, width: box.width, height: box.height },
-          rotation: totalRot,
-        };
-        if (belowElements.length > 0) {
-          await renderElementsToPdfPage(outDoc, copied, belowElements, frame, trackerCtx);
-        }
-
-        if (strokes.length > 0) {
-          const origin = getSvgOriginAndRotation(box, totalRot);
-          for (const stroke of strokes) {
-            const svgPath = getStrokeSvgPath(stroke, widthPt, heightPt);
-            if (!svgPath) continue;
-            copied.drawSvgPath(svgPath, {
-              x: origin.x,
-              y: origin.y,
-              rotate: origin.rotate,
-              color: hexToPdfRgb(stroke.color),
-              opacity: stroke.opacity,
-              blendMode:
-                stroke.tool === 'highlighter' ? BlendMode.Multiply : BlendMode.Normal,
-            });
-          }
-        }
-        if (aboveElements.length > 0) {
-          await renderElementsToPdfPage(outDoc, copied, aboveElements, frame, trackerCtx);
-        }
-        pdfPageById.set(pageRef.pageId, copied);
-        exportedPages.push({ pdfPage: copied, frame, elements: pageData?.elements ?? [] });
-        continue;
+    if (sourceIndexOf(pageRef) !== null) {
+      const copied = sourceCopies[nextCopy];
+      nextCopy += 1;
+      const intrinsicAngle = copied.getRotation().angle;
+      const totalRot = (intrinsicAngle + pageRef.rotation) % 360;
+      if (pageRef.rotation !== 0) {
+        copied.setRotation(degrees(totalRot));
       }
+      outDoc.addPage(copied);
+
+      const box = copied.getCropBox() ?? copied.getMediaBox();
+      const { widthPt, heightPt } = getEffectivePageDimensionsPt(pageRef);
+
+      const frame: PdfPageFrame = {
+        widthPt,
+        heightPt,
+        box: { x: box.x, y: box.y, width: box.width, height: box.height },
+        rotation: totalRot,
+      };
+      if (belowElements.length > 0) {
+        await renderElementsToPdfPage(outDoc, copied, belowElements, frame, trackerCtx);
+      }
+
+      if (strokes.length > 0) {
+        const origin = getSvgOriginAndRotation(box, totalRot);
+        for (const stroke of strokes) {
+          const svgPath = getStrokeSvgPath(stroke, widthPt, heightPt);
+          if (!svgPath) continue;
+          copied.drawSvgPath(svgPath, {
+            x: origin.x,
+            y: origin.y,
+            rotate: origin.rotate,
+            color: hexToPdfRgb(stroke.color),
+            opacity: stroke.opacity,
+            blendMode:
+              stroke.tool === 'highlighter' ? BlendMode.Multiply : BlendMode.Normal,
+          });
+        }
+      }
+      if (aboveElements.length > 0) {
+        await renderElementsToPdfPage(outDoc, copied, aboveElements, frame, trackerCtx);
+      }
+      pdfPageById.set(pageRef.pageId, copied);
+      exportedPages.push({ pdfPage: copied, frame, elements: pageData?.elements ?? [] });
+      continue;
     }
 
     // Template page (or fallback blank page)
@@ -656,6 +673,7 @@ export async function exportNotebookToPdf(
     exportedPages.push({ pdfPage: added, frame: templateFrame, elements: pageData?.elements ?? [] });
   }
 
+  reconnectLinks(outDoc, exportedSource, sourceCopies);
   for (const entry of exportedPages) {
     for (const el of entry.elements) {
       if (!el.linkPageId) continue;
@@ -667,27 +685,6 @@ export async function exportNotebookToPdf(
   }
 
   return outDoc.save();
-}
-
-export async function downloadNotebookPdf(
-  notebook: NotebookMeta,
-  sourcePdfBlob: Blob | null,
-  pagesMap: Map<string, PageData>,
-): Promise<void> {
-  const bytes = sourcePdfBlob ? await sourcePdfBlob.arrayBuffer() : null;
-  const pdfBytes = await exportNotebookToPdf(notebook, bytes, pagesMap);
-  const blobCopy = new Uint8Array(pdfBytes.byteLength);
-  blobCopy.set(pdfBytes);
-  const outBlob = new Blob([blobCopy], { type: 'application/pdf' });
-  const url = URL.createObjectURL(outBlob);
-  const a = document.createElement('a');
-  a.href = url;
-  const safeName = (notebook.title || 'syncote-note').replace(/[\\/:*?"<>|]+/g, '_');
-  a.download = `${safeName}.pdf`;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
 
 export { getPageSummaryLabel } from '../utils/pageOps.ts';

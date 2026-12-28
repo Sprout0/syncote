@@ -701,3 +701,14 @@
   background: rgba(220, 38, 38, 0.08);
 }
 
+
+.export-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.sample-diary-layout:disabled {
+  opacity: 0.45;
+  cursor: default;
+}

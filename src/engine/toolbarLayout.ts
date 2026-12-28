@@ -51,7 +51,7 @@ export const TOOLBAR_ITEM_DEFS: ToolbarItemDef[] = [
   { id: 'pageDrawer', label: '페이지 관리', group: 'more', defaultOnBar: true, overflowRank: 12 },
   { id: 'calendar', label: '캘린더', group: 'more', defaultOnBar: true, overflowRank: 11 },
   { id: 'sync', label: 'Google Drive 동기화', group: 'more', defaultOnBar: true, overflowRank: 10 },
-  { id: 'export', label: 'PDF 내보내기', group: 'more', defaultOnBar: false, overflowRank: 8 },
+  { id: 'export', label: '내보내기·공유', group: 'more', defaultOnBar: false, overflowRank: 8 },
   { id: 'palmRejection', label: '펜 전용 모드', group: 'more', defaultOnBar: false, overflowRank: 7 },
   { id: 'settings', label: '환경설정', group: 'more', defaultOnBar: false, overflowRank: 9 },
 ];
