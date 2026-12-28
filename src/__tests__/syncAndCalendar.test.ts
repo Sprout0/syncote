@@ -306,12 +306,16 @@ vi.mock('../db/storage.ts', async (importOriginal) => {
         mockStore.enqueue('page-delete', pageId, nbId);
       }
     },
-    updateNotebookMeta: async (notebookId: string, patch: Partial<NotebookMeta>) => {
+    updateNotebookMeta: async (
+      notebookId: string,
+      patchOrFn: Partial<NotebookMeta> | ((cur: NotebookMeta) => Partial<NotebookMeta>),
+    ) => {
       const nb = mockStore.db.notebooks.find((n) => n.id === notebookId);
       if (!nb) return null;
+      const patch = typeof patchOrFn === 'function' ? patchOrFn(nb) : patchOrFn;
       const updated: NotebookMeta = {
         ...nb,
-        ...patch,
+        ...stampNotebookPatch(nb, patch, Date.now()),
         updatedAt: Date.now(),
       };
       mockStore.db.notebooks = mockStore.db.notebooks.map((n) =>
@@ -415,6 +419,8 @@ import {
 } from '../sync/conflictMerge.ts';
 import { revokeGoogleToken, saveGoogleSession } from '../sync/googleAuth.ts';
 import { runIncrementalSync } from '../sync/syncEngine.ts';
+import { stampNotebookPatch } from '../engine/notebookChanges.ts';
+import { deletePageData, updateNotebookMeta } from '../db/storage.ts';
 import {
   TRASH_RETENTION_MS,
   getTrashRemainingDays,
@@ -1068,6 +1074,90 @@ describe('Milestone 3: conflictMerge, Drive incremental sync, Google Calendar & 
     const resDelete = await runIncrementalSync('tok_test');
     expect(resDelete.deletedCount).toBeGreaterThanOrEqual(1);
     expect(mockStore.db.notebooks.find((n) => n.id === nbId)).toBeUndefined();
+  });
+
+  it('brings two devices to the same notebook info after both changed it offline', async () => {
+    const drive = createFakeDriveServer();
+    vi.stubGlobal('fetch', drive.fetchMock as unknown as typeof fetch);
+    // Two devices = two copies of the local database sharing one Drive
+    const devices: Record<string, typeof mockStore.db> = {};
+    const on = (name: string) => {
+      if (!devices[name]) {
+        mockStore.reset();
+        devices[name] = { ...mockStore.db, pagesData: new Map(), pdfBlobs: new Map(), syncMeta: new Map() };
+      }
+      Object.assign(mockStore.db, devices[name]);
+    };
+    const leave = (name: string) => {
+      devices[name] = { ...mockStore.db };
+    };
+    const sync = async (name: string) => {
+      on(name);
+      const res = await runIncrementalSync('tok_test');
+      leave(name);
+      return res;
+    };
+    const nbOf = (name: string) => devices[name].notebooks.find((n) => n.id === 'nb_two')!;
+    const tick = () => new Promise((r) => setTimeout(r, 5));
+    const ref = (pageId: string): PageRef => ({
+      pageId,
+      sourceType: 'template',
+      template: 'lined',
+      widthPt: 595,
+      heightPt: 842,
+      rotation: 0,
+    });
+
+    on('A');
+    mockStore.db.notebooks = [
+      {
+        schemaVersion: SYNCOTE_SCHEMA_VERSION,
+        id: 'nb_two',
+        title: '원래 제목',
+        folderId: null,
+        tags: [],
+        favorite: false,
+        isPrimaryDiary: false,
+        coverColor: '#111111',
+        hasSourcePdf: false,
+        viewMode: 'single',
+        pages: [ref('p1'), ref('p2'), ref('p3')],
+        dateMap: {},
+        createdAt: 1000,
+        updatedAt: 1000,
+      },
+    ];
+    mockStore.enqueue('notebook-meta', 'nb_two', 'nb_two');
+    leave('A');
+    await sync('A');
+    await sync('B');
+    expect(nbOf('B').title).toBe('원래 제목');
+
+    // A: rename, insert a page after p1, delete p2 — and syncs
+    await tick();
+    on('A');
+    await deletePageData('p2', 'nb_two');
+    await updateNotebookMeta('nb_two', { title: '바꾼 제목', pages: [ref('p1'), ref('new'), ref('p3')] });
+    leave('A');
+    await sync('A');
+    // B has not downloaded that yet and only bookmarks a page and turns to it
+    await tick();
+    on('B');
+    await updateNotebookMeta('nb_two', (n) => ({
+      pages: n.pages.map((p) => (p.pageId === 'p3' ? { ...p, bookmarked: true } : p)),
+      lastOpenedPageId: 'p3',
+    }));
+    leave('B');
+    await sync('B');
+    await sync('A');
+
+    for (const name of ['A', 'B']) {
+      expect(nbOf(name).title).toBe('바꾼 제목');
+      expect(nbOf(name).pages.map((p) => p.pageId + (p.bookmarked ? '*' : ''))).toEqual(['p1', 'new', 'p3*']);
+    }
+    // Settled: nothing keeps bouncing between the devices
+    const settled = [await sync('B'), await sync('A')];
+    expect(settled.map((r) => r.uploadedCount)).toEqual([0, 0]);
   });
 
   it('sorts and caches Google Calendar events, formats checklists, and uses exclusive all-day end date', async () => {

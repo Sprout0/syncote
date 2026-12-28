@@ -35,6 +35,7 @@ import {
 } from '../utils/pageOps.ts';
 import { COVER_PALETTE, DEFAULT_SETTINGS, DEFAULT_STICKERS } from './defaults.ts';
 import { normalizeToolbarLayout } from '../engine/toolbarLayout.ts';
+import { stampNotebookPatch } from '../engine/notebookChanges.ts';
 import {
   collectAssetIds,
   dehydratePage,
@@ -617,7 +618,10 @@ export async function deleteFolder(folderId: string): Promise<void> {
   await db.transaction('rw', db.folders, db.notebooks, db.syncQueue, db.syncMeta, async () => {
     const affected = await db.notebooks.where('folderId').equals(folderId).toArray();
     for (const nb of affected) {
-      await db.notebooks.update(nb.id, { folderId: null, updatedAt: now });
+      await db.notebooks.update(nb.id, {
+        ...stampNotebookPatch(nb, { folderId: null }, now),
+        updatedAt: now,
+      });
       await db.syncQueue.put(notebookMetaQueueOp(nb.id, now));
     }
     await db.folders.delete(folderId);
@@ -898,6 +902,31 @@ export async function deletePageData(pageId: string, notebookId?: string): Promi
   });
 }
 
+/**
+ * Undoes deletePageData: drops the deletion record and saves the page content again (if it had
+ * any). Returns the restore time, which is later than the deletion (it may be synced already).
+ */
+export async function restorePageData(
+  pageId: string,
+  notebookId: string,
+  content: PageData | null,
+): Promise<number> {
+  const page = content ? await dehydratePage(content, localAssetStore) : null;
+  return db.transaction('rw', db.pages, db.syncQueue, db.syncMeta, async () => {
+    const tombstones = await loadTombstonesInCurrentTx();
+    const now = Math.max(Date.now(), (tombstones.pages[pageId]?.deletedAt ?? 0) + 1);
+    delete tombstones.pages[pageId];
+    await db.syncMeta.put({ key: TOMBSTONES_META_KEY, value: tombstones });
+    await db.syncQueue.delete(`page-delete:${notebookId}:${pageId}`);
+    if (page) {
+      await db.pages.put({ ...page, revision: page.revision + 1, updatedAt: now });
+      await db.syncQueue.put(pageQueueOp(notebookId, pageId, now));
+    }
+    await db.syncQueue.put(indexQueueOp(now));
+    return now;
+  });
+}
+
 export async function getNotebookPdfBlob(notebookId: string): Promise<Blob | null> {
   const rec = await db.pdfBlobs.get(notebookId);
   return rec?.blob ?? null;
@@ -908,13 +937,24 @@ export async function hasNotebookPdfBlob(notebookId: string): Promise<boolean> {
   return Boolean(rec?.blob);
 }
 
+/** A change to notebook info; as a function it gets the stored notebook, so quick changes add up */
+export type NotebookPatch =
+  | Partial<NotebookMeta>
+  | ((current: NotebookMeta) => Partial<NotebookMeta>);
+
 export async function updateNotebookMeta(
   notebookId: string,
-  patch: Partial<NotebookMeta>,
+  patch: NotebookPatch,
 ): Promise<NotebookMeta | undefined> {
-  const now = Date.now();
   await db.transaction('rw', db.notebooks, db.syncQueue, async () => {
-    await db.notebooks.update(notebookId, { ...patch, updatedAt: now });
+    const current = await db.notebooks.get(notebookId);
+    if (!current) return;
+    const now = Date.now();
+    const next = typeof patch === 'function' ? patch(current) : patch;
+    await db.notebooks.update(notebookId, {
+      ...stampNotebookPatch(current, next, now),
+      updatedAt: now,
+    });
     await db.syncQueue.bulkPut([
       notebookMetaQueueOp(notebookId, now),
       indexQueueOp(now),
@@ -931,7 +971,7 @@ export async function setPrimaryDiary(notebookId: string): Promise<void> {
       const nextPrimary = nb.id === notebookId;
       if (nb.isPrimaryDiary !== nextPrimary || nb.id === notebookId) {
         await db.notebooks.update(nb.id, {
-          isPrimaryDiary: nextPrimary,
+          ...stampNotebookPatch(nb, { isPrimaryDiary: nextPrimary }, now),
           updatedAt: now,
         });
         await db.syncQueue.put(notebookMetaQueueOp(nb.id, now));

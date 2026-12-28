@@ -479,6 +479,7 @@ async function executeIncrementalSync(accessToken: string): Promise<SyncRunResul
         remoteMetaRes.data,
         remoteMetaRes.data,
         mergedTombstones.pages,
+        (pageId) => remoteManifest.pages[pageId]?.updatedAt ?? 0,
       );
       await applyRemoteNotebookMeta(cleanMeta);
       downloadedCount += 1;
@@ -582,6 +583,14 @@ async function executeIncrementalSync(accessToken: string): Promise<SyncRunResul
       return id;
     };
 
+    // When pages were last written, to tell "deleted" from "written on after the deletion"
+    const localEditTimes = new Map<string, number>();
+    if (Object.values(mergedTombstones.pages).some((t) => t.notebookId === nbId)) {
+      for (const p of await listAllPagesForNotebook(nbId)) localEditTimes.set(p.pageId, p.updatedAt);
+    }
+    const pageEditedAt = (pageId: string): number =>
+      Math.max(localEditTimes.get(pageId) ?? 0, remoteManifest?.pages[pageId]?.updatedAt ?? 0);
+
     if (remoteMetaChanged) {
       const nbFolderId = await getOrEnsureNbFolderId();
       const remoteMetaRes = await downloadJsonWithFallback<NotebookMeta>(accessToken, {
@@ -590,12 +599,15 @@ async function executeIncrementalSync(accessToken: string): Promise<SyncRunResul
         parentId: nbFolderId,
       });
       if (remoteMetaRes) {
+        // Read again: the notebook may have been changed here while downloading
+        const latestNb = (await getNotebookMeta(nbId)) ?? localNb;
         const mergedMeta = mergeNotebookMeta(
-          localNb,
+          latestNb,
           remoteMetaRes.data,
           mergedTombstones.pages,
+          pageEditedAt,
         );
-        const changedLocally = JSON.stringify(mergedMeta) !== JSON.stringify(localNb);
+        const changedLocally = JSON.stringify(mergedMeta) !== JSON.stringify(latestNb);
         if (changedLocally) {
           await applyRemoteNotebookMeta(mergedMeta);
           downloadedCount += 1;
@@ -626,12 +638,14 @@ async function executeIncrementalSync(accessToken: string): Promise<SyncRunResul
       }
     } else if (localMetaChanged || !remoteManifest) {
       const nbFolderId = await getOrEnsureNbFolderId();
+      const latestNb = (await getNotebookMeta(nbId)) ?? localNb;
       const cleanedMeta = mergeNotebookMeta(
-        localNb,
-        localNb,
+        latestNb,
+        latestNb,
         mergedTombstones.pages,
+        pageEditedAt,
       );
-      if (JSON.stringify(cleanedMeta) !== JSON.stringify(localNb)) {
+      if (JSON.stringify(cleanedMeta) !== JSON.stringify(latestNb)) {
         await applyRemoteNotebookMeta(cleanedMeta);
       }
       effectiveNb = cleanedMeta;
