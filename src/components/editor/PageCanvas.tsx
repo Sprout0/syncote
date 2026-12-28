@@ -40,6 +40,7 @@ import {
 } from '../../engine/colorSampling.ts';
 import type { SearchRect } from '../../engine/pageSearch.ts';
 import { recognizeShape } from '../../engine/shapeRecognition.ts';
+import { isLocked, withLock } from '../../engine/elementLock.ts';
 import { findScribbleVictims } from '../../engine/scribbleErase.ts';
 import type { ZoomBox } from '../../store/useAppStore.ts';
 import type {
@@ -136,6 +137,7 @@ interface PageCanvasProps {
   onDeleteElement: (pageId: string, elementId: string) => void;
   onReorderElement?: (pageId: string, elementId: string, action: ElementOrderAction) => void;
   onSetElementBelowInk?: (pageId: string, elementId: string, belowInk: boolean) => void;
+  onSetElementsLocked?: (pageId: string, ids: string[], locked: boolean) => void;
   onToggleTapeReveal: (pageId: string, elementId: string) => void;
   onSelectElement: (id: string | null) => void;
   onStartEditText: (id: string | null) => void;
@@ -207,6 +209,7 @@ export function PageCanvas({
   onDeleteElement,
   onReorderElement,
   onSetElementBelowInk,
+  onSetElementsLocked,
   onToggleTapeReveal,
   onSelectElement,
   onStartEditText,
@@ -1044,9 +1047,12 @@ export function PageCanvas({
     );
 
     // Elements sent below the handwriting are a writing surface for the pen: a still pen must not
-    // long-press-select them (finger / mouse long-press still does).
+    // long-press-select them (finger / mouse long-press still does). Same for locked ones, except
+    // that tapping locked tape still opens it.
     const penSelectableElements =
-      native.pointerType === 'pen' ? elements.filter((el) => !isBelowInk(el)) : elements;
+      native.pointerType === 'pen'
+        ? elements.filter((el) => !isBelowInk(el) && (!isLocked(el) || el.kind === 'tape'))
+        : elements;
     const hitEl = !sPenErase
       ? findHitElementAtPoint(penSelectableElements, firstPt.x, firstPt.y, pageAspect)
       : null;
@@ -1055,6 +1061,7 @@ export function PageCanvas({
     downMovedRef.current = false;
 
     const startElementLongPress = (targetEl: PageElement, holdX: number, holdY: number) => {
+      if (native.pointerType === 'pen' && isLocked(targetEl)) return;
       holdRingTimerRef.current = setTimeout(() => {
         onLinkHoldStateChange({ x: holdX, y: holdY, kind: 'element' });
       }, 110);
@@ -1716,7 +1723,7 @@ export function PageCanvas({
 
   const handleDuplicateElement = (pId: string, el: PageElement) => {
     const cloned: PageElement = {
-      ...el,
+      ...withLock(el, false),
       id: createId('el'),
       x: Math.min(0.9, el.x + 0.03),
       y: Math.min(0.9, el.y + 0.03),
@@ -1860,6 +1867,7 @@ export function PageCanvas({
         onLiveDragChange={setElementLiveDrag}
         onReorderElement={onReorderElement}
         onSetElementBelowInk={onSetElementBelowInk}
+        onSetElementsLocked={onSetElementsLocked}
         cssWidth={cssWidth}
         cssHeight={cssHeight}
         elements={elements}
@@ -1991,6 +1999,15 @@ export function PageCanvas({
           const next = setElementsBelowInk(elements, new Set(pageSelection.elementIds), below);
           if (next !== elements) onApplyPageSnapshot(pageRef.pageId, strokes, next, true);
         }}
+        onLockElements={
+          onSetElementsLocked && pageSelection
+            ? () => {
+                onSetElementsLocked(pageRef.pageId, pageSelection.elementIds, true);
+                onSetLassoSelection(null);
+                onShowToast('잠갔습니다. 손 도구로 톡 누르면 풀 수 있습니다.');
+              }
+            : undefined
+        }
         onMoveElementsToEdge={(edge) => {
           if (!pageSelection) return;
           const next = moveElementsToEdge(elements, new Set(pageSelection.elementIds), edge);

@@ -6,6 +6,7 @@ import {
   Copy,
   Layers,
   Link2,
+  Lock,
   Palette,
   Minus,
   Plus,
@@ -16,6 +17,7 @@ import {
 } from 'lucide-react';
 import { PEN_SWATCHES } from '../../db/defaults.ts';
 import { clampElementOpacity, getElementOpacity, isBelowInk } from '../../engine/elementOrder.ts';
+import { canLock } from '../../engine/elementLock.ts';
 import type { Point2D } from '../../engine/lasso.ts';
 import { placeSelectionBar } from '../../engine/selectionBar.ts';
 import type { LassoSelection, PageElement } from '../../types/schema.ts';
@@ -48,6 +50,7 @@ interface LassoSelectionOverlayProps {
   /** Elements (images, stickers, tapes, text) inside the selection — enables layer/opacity tools */
   selectedElements?: PageElement[];
   onSetElementsBelowInk?: (belowInk: boolean) => void;
+  onLockElements?: () => void;
   onMoveElementsToEdge?: (edge: 'front' | 'back') => void;
   /** Live opacity preview while dragging; `final` = gesture finished */
   onSetElementsOpacity?: (opacity: number, final: boolean) => void;
@@ -74,6 +77,7 @@ export function LassoSelectionOverlay({
   onDelete,
   selectedElements = [],
   onSetElementsBelowInk,
+  onLockElements,
   onMoveElementsToEdge,
   onSetElementsOpacity,
 }: LassoSelectionOverlayProps) {
@@ -322,6 +326,18 @@ export function LassoSelectionOverlay({
                   }
                 >
                   <Layers size={13} /> {allBelowInk ? '필기 위로' : '필기 아래로'}
+                </button>
+              )}
+              {onLockElements && selectedElements.some(canLock) && (
+                <button
+                  type="button"
+                  id="btn-lasso-lock"
+                  className="el-bar-btn"
+                  onClick={onLockElements}
+                  title="선택한 객체 잠그기 (움직이지 않게 고정)"
+                  aria-label="선택한 객체 잠그기"
+                >
+                  <Lock size={13} />
                 </button>
               )}
               {hasElements && onMoveElementsToEdge && (

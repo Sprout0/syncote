@@ -53,6 +53,7 @@ import {
   saveGoogleSession,
 } from '../sync/googleAuth.ts';
 import { clampZoom } from '../engine/zoomAnchor.ts';
+import { withLock } from '../engine/elementLock.ts';
 import { normalizeToolbarLayout } from '../engine/toolbarLayout.ts';
 import { pushRecentColor as pushRecentColorToList } from '../engine/colorSampling.ts';
 import type { SearchRect } from '../engine/pageSearch.ts';
@@ -320,6 +321,7 @@ export interface AppState {
   deletePageElement: (pageId: string, elementId: string) => void;
   reorderPageElement: (pageId: string, elementId: string, action: ElementOrderAction) => void;
   setPageElementBelowInk: (pageId: string, elementId: string, belowInk: boolean) => void;
+  setElementsLocked: (pageId: string, ids: string[], locked: boolean) => void;
   toggleMaskingTapeReveal: (pageId: string, elementId: string) => void;
   setAllTapesRevealed: (pageId: string, revealed: boolean) => void;
   undo: (pageId?: string) => void;
@@ -1820,6 +1822,17 @@ export const useAppStore = create<AppState>((set, get) => ({
     get().applyPageSnapshot(pageId, strokes, setElementBelowInk(elements, elementId, belowInk), true);
   },
 
+  setElementsLocked: (pageId, ids, locked) => {
+    const prev = get().pagesData[pageId];
+    if (!prev) return;
+    const elements = prev.elements ?? [];
+    const next = elements.map((el) => (ids.includes(el.id) ? withLock(el, locked) : el));
+    if (next.every((el, i) => el === elements[i])) return;
+    get().applyPageSnapshot(pageId, prev.strokes, next, true);
+    const editing = get().editingTextId;
+    if (locked && editing && ids.includes(editing)) set({ editingTextId: null });
+  },
+
   toggleMaskingTapeReveal: (pageId, elementId) => {
     const prev = get().pagesData[pageId];
     const elements = prev?.elements ?? [];
@@ -1978,7 +1991,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       };
     });
     const newElements = clip.elements.map((el) => ({
-      ...el,
+      ...withLock(el, false),
       id: createId('el'),
       x: Math.min(0.9, el.x + dx),
       y: Math.min(0.9, el.y + dy),

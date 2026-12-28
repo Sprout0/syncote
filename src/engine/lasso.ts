@@ -5,6 +5,7 @@ import type {
 } from '../types/schema.ts';
 import { clampNormalized, createId } from '../utils/pageOps.ts';
 import { computeStrokeBBox } from './inkRenderer.ts';
+import { isLocked } from './elementLock.ts';
 import { normalizeElementOrder } from './elementOrder.ts';
 
 export interface Point2D {
@@ -67,6 +68,7 @@ export function selectItemsInLasso(
   }
 
   for (const el of elements) {
+    if (isLocked(el)) continue;
     const cx = el.x + el.w / 2;
     const cy = el.y + el.h / 2;
     const corners: Point2D[] = [
