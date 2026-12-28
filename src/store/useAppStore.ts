@@ -39,6 +39,7 @@ import { stampPageChanges } from '../engine/pageChanges.ts';
 import {
   moveElementInStack,
   setElementBelowInk,
+  setElementsBelowInk,
   type ElementOrderAction,
 } from '../engine/elementOrder.ts';
 import { clearCachedCalendarEvents } from '../sync/calendarClient.ts';
@@ -54,7 +55,7 @@ import {
   saveGoogleSession,
 } from '../sync/googleAuth.ts';
 import { clampZoom } from '../engine/zoomAnchor.ts';
-import { withLock } from '../engine/elementLock.ts';
+import { isLocked, withLock } from '../engine/elementLock.ts';
 import { normalizeToolbarLayout } from '../engine/toolbarLayout.ts';
 import { pushRecentColor as pushRecentColorToList } from '../engine/colorSampling.ts';
 import type { SearchRect } from '../engine/pageSearch.ts';
@@ -1834,8 +1835,13 @@ export const useAppStore = create<AppState>((set, get) => ({
     const prev = get().pagesData[pageId];
     if (!prev) return;
     const elements = prev.elements ?? [];
-    const next = elements.map((el) => (ids.includes(el.id) ? withLock(el, locked) : el));
+    let next = elements.map((el) => (ids.includes(el.id) ? withLock(el, locked) : el));
     if (next.every((el, i) => el === elements[i])) return;
+    if (locked) {
+      // Writing on a locked object must show, so it goes under the ink; tape is there to cover
+      const under = next.filter((el) => ids.includes(el.id) && isLocked(el) && el.kind !== 'tape' && !el.belowInk);
+      next = setElementsBelowInk(next, new Set(under.map((el) => el.id)), true);
+    }
     get().applyPageSnapshot(pageId, prev.strokes, next, true);
     const editing = get().editingTextId;
     if (locked && editing && ids.includes(editing)) set({ editingTextId: null });

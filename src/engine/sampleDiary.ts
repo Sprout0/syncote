@@ -119,7 +119,6 @@ function getUtcFirstDayOfMonth(year: number, month1To12: number): number {
   return new Date(Date.UTC(year, month1To12 - 1, 1)).getUTCDay();
 }
 
-/** The month a week mostly belongs to (its Thursday), clamped to the diary year */
 /** 'YYYY-MM-DD' of the first in-month day after Sunday in each Sun–Sat row (or its lone Sunday) */
 function calendarRowWeekKeys(year: number, month0: number): string[] {
   const firstDow = getUtcFirstDayOfMonth(year, month0 + 1);
@@ -144,6 +143,7 @@ export function weekRowLabels(year: number, month0: number): (string | null)[] {
   return weeks.map((w, i) => (w === weeks[i - 1] ? null : `W${pad2(w + 1)}`));
 }
 
+/** The month a week mostly belongs to (its Thursday), clamped to the diary year */
 function getPrimaryMonthForWeek(weekMondayMs: number, year: number): number {
   const thursday = new Date(weekMondayMs + 3 * DAY_MS);
   const y = thursday.getUTCFullYear();
