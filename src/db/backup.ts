@@ -8,7 +8,7 @@ import type {
 import { createId } from '../utils/pageOps.ts';
 import { collectAssetIds, collectNotebookAssetIds, type AssetRecord } from './pageAssets.ts';
 import {
-  addRestoredNotebook,
+  addWholeNotebook,
   addRestoredShared,
   db,
   loadAppSettings,
@@ -245,7 +245,7 @@ export async function restoreBackup(
 
     if (isHere || tombstones.notebooks[part.id]) ({ meta, pages } = withNewIds(meta, pages));
     const others = await db.notebooks.toArray();
-    await addRestoredNotebook(
+    await addWholeNotebook(
       {
         ...meta,
         title: isHere ? `${meta.title} (백업)` : meta.title,

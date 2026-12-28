@@ -28,7 +28,7 @@ import {
   updateNotebookMeta,
   type NotebookPatch,
 } from '../db/storage.ts';
-import { deletePagesFrom, PageTransferError, transferPages } from '../db/pageTransfer.ts';
+import { deletePagesFrom, duplicateNotebook, PageTransferError, transferPages } from '../db/pageTransfer.ts';
 import { DEFAULT_SETTINGS, DEFAULT_STICKERS } from '../db/defaults.ts';
 import { computeFittedNormalizedBox } from '../engine/imageOptimize.ts';
 import {
@@ -267,6 +267,7 @@ export interface AppState {
   openTabIds: string[];
   closeNotebookTab: (notebookId: string) => Promise<void>;
   renameNotebook: (notebookId: string, title: string) => Promise<void>;
+  duplicateNotebook: (notebookId: string) => Promise<void>;
   /** Habit / mood tracker: set one cell (habit done 1/0, mood 1–5 or 0 to clear) */
   setTrackerEntry: (notebookId: string, key: string, value: number) => Promise<void>;
   /** Tracker dialogs: choose a block to insert, or edit the habit list */
@@ -470,6 +471,8 @@ export function resetNotebookSessionsForTests(): void {
 }
 const saveTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const pendingSavePayloads = new Map<string, PendingSaveEntry>();
+/** The latest contents of each page that are not known to be saved */
+const newestSaves = new Map<string, PendingSaveEntry>();
 /** Saves being written right now, by page */
 const runningPageSaves = new Map<string, Promise<unknown>>();
 let autoSyncTimer: ReturnType<typeof setTimeout> | null = null;
@@ -514,30 +517,38 @@ function scheduleAutoSync(delayMs = 2500): void {
   }, delayMs);
 }
 
+/** A failed save stays pending, unless newer contents are waiting. @returns false if it failed */
+async function writePageSave(entry: PendingSaveEntry): Promise<boolean> {
+  const { notebookId, pageId, strokes, elements, deletedIds } = entry;
+  const saved = await savePageData(notebookId, pageId, strokes, elements, deletedIds).then(
+    () => true,
+    () => false,
+  );
+  if (newestSaves.get(pageId) === entry) {
+    if (saved) newestSaves.delete(pageId);
+    else pendingSavePayloads.set(pageId, entry);
+  }
+  return saved;
+}
+
 /** @returns false if something could not be saved */
 export async function flushPendingPageSaves(): Promise<boolean> {
-  const entries = Array.from(pendingSavePayloads.values());
-  for (const timer of saveTimers.values()) {
-    clearTimeout(timer);
+  const stopTimers = () => {
+    for (const timer of saveTimers.values()) clearTimeout(timer);
+    saveTimers.clear();
+  };
+  stopTimers();
+  while (runningPageSaves.size > 0) {
+    await Promise.all(runningPageSaves.values());
+    stopTimers(); // of ink written meanwhile
   }
-  saveTimers.clear();
-  pendingSavePayloads.clear();
-  await Promise.all(runningPageSaves.values());
+  const entries = Array.from(pendingSavePayloads.values());
   if (entries.length === 0) return true;
+  pendingSavePayloads.clear();
 
-  const saved = await Promise.all(
-    entries.map((entry) =>
-      savePageData(
-        entry.notebookId,
-        entry.pageId,
-        entry.strokes,
-        entry.elements,
-        entry.deletedIds,
-      ).catch(() => null),
-    ),
-  );
+  const saved = await Promise.all(entries.map(writePageSave));
   scheduleAutoSync();
-  return saved.every((page) => page !== null);
+  return saved.every(Boolean);
 }
 
 function schedulePageSave(
@@ -549,18 +560,16 @@ function schedulePageSave(
 ): void {
   const existing = saveTimers.get(pageId);
   if (existing) clearTimeout(existing);
-  pendingSavePayloads.set(pageId, { notebookId, pageId, strokes, elements, deletedIds });
+  const entry: PendingSaveEntry = { notebookId, pageId, strokes, elements, deletedIds };
+  pendingSavePayloads.set(pageId, entry);
+  newestSaves.set(pageId, entry);
   const timer = setTimeout(() => {
     saveTimers.delete(pageId);
     pendingSavePayloads.delete(pageId);
-    const running = savePageData(notebookId, pageId, strokes, elements, deletedIds)
-      .then(() => {
-        scheduleAutoSync();
-      })
-      .catch(() => null)
-      .finally(() => {
-        if (runningPageSaves.get(pageId) === running) runningPageSaves.delete(pageId);
-      });
+    const running = writePageSave(entry).then((saved) => {
+      if (saved) scheduleAutoSync();
+      if (runningPageSaves.get(pageId) === running) runningPageSaves.delete(pageId);
+    });
     runningPageSaves.set(pageId, running);
   }, 260);
   saveTimers.set(pageId, timer);
@@ -572,6 +581,7 @@ async function settlePageSave(pageId: string): Promise<void> {
   if (timer) clearTimeout(timer);
   saveTimers.delete(pageId);
   pendingSavePayloads.delete(pageId);
+  newestSaves.delete(pageId);
   await runningPageSaves.get(pageId);
 }
 
@@ -1410,6 +1420,23 @@ export const useAppStore = create<AppState>((set, get) => ({
     sessionStash.drop(notebookId);
   },
 
+  duplicateNotebook: (notebookId) =>
+    queuePageJob(async () => {
+      try {
+        if (!(await flushPendingPageSaves())) throw new PageTransferError(UNSAVED_INK);
+        const copy = await duplicateNotebook(notebookId);
+        set((s) => ({ notebooks: [copy, ...s.notebooks] }));
+        scheduleAutoSync();
+        get().showToast(`‘${copy.title}’ 노트를 만들었습니다.`);
+      } catch (err) {
+        get().showToast(
+          err instanceof PageTransferError
+            ? err.message
+            : '노트를 복제하지 못했습니다. 저장 공간을 확인해 주세요.',
+        );
+      }
+    }),
+
   renameNotebook: async (notebookId, title) => {
     const trimmed = title.trim();
     if (!trimmed) return;
@@ -1503,6 +1530,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   permanentlyDeleteNotebook: async (notebookId) => {
+    for (const entry of [...newestSaves.values()]) {
+      if (entry.notebookId === notebookId) await settlePageSave(entry.pageId);
+    }
     await deleteNotebook(notebookId);
     const closingActive = get().activeNotebookId === notebookId;
     set((s) => ({
@@ -1751,19 +1781,22 @@ export const useAppStore = create<AppState>((set, get) => ({
     queuePageJob(async () => {
       const sourceId = get().activeNotebookId;
       if (!sourceId) return false;
-      const history = get().historyByPage;
-      try {
+      const saveInk = async () => {
         if (!(await flushPendingPageSaves())) throw new PageTransferError(UNSAVED_INK);
-        const { undo } = await transferPages({ sourceId, targetId, pageIds, position, mode });
+      };
+      try {
+        await saveInk();
+        const { undo } = await transferPages({ sourceId, targetId, pageIds, position, mode, saveInk });
+        const history = get().historyByPage;
         const notebookIds = [...new Set([sourceId, targetId])];
         if (mode === 'move' && sourceId !== targetId) await Promise.all(pageIds.map(settlePageSave));
         await showStoredPages(notebookIds);
         const title = get().notebooks.find((n) => n.id === targetId)?.title ?? '';
         if (mode === 'copy') {
-          get().showToast(`${pageIds.length}쪽을 ‘${title}’에 복사했습니다.`);
+          get().showToast(`${pageIds.length}쪽을 ‘${title}’ 노트에 복사했습니다.`);
         } else {
           get().showToast(
-            sourceId === targetId ? `${pageIds.length}쪽의 순서를 바꿨습니다.` : `${pageIds.length}쪽을 ‘${title}’(으)로 옮겼습니다.`,
+            sourceId === targetId ? `${pageIds.length}쪽의 순서를 바꿨습니다.` : `${pageIds.length}쪽을 ‘${title}’ 노트로 옮겼습니다.`,
             { label: '되돌리기', run: () => undoPageJob(undo, notebookIds, pageIds, history) },
           );
         }

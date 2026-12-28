@@ -31,9 +31,13 @@ import {
   listFolders,
   listNotebooks,
   listSyncQueue,
+  keepPageAfterDeletion,
+  loadPagesToFetch,
   loadSyncTombstones,
   removeSyncQueueItems,
-  saveSyncTombstones,
+  restoreRemotePage,
+  savePagesToFetch,
+  updateSyncTombstones,
   setSyncMeta,
 } from '../db/storage.ts';
 import { mergeFolders, mergeNotebookMeta, mergePageData, mergeTombstones } from './conflictMerge.ts';
@@ -338,10 +342,14 @@ async function executeIncrementalSync(accessToken: string): Promise<SyncRunResul
 
   // 3. Merge tombstones
   const localTombstones = await loadSyncTombstones();
-  const mergedTombstones: SyncTombstones = mergeTombstones(
+  let mergedTombstones: SyncTombstones = mergeTombstones(
     localTombstones,
     remoteIndex?.tombstones ?? createEmptyTombstones(),
   );
+  /** Adds deletions made on this device since the sync started */
+  const addNewDeletions = async (): Promise<void> => {
+    mergedTombstones = mergeTombstones(await loadSyncTombstones(), mergedTombstones);
+  };
 
   // 4. Apply remote deletions locally
   const localNotebooksBefore = await listNotebooks();
@@ -362,7 +370,10 @@ async function executeIncrementalSync(accessToken: string): Promise<SyncRunResul
   for (const [pageId, info] of Object.entries(mergedTombstones.pages)) {
     const localPages = await listAllPagesForNotebook(info.notebookId);
     const localPg = localPages.find((p) => p.pageId === pageId);
-    if (localPg && localPg.updatedAt <= info.deletedAt) {
+    if (localPg && localPg.updatedAt <= info.deletedAt && dirtyPages.has(pageId)) {
+      // Written on here, which the other device did not know: that ink must not be lost
+      await keepPageAfterDeletion(pageId, info.deletedAt);
+    } else if (localPg && localPg.updatedAt <= info.deletedAt) {
       await applyRemoteDeletePage(pageId);
       await deleteSyncMeta(`pg_sync:${pageId}`);
       deletedCount += 1;
@@ -396,8 +407,29 @@ async function executeIncrementalSync(accessToken: string): Promise<SyncRunResul
     deletedCount += 1;
   }
 
+  /** Deleted here without knowing their latest contents (written on another device), by notebook */
+  const unseenPages = new Map<string, Map<string, { fileId: string; page: PageData }>>();
   for (const [pageId, nbId] of deletedPages.entries()) {
     const pgSync = await getSyncMeta<PageSyncRecord>(`pg_sync:${pageId}`);
+    const remotePg = remoteIndex?.notebooks[nbId]?.pages[pageId];
+    if (
+      remotePg &&
+      (pgSync ? remotePg.updatedAt > pgSync.syncedUpdatedAt : (await loadPagesToFetch(nbId)).includes(pageId)) &&
+      (await getNotebookMeta(nbId))
+    ) {
+      const nbFolderId = await ensureDriveFolder(accessToken, nbId, rootMeta.notebooksFolderId);
+      const pgRes = await downloadJsonWithFallback<PageData>(accessToken, {
+        fileId: pgSync?.fileId,
+        name: `${pageId}.json`,
+        parentId: await ensureDriveFolder(accessToken, 'pages', nbFolderId),
+      });
+      // The index can be ahead of the file, after writing here during a sync
+      if (pgRes && pgRes.data.updatedAt > (pgSync?.syncedUpdatedAt ?? 0)) {
+        const unseen = unseenPages.get(nbId) ?? new Map<string, { fileId: string; page: PageData }>();
+        unseenPages.set(nbId, unseen.set(pageId, { fileId: pgRes.fileId, page: pgRes.data }));
+        continue;
+      }
+    }
     if (pgSync?.fileId) {
       await trashDriveFile(accessToken, pgSync.fileId);
     } else {
@@ -459,6 +491,7 @@ async function executeIncrementalSync(accessToken: string): Promise<SyncRunResul
   for (const nbId of allNotebookIds) {
     const localNb = localNbMap.get(nbId);
     const remoteManifest = remoteManifests[nbId];
+    const unseen = unseenPages.get(nbId);
 
     // Skip tombstoned notebook unless local has a newer recreation
     const nbDeletedAt = mergedTombstones.notebooks[nbId] ?? 0;
@@ -491,6 +524,8 @@ async function executeIncrementalSync(accessToken: string): Promise<SyncRunResul
         mergedTombstones.pages,
         (pageId) => remoteManifest.pages[pageId]?.updatedAt ?? 0,
       );
+      // If the sync stops halfway, these pages look blank but are not
+      await savePagesToFetch(nbId, Object.keys(remoteManifest.pages));
       await applyRemoteNotebookMeta(cleanMeta);
       await fetchMissingAssets(collectNotebookAssetIds(cleanMeta));
       downloadedCount += 1;
@@ -553,6 +588,7 @@ async function executeIncrementalSync(accessToken: string): Promise<SyncRunResul
       }
 
       await setSyncMeta<NotebookSyncRecord>(`nb_sync:${nbId}`, nbSync);
+      await savePagesToFetch(nbId, []);
       continue;
     }
 
@@ -569,7 +605,7 @@ async function executeIncrementalSync(accessToken: string): Promise<SyncRunResul
       localNb.updatedAt > nbSync.syncedMetaUpdatedAt;
     const remoteMetaChanged = Boolean(
       remoteManifest &&
-        (!nbSync || remoteManifest.updatedAt > nbSync.syncedMetaUpdatedAt),
+        (!nbSync || unseen || remoteManifest.updatedAt > nbSync.syncedMetaUpdatedAt),
     );
 
     const getOrEnsureNbFolderId = async (): Promise<string> => {
@@ -596,11 +632,21 @@ async function executeIncrementalSync(accessToken: string): Promise<SyncRunResul
 
     // When pages were last written, to tell "deleted" from "written on after the deletion"
     const localEditTimes = new Map<string, number>();
-    if (Object.values(mergedTombstones.pages).some((t) => t.notebookId === nbId)) {
-      for (const p of await listAllPagesForNotebook(nbId)) localEditTimes.set(p.pageId, p.updatedAt);
-    }
+    for (const p of await listAllPagesForNotebook(nbId)) localEditTimes.set(p.pageId, p.updatedAt);
     const pageEditedAt = (pageId: string): number =>
-      Math.max(localEditTimes.get(pageId) ?? 0, remoteManifest?.pages[pageId]?.updatedAt ?? 0);
+      unseen?.has(pageId)
+        ? Infinity
+        : Math.max(localEditTimes.get(pageId) ?? 0, remoteManifest?.pages[pageId]?.updatedAt ?? 0);
+    // If the sync stops halfway, these pages look blank but are not
+    await savePagesToFetch(
+      nbId,
+      Object.entries(remoteManifest?.pages ?? {}).flatMap(([pageId, { updatedAt }]) =>
+        !localEditTimes.has(pageId) &&
+        (unseen?.has(pageId) || updatedAt > (mergedTombstones.pages[pageId]?.deletedAt ?? 0))
+          ? [pageId]
+          : [],
+      ),
+    );
 
     if (remoteMetaChanged) {
       const nbFolderId = await getOrEnsureNbFolderId();
@@ -611,7 +657,9 @@ async function executeIncrementalSync(accessToken: string): Promise<SyncRunResul
       });
       if (remoteMetaRes) {
         // Read again: the notebook may have been changed here while downloading
-        const latestNb = (await getNotebookMeta(nbId)) ?? localNb;
+        const latestNb = await getNotebookMeta(nbId);
+        if (!latestNb) continue; // deleted here meanwhile
+        await addNewDeletions();
         const mergedMeta = mergeNotebookMeta(
           latestNb,
           remoteMetaRes.data,
@@ -650,7 +698,9 @@ async function executeIncrementalSync(accessToken: string): Promise<SyncRunResul
       }
     } else if (localMetaChanged || !remoteManifest) {
       const nbFolderId = await getOrEnsureNbFolderId();
-      const latestNb = (await getNotebookMeta(nbId)) ?? localNb;
+      const latestNb = await getNotebookMeta(nbId);
+      if (!latestNb) continue; // deleted here meanwhile
+      await addNewDeletions();
       const cleanedMeta = mergeNotebookMeta(
         latestNb,
         latestNb,
@@ -677,6 +727,19 @@ async function executeIncrementalSync(accessToken: string): Promise<SyncRunResul
       nbSyncDirty = true;
       uploadedCount += 1;
       remoteNeedsIndexUpdate = true;
+    }
+
+    for (const [pageId, { fileId, page }] of unseen ?? []) {
+      if (!effectiveNb.pages.some((p) => p.pageId === pageId)) continue;
+      await restoreRemotePage(page, mergedTombstones.pages[pageId]?.deletedAt ?? 0);
+      await setSyncMeta<PageSyncRecord>(`pg_sync:${pageId}`, {
+        fileId,
+        notebookId: nbId,
+        syncedRevision: page.revision,
+        syncedUpdatedAt: remoteManifest?.pages[pageId]?.updatedAt ?? page.updatedAt,
+      });
+      dirtyPages.set(pageId, nbId);
+      downloadedCount += 1;
     }
 
     // PDF binary: upload at most once unless queued dirty, or download if missing locally
@@ -725,6 +788,7 @@ async function executeIncrementalSync(accessToken: string): Promise<SyncRunResul
 
     // Per-page incremental reconciliation
     const localPages = await listAllPagesForNotebook(nbId);
+    await addNewDeletions();
     const localPageMap = new Map(localPages.map((p) => [p.pageId, p]));
     const remotePagesManifest = remoteManifest?.pages ?? {};
     const candidatePageIds = new Set([
@@ -884,6 +948,7 @@ async function executeIncrementalSync(accessToken: string): Promise<SyncRunResul
       await fetchMissingAssets(collectAssetIds(pg));
     }
 
+    await savePagesToFetch(nbId, []);
     if (nbSyncDirty && nbSync) {
       await setSyncMeta<NotebookSyncRecord>(`nb_sync:${nbId}`, nbSync);
     }
@@ -955,7 +1020,7 @@ async function executeIncrementalSync(accessToken: string): Promise<SyncRunResul
   }
 
   // 9. Persist tombstones & converge syncote-index.json
-  await saveSyncTombstones(mergedTombstones);
+  mergedTombstones = await updateSyncTombstones((current) => mergeTombstones(current, mergedTombstones));
 
   const finalFolders = await listFolders();
   const finalNotebooks = await listNotebooks();

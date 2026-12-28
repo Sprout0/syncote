@@ -3,11 +3,11 @@
 import 'fake-indexeddb/auto';
 import { PDFDocument } from 'pdf-lib';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { deletePagesFrom, transferPages } from '../db/pageTransfer.ts';
+import { deletePagesFrom, duplicateNotebook, transferPages } from '../db/pageTransfer.ts';
 import { computeAssetId } from '../db/pageAssets.ts';
 import { db, loadNotebookPages, pruneUnusedAssets, savePageData } from '../db/storage.ts';
 import { getPdfPieceBlob } from '../engine/pdfPieces.ts';
-import { useAppStore } from '../store/useAppStore.ts';
+import { flushPendingPageSaves, useAppStore } from '../store/useAppStore.ts';
 import {
   SYNCOTE_SCHEMA_VERSION,
   type NotebookMeta,
@@ -363,6 +363,90 @@ describe('여러 쪽 삭제', () => {
   });
 });
 
+describe('노트 복제', () => {
+  const HABITS = { habits: [{ id: 'h1', name: '물', color: '#000', order: 0, updatedAt: 1 }], entries: { '2027-01-01|h:h1': { v: 1, t: 1 } } };
+  beforeEach(async () => {
+    await db.notebooks.put(
+      nb('book', [pdfPage('p1', 1), paper('p2', { bookmarked: true, changedAt: 5 })], {
+        title: '일기', folderId: 'f1', tags: ['집'], coverColor: '#abcdef', thumbnailDataUrl: PNG, viewMode: 'spread',
+        favorite: true, isPrimaryDiary: true, isQuickMemo: true, hasSourcePdf: true, tracker: HABITS,
+        dateMap: { '2027-01-02': 'p2' }, lastOpenedPageId: 'p2',
+      }),
+    );
+    await db.pdfBlobs.put({ notebookId: 'book', blob: new Blob(['%PDF 원본']), updatedAt: 1 });
+    await savePageData('book', 'p1', [stroke('s1')], [
+      el('t1', 'text', { linkPageId: 'p2' }),
+      el('i1', 'image', { dataUrl: PNG }),
+      el('k1', 'tracker', { trackerType: 'today' }),
+    ]);
+  });
+
+  it('사본의 필기를 바꿔도 원본은 그대로다', async () => {
+    const copy = await duplicateNotebook('book');
+    const [c1] = copy.pages.map((p) => p.pageId);
+    expect((await db.pages.get(c1))!.strokes).toHaveLength(1);
+    await savePageData(copy.id, c1, []);
+    expect((await db.pages.get('p1'))!.strokes).toHaveLength(1);
+    expect(await ids('book')).toEqual(['p1', 'p2']);
+  });
+
+  it('제목·폴더·태그·표지·트래커 기록·원본 PDF를 가져온다', async () => {
+    const copy = await duplicateNotebook('book');
+    expect(await stored(copy.id)).toMatchObject({
+      title: '일기 사본', folderId: 'f1', tags: ['집'], coverColor: '#abcdef', thumbnailDataUrl: PNG,
+      viewMode: 'spread', hasSourcePdf: true, tracker: HABITS,
+    });
+    expect(copy.pages).toMatchObject([{ sourceType: 'pdf', pdfPageNumber: 1 }, { bookmarked: true }]);
+    expect(await (await db.pdfBlobs.get(copy.id))!.blob.text()).toBe('%PDF 원본');
+    const queued = (await db.syncQueue.toArray()).map((q) => q.id);
+    expect(queued).toEqual(
+      expect.arrayContaining([`notebook-meta:${copy.id}`, `notebook-pdf:${copy.id}`, `page:${copy.id}:${copy.pages[0].pageId}`]),
+    );
+  });
+
+  it('링크와 날짜 연결이 사본의 쪽을 가리킨다', async () => {
+    const copy = await duplicateNotebook('book');
+    const [c1, c2] = copy.pages.map((p) => p.pageId);
+    expect(['p1', 'p2']).not.toContain(c2);
+    expect(copy.dateMap).toEqual({ '2027-01-02': c2 });
+    expect(copy.lastOpenedPageId).toBe(c2);
+    const elements = (await loadNotebookPages(copy.id)).get(c1)!.elements!;
+    expect(elements).toMatchObject([{ linkPageId: c2 }, { dataUrl: PNG }, { trackerType: 'today' }]);
+    // Its date still comes from the calendar links, like in the original
+    expect(elements[2]).not.toHaveProperty('dateKey');
+  });
+
+  it('대표 다이어리와 빠른 메모 표시는 빠진다', async () => {
+    const copy = await stored((await duplicateNotebook('book')).id);
+    expect([copy.isPrimaryDiary, copy.favorite, Boolean(copy.isQuickMemo)]).toEqual([false, false, false]);
+    expect((await stored('book')).isPrimaryDiary).toBe(true);
+  });
+
+  it("사본의 사본은 '사본 2'다", async () => {
+    const first = await duplicateNotebook('book');
+    const second = await duplicateNotebook(first.id);
+    expect([first.title, second.title]).toEqual(['일기 사본', '일기 사본 2']);
+    expect((await duplicateNotebook('book')).title).toBe('일기 사본 3');
+  });
+
+  it('원본 PDF가 이 기기에 없으면 복제하지 않는다', async () => {
+    await db.pdfBlobs.clear();
+    await expect(duplicateNotebook('book')).rejects.toThrow('원본 PDF');
+    expect(await db.notebooks.count()).toBe(3);
+  });
+
+  it('방금 쓴 획도 사본에 들어간다', async () => {
+    useAppStore.setState({
+      notebooks: await db.notebooks.toArray(), activeNotebookId: 'book', currentPageId: 'p2', pagesData: {}, historyByPage: {},
+    });
+    S().commitNewStroke('p2', stroke('fresh'));
+    await S().duplicateNotebook('book');
+    const copy = S().notebooks.find((n) => n.title === '일기 사본')!;
+    expect((await db.pages.get(copy.pages[1].pageId))!.strokes).toHaveLength(1);
+    expect(S().activeNotebookId).toBe('book');
+  });
+});
+
 describe('열려 있는 노트에서', () => {
   const open = async (id = 'from') => {
     useAppStore.setState({
@@ -430,6 +514,57 @@ describe('열려 있는 노트에서', () => {
     expect(S().toastMessage).toContain('못했습니다');
   });
 
+  it('저장에 실패한 획은 다시 시도하면 함께 옮겨진다', async () => {
+    await open();
+    S().commitNewStroke('a', stroke('fresh'));
+    const spy = vi.spyOn(db.pages, 'put').mockRejectedValue(new Error('QuotaExceeded'));
+    const move = () => S().transferSelectedPages({ targetId: 'to', pageIds: ['a'], position: END, mode: 'move' });
+    expect(await move()).toBe(false);
+    expect(await move()).toBe(false);
+    spy.mockRestore();
+    expect(await move()).toBe(true);
+    expect((await db.pages.get((await ids('to'))[2]))?.strokes).toHaveLength(1);
+  });
+
+  it('자동 저장에 실패한 획도 옮길 때 다시 저장한다', async () => {
+    await open();
+    const spy = vi.spyOn(db.pages, 'put').mockRejectedValue(new Error('QuotaExceeded'));
+    S().commitNewStroke('a', stroke('fresh'));
+    await new Promise((r) => setTimeout(r, 350));
+    spy.mockRestore();
+    expect(await S().transferSelectedPages({ targetId: 'to', pageIds: ['a'], position: END, mode: 'move' })).toBe(true);
+    expect((await db.pages.get((await ids('to'))[2]))?.strokes).toHaveLength(1);
+  });
+
+  it('늦게 실패한 옛 저장이 더 새로운 필기를 덮지 않는다', async () => {
+    await open();
+    let fail = (_e: Error) => {};
+    const spy = vi.spyOn(db.pages, 'put').mockImplementationOnce((() => new Promise((_, no) => (fail = no))) as never);
+    S().commitNewStroke('a', stroke('one'));
+    await expect.poll(() => spy.mock.calls.length).toBe(1);
+    S().commitNewStroke('a', stroke('two'));
+    fail(new Error('QuotaExceeded'));
+    await new Promise((r) => setTimeout(r, 350));
+    spy.mockRestore();
+    await flushPendingPageSaves();
+    expect((await db.pages.get('a'))!.strokes.map((s) => s.id)).toEqual(['one', 'two']);
+  });
+
+  it('옮기는 동안 쓴 획도 함께 옮겨진다', async () => {
+    await db.notebooks.update('from', { hasSourcePdf: true, pages: [pdfPage('a', 1), paper('b')] });
+    await db.pdfBlobs.put({ notebookId: 'from', blob: new Blob([await makePdf([310, 320], [[1, 2]])]), updatedAt: 1 });
+    await open();
+    const get = db.pdfBlobs.get.bind(db.pdfBlobs);
+    const spy = vi.spyOn(db.pdfBlobs, 'get').mockImplementationOnce(((id: string) => {
+      S().commitNewStroke('a', stroke('late'));
+      return get(id);
+    }) as never);
+    await S().transferSelectedPages({ targetId: 'to', pageIds: ['a'], position: END, mode: 'move' });
+    expect(spy).toHaveBeenCalled();
+    spy.mockRestore();
+    expect((await db.pages.get((await ids('to'))[2]))?.strokes).toHaveLength(1);
+  });
+
   it('여러 쪽을 지우면 남은 쪽이 보이고, 한 번에 되돌린다', async () => {
     await open();
     S().commitNewStroke('b', stroke('fresh'));
@@ -485,5 +620,135 @@ describe('두 기기', () => {
     expect(await count()).toEqual({ pages: 6, moved: 1 });
     expect(await ids('from')).toEqual(['a', 'b', 'c', 'd']);
     expect(await ids('to')).toEqual(['x', 'y']);
+  });
+
+  const move = () => transferPages({ sourceId: 'from', targetId: 'to', pageIds: ['b'], position: END, mode: 'move' });
+  const inkOf = async (id: string) => (await db.pages.get(id))?.strokes.map((x) => x.id) ?? null;
+  /** Two devices with the same notebooks; page b has one stroke. Afterwards B is loaded */
+  const twoDevices = async () => {
+    await savePageData('from', 'b', [stroke('old')]);
+    await sync();
+    const a = await saveDevice();
+    await wipeDevice();
+    await sync();
+    return { a, b: await saveDevice() };
+  };
+
+  it('B가 오프라인에서 쓴 필기는 A가 그 쪽을 옮겨도 남는다', async () => {
+    const { a } = await twoDevices();
+    await savePageData('from', 'b', [stroke('old'), stroke('fromB')]);
+    const b = await saveDevice();
+    await a.load();
+    await new Promise((r) => setTimeout(r, 5));
+    await move();
+    await sync();
+    const a2 = await saveDevice();
+    await b.load();
+    await sync();
+    expect(await inkOf('b')).toEqual(['old', 'fromB']);
+    expect(await ids('from')).toEqual(['a', 'b', 'c', 'd']);
+    expect(await ids('to')).toHaveLength(3);
+    await a2.load();
+    await sync();
+    expect(await inkOf('b')).toEqual(['old', 'fromB']);
+    expect(await ids('from')).toEqual(['a', 'b', 'c', 'd']);
+  });
+
+  it('A가 아직 받지 않은 B의 필기는 A가 그 쪽을 옮겨도 남는다', async () => {
+    const { a } = await twoDevices();
+    await savePageData('from', 'b', [stroke('old'), stroke('fromB')]);
+    await sync();
+    const b = await saveDevice();
+    await a.load();
+    await new Promise((r) => setTimeout(r, 5));
+    await move();
+    await sync();
+    expect(await inkOf('b')).toEqual(['old', 'fromB']);
+    expect(await ids('from')).toEqual(['a', 'b', 'c', 'd']);
+    await sync();
+    expect(await inkOf('b')).toEqual(['old', 'fromB']);
+    await b.load();
+    await sync();
+    expect(await inkOf('b')).toEqual(['old', 'fromB']);
+    expect(await ids('from')).toEqual(['a', 'b', 'c', 'd']);
+    expect(await ids('to')).toHaveLength(3);
+  });
+
+  it('내려받다 끊겨도 받지 않은 필기를 다음 동기화에서 되찾는다', async () => {
+    const { a } = await twoDevices();
+    await savePageData('from', 'b', [stroke('old'), stroke('fromB')]);
+    await sync();
+    await a.load();
+    await move();
+    for (const name of ['meta.json', 'b.json']) {
+      drive.onTransfer = (n) => {
+        if (n === name) throw new Error('offline');
+      };
+      await expect(sync()).rejects.toThrow('offline');
+    }
+    drive.onTransfer = null;
+    await sync();
+    expect(await inkOf('b')).toEqual(['old', 'fromB']);
+    expect(await ids('from')).toEqual(['a', 'b', 'c', 'd']);
+  });
+
+  it('동기화하는 동안 쓴 뒤 바로 지운 쪽은 다시 나타나지 않는다', async () => {
+    await savePageData('from', 'b', [stroke('old')]);
+    drive.onTransfer = async (name) => {
+      if (name !== 'c.json' && name !== 'syncote-index.json') return;
+      drive.onTransfer = null;
+      await savePageData('from', 'b', [stroke('old'), stroke('mine')]);
+    };
+    await sync();
+    expect(await inkOf('b')).toEqual(['old', 'mine']);
+    await deletePagesFrom('from', ['b']);
+    await sync();
+    await sync();
+    expect(await ids('from')).toEqual(['a', 'c', 'd']);
+    expect(await inkOf('b')).toBeNull();
+  });
+
+  it.each(['syncote-index.json', 'meta.json', 'x.json'])('동기화 도중(%s) 옮긴 쪽이 되살아나지 않는다', async (when) => {
+    const { a, b } = await twoDevices();
+    await savePageData('to', 'x', [stroke('fromB')]);
+    await sync();
+    await a.load();
+    await savePageData('to', 'x', [stroke('fromA')]);
+    let moved = false;
+    drive.onTransfer = async (name) => {
+      if (moved || name !== when) return;
+      moved = true;
+      await move();
+    };
+    await sync();
+    expect(moved).toBe(true);
+    expect(await ids('from')).toEqual(['a', 'c', 'd']);
+    await sync();
+    expect(await ids('from')).toEqual(['a', 'c', 'd']);
+    expect(await ids('to')).toHaveLength(3);
+    await b.load();
+    await sync();
+    expect(await ids('from')).toEqual(['a', 'c', 'd']);
+    expect(await ids('to')).toHaveLength(3);
+    expect(await inkOf('b')).toBeNull();
+  });
+
+  it('아직 내려받지 못한 쪽은 옮기거나 복제하지 않는다', async () => {
+    await savePageData('from', 'b', [stroke('old')]);
+    await sync();
+    await wipeDevice();
+    drive.onTransfer = (name) => {
+      if (name === 'b.json') throw new Error('offline');
+    };
+    await expect(sync()).rejects.toThrow('offline');
+    expect(await ids('from')).toHaveLength(4);
+    if (!(await db.notebooks.get('to'))) await db.notebooks.put(nb('to', [paper('x'), paper('y')]));
+    await expect(move()).rejects.toThrow('내려받지');
+    await expect(duplicateNotebook('from')).rejects.toThrow('내려받지');
+    expect(await ids('from')).toHaveLength(4);
+    drive.onTransfer = null;
+    await sync();
+    await move();
+    expect(await inkOf((await ids('to'))[2])).toHaveLength(1);
   });
 });

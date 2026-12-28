@@ -44,6 +44,11 @@ export function PageTransferModal({ notebook, pageIds, mode, onClose, onDone }: 
     target.id !== notebook.id &&
     pageIds.some((id) => pagesData[id]?.elements?.some((el) => el.kind === 'tracker'));
 
+  // Closing would allow writing on pages that are being moved, or starting the same move twice
+  const close = () => {
+    if (!busy) onClose();
+  };
+
   const run = async () => {
     if (!target || !position || busy) return;
     setBusy(true);
@@ -53,7 +58,7 @@ export function PageTransferModal({ notebook, pageIds, mode, onClose, onDone }: 
   };
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div className="modal-backdrop" onClick={close}>
       <div
         id="page-transfer"
         className="modal-card page-link-picker"
@@ -61,7 +66,7 @@ export function PageTransferModal({ notebook, pageIds, mode, onClose, onDone }: 
         onKeyDown={(e) => {
           if (e.key === 'Escape') {
             e.stopPropagation();
-            onClose();
+            close();
           }
         }}
         role="dialog"
@@ -73,7 +78,7 @@ export function PageTransferModal({ notebook, pageIds, mode, onClose, onDone }: 
             {mode === 'copy' ? <Copy size={17} color="var(--accent)" /> : <FolderInput size={17} color="var(--accent)" />}
             {pageIds.length}쪽 {verb}
           </h2>
-          <button type="button" className="icon-btn" onClick={onClose} aria-label="닫기">
+          <button type="button" className="icon-btn" onClick={close} disabled={busy} aria-label="닫기">
             <X size={18} />
           </button>
         </div>
