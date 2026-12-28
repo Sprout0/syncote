@@ -40,7 +40,11 @@ import {
   updateSyncTombstones,
   setSyncMeta,
 } from '../db/storage.ts';
-import { mergeFolders, mergeNotebookMeta, mergePageData, mergeTombstones,
+import {
+  mergeFolders,
+  mergeNotebookMeta,
+  mergePageData,
+  mergeTombstones,
   stickerVersion,
 } from './conflictMerge.ts';
 import { blobToDataUrl, collectAssetIds, collectNotebookAssetIds, dataUrlToBlob } from '../db/pageAssets.ts';
