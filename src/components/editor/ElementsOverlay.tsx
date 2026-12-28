@@ -1,4 +1,5 @@
-import { useRef, useState } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlignCenter,
   AlignLeft,
@@ -23,6 +24,9 @@ import {
 import { PEN_SWATCHES, TEXT_BG_SWATCHES } from '../../db/defaults.ts';
 import { useAppStore } from '../../store/useAppStore.ts';
 import { TrackerBlock } from './TrackerBlock.tsx';
+import { SelectionBarDock } from './SelectionBarDock.tsx';
+import { rotatedBounds, rotateHandleBelow } from '../../engine/selectionBar.ts';
+import { MAX_TEXT_SIZE, MIN_TEXT_SIZE, stepTextSize, textSizePx } from '../../engine/textSize.ts';
 import { getStrokeSvgPath } from '../../engine/inkRenderer.ts';
 import { computeResizedElementBox } from '../../engine/lasso.ts';
 import {
@@ -189,6 +193,7 @@ export function ElementsOverlay({
   onFollowPageLink,
 }: ElementsOverlayProps) {
   const [checklistDraft, setChecklistDraft] = useState('');
+  const [layerNode, setLayerNode] = useState<HTMLDivElement | null>(null);
   const activeNotebook = useAppStore((s) =>
     s.notebooks.find((n) => n.id === s.activeNotebookId),
   );
@@ -379,11 +384,39 @@ export function ElementsOverlay({
     }
   };
 
-  const renderUnlockBar = (el: PageElement) => (
+  /** The object's toolbar, beside its box: it must not turn with the object */
+  const inDock = (el: PageElement, bar: ReactNode) => {
+    if (!layerNode) return null;
+    const live = liveDrag?.elId === el.id ? liveDrag.patch : null;
+    const box = rotatedBounds(
+      {
+        x: (live?.x ?? el.x) * cssWidth,
+        y: (live?.y ?? el.y) * cssHeight,
+        w: (live?.w ?? el.w) * cssWidth,
+        h: (live?.h ?? el.h) * cssHeight,
+      },
+      live?.rotation ?? el.rotation,
+    );
+    const hasRotateHandle = (el.kind === 'image' || el.kind === 'sticker') && !isLocked(el);
+    return createPortal(
+      <SelectionBarDock
+        box={box}
+        origin={{ left: 0, top: 0 }}
+        pageWidth={cssWidth}
+        pageHeight={cssHeight}
+        gapAbove={hasRotateHandle ? undefined : 14}
+        gapBelow={hasRotateHandle ? 34 : undefined}
+        maxWidth={520}
+      >
+        {bar}
+      </SelectionBarDock>,
+      layerNode,
+    );
+  };
+
+  const renderUnlockBar = (el: PageElement) => inDock(el,
     <div
       className="element-floating-bar"
-      // The object itself lets the pen through; near the top edge the bar would leave the page
-      style={{ pointerEvents: 'auto', ...(el.y < 0.08 ? { top: 8, bottom: 'auto', left: 8 } : {}) }}
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
     >
@@ -396,7 +429,7 @@ export function ElementsOverlay({
       >
         <LockOpen size={13} /> 잠금 해제
       </button>
-    </div>
+    </div>,
   );
 
   /** Opacity slider + "under/over handwriting" toggle + forward/backward. */
@@ -494,8 +527,8 @@ export function ElementsOverlay({
   };
 
   const renderTextFormatBar = (el: TextElement) => {
-    const fontPx = Math.max(11, Math.round((el.fontSize / 1000) * cssWidth));
-    return (
+    return inDock(
+      el,
       <div
         className="element-floating-bar"
         onMouseDown={(e) => {
@@ -550,20 +583,18 @@ export function ElementsOverlay({
         <button
           type="button"
           className="el-bar-btn"
-          onClick={() =>
-            onUpdateElement(pageId, el.id, { fontSize: Math.max(11, el.fontSize - 2) }, true)
-          }
+          disabled={el.fontSize <= MIN_TEXT_SIZE}
+          onClick={() => onUpdateElement(pageId, el.id, { fontSize: stepTextSize(el.fontSize, -1) }, true)}
           title="글자 작게"
         >
           A-
         </button>
-        <span style={{ fontSize: 11, minWidth: 22, textAlign: 'center' }}>{fontPx}</span>
+        <span className="el-font-size">{Math.round(el.fontSize)}</span>
         <button
           type="button"
           className="el-bar-btn"
-          onClick={() =>
-            onUpdateElement(pageId, el.id, { fontSize: Math.min(48, el.fontSize + 2) }, true)
-          }
+          disabled={el.fontSize >= MAX_TEXT_SIZE}
+          onClick={() => onUpdateElement(pageId, el.id, { fontSize: stepTextSize(el.fontSize, 1) }, true)}
           title="글자 크게"
         >
           A+
@@ -646,7 +677,7 @@ export function ElementsOverlay({
         >
           <Trash2 size={13} />
         </button>
-      </div>
+      </div>,
     );
   };
 
@@ -665,6 +696,7 @@ export function ElementsOverlay({
 
   return (
     <div
+      ref={visualOnly ? undefined : setLayerNode}
       className={`page-elements-layer ${visualOnly ? 'is-below-ink' : 'is-above-ink'}`}
       data-layer={layer}
     >
@@ -746,37 +778,40 @@ export function ElementsOverlay({
               {isSelected && locked && renderUnlockBar(el)}
               {isSelected && !locked && (
                 <>
-                  <div
-                    className="element-floating-bar"
-                    onPointerDown={(e) => e.stopPropagation()}
-                  >
-                    <button
-                      type="button"
-                      className="el-bar-btn"
-                      onClick={() => onToggleTapeReveal(pageId, el.id)}
-                      title={el.revealed ? '가리기' : '내용 보기'}
+                  {inDock(
+                    el,
+                    <div
+                      className="element-floating-bar"
+                      onPointerDown={(e) => e.stopPropagation()}
                     >
-                      {el.revealed ? <EyeOff size={13} /> : <Eye size={13} />}
-                    </button>
-                    <button
-                      type="button"
-                      className="el-bar-btn"
-                      onClick={() => onDuplicateElement(pageId, el)}
-                      title="테이프 복제"
-                      aria-label="테이프 복제"
-                    >
-                      <Copy size={13} />
-                    </button>
-                    {renderLayerControls(el)}
-                    <button
-                      type="button"
-                      className="el-bar-btn is-danger"
-                      onClick={() => onDeleteElement(pageId, el.id)}
-                      title="테이프 삭제"
-                    >
-                      <Trash2 size={13} />
-                    </button>
-                  </div>
+                      <button
+                        type="button"
+                        className="el-bar-btn"
+                        onClick={() => onToggleTapeReveal(pageId, el.id)}
+                        title={el.revealed ? '가리기' : '내용 보기'}
+                      >
+                        {el.revealed ? <EyeOff size={13} /> : <Eye size={13} />}
+                      </button>
+                      <button
+                        type="button"
+                        className="el-bar-btn"
+                        onClick={() => onDuplicateElement(pageId, el)}
+                        title="테이프 복제"
+                        aria-label="테이프 복제"
+                      >
+                        <Copy size={13} />
+                      </button>
+                      {renderLayerControls(el)}
+                      <button
+                        type="button"
+                        className="el-bar-btn is-danger"
+                        onClick={() => onDeleteElement(pageId, el.id)}
+                        title="테이프 삭제"
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>,
+                  )}
                   <button
                     type="button"
                     className="el-handle-resize"
@@ -835,41 +870,53 @@ export function ElementsOverlay({
               {isSelected && locked && renderUnlockBar(el)}
               {isSelected && !locked && (
                 <>
-                  <div
-                    className="element-floating-bar"
-                    onPointerDown={(e) => e.stopPropagation()}
-                  >
-                    {el.kind === 'image' && el.dataUrl && (
+                  {inDock(
+                    el,
+                    <div
+                      className="element-floating-bar"
+                      onPointerDown={(e) => e.stopPropagation()}
+                    >
+                      {el.kind === 'image' && el.dataUrl && (
+                        <button
+                          type="button"
+                          className="el-bar-btn"
+                          onClick={() => onRecropImage(pageId, el.id, el.dataUrl)}
+                          title="이미지 자르기"
+                        >
+                          <Crop size={13} /> 자르기
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="el-bar-btn"
-                        onClick={() => onRecropImage(pageId, el.id, el.dataUrl)}
-                        title="이미지 자르기"
+                        onClick={() => onDuplicateElement(pageId, el)}
+                        title="복제"
                       >
-                        <Crop size={13} /> 자르기
+                        <Copy size={13} />
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      className="el-bar-btn"
-                      onClick={() => onDuplicateElement(pageId, el)}
-                      title="복제"
-                    >
-                      <Copy size={13} />
-                    </button>
-                    {renderLayerControls(el)}
-                    <button
-                      type="button"
-                      className="el-bar-btn is-danger"
-                      onClick={() => onDeleteElement(pageId, el.id)}
-                      title="삭제"
-                    >
-                      <Trash2 size={13} />
-                    </button>
-                  </div>
+                      {renderLayerControls(el)}
+                      <button
+                        type="button"
+                        className="el-bar-btn is-danger"
+                        onClick={() => onDeleteElement(pageId, el.id)}
+                        title="삭제"
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>,
+                  )}
                   <button
                     type="button"
-                    className="el-handle-rotate"
+                    // From the stored box: it keeps its side while it is dragged
+                    className={`el-handle-rotate ${
+                      rotateHandleBelow(
+                        { x: el.x * cssWidth, y: el.y * cssHeight, w: el.w * cssWidth, h: el.h * cssHeight },
+                        el.rotation,
+                        { width: cssWidth, height: cssHeight },
+                      )
+                        ? 'is-below'
+                        : ''
+                    }`}
                     onPointerDown={(e) => startManipulation(e, el, 'rotate')}
                     onPointerMove={(e) => handleManipulationMove(e, el)}
                     onPointerUp={(e) => finishManipulation(e, el, false)}
@@ -910,41 +957,44 @@ export function ElementsOverlay({
             >
               {isSelected && (
                 <>
-                  <div
-                    className="element-floating-bar"
-                    onPointerDown={(e) => e.stopPropagation()}
-                  >
-                    {onFollowPageLink && (
-                      <button
-                        type="button"
-                        className="el-bar-btn"
-                        id="btn-linkarea-follow"
-                        onClick={() => onFollowPageLink(el.linkPageId, pageId)}
-                        title="연결된 페이지로 이동"
-                      >
-                        <Link2 size={13} /> 이동
-                      </button>
-                    )}
-                    {onRequestElementLink && (
-                      <button
-                        type="button"
-                        className="el-bar-btn"
-                        onClick={() => onRequestElementLink(pageId, el.id)}
-                        title="연결할 페이지 바꾸기"
-                      >
-                        바꾸기
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className="el-bar-btn is-danger"
-                      onClick={() => onDeleteElement(pageId, el.id)}
-                      title="링크 영역 삭제"
-                      aria-label="링크 영역 삭제"
+                  {inDock(
+                    el,
+                    <div
+                      className="element-floating-bar"
+                      onPointerDown={(e) => e.stopPropagation()}
                     >
-                      <Trash2 size={13} />
-                    </button>
-                  </div>
+                      {onFollowPageLink && (
+                        <button
+                          type="button"
+                          className="el-bar-btn"
+                          id="btn-linkarea-follow"
+                          onClick={() => onFollowPageLink(el.linkPageId, pageId)}
+                          title="연결된 페이지로 이동"
+                        >
+                          <Link2 size={13} /> 이동
+                        </button>
+                      )}
+                      {onRequestElementLink && (
+                        <button
+                          type="button"
+                          className="el-bar-btn"
+                          onClick={() => onRequestElementLink(pageId, el.id)}
+                          title="연결할 페이지 바꾸기"
+                        >
+                          바꾸기
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="el-bar-btn is-danger"
+                        onClick={() => onDeleteElement(pageId, el.id)}
+                        title="링크 영역 삭제"
+                        aria-label="링크 영역 삭제"
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>,
+                  )}
                   <button
                     type="button"
                     className="el-handle-resize"
@@ -987,66 +1037,69 @@ export function ElementsOverlay({
               )}
               {isSelected && (
                 <>
-                  <div
-                    className="element-floating-bar"
-                    onPointerDown={(e) => e.stopPropagation()}
-                  >
-                    <button
-                      type="button"
-                      className="el-bar-btn"
-                      id="btn-tracker-habits"
-                      onClick={() => setTrackerDialog('habits')}
-                      title="습관 목록 편집"
+                  {inDock(
+                    el,
+                    <div
+                      className="element-floating-bar"
+                      onPointerDown={(e) => e.stopPropagation()}
                     >
-                      <ListTodo size={13} /> 습관
-                    </button>
-                    {el.trackerType === 'today' || el.trackerType === 'habit-week' ? (
-                      <input
-                        type="date"
-                        className="el-bar-select"
-                        aria-label="기록 날짜"
-                        title="비워 두면 페이지에 연결된 날짜를 따라요"
-                        value={el.dateKey ?? ''}
-                        onChange={(e) =>
-                          onUpdateElement(
-                            pageId,
-                            el.id,
-                            { dateKey: e.target.value || undefined },
-                            true,
-                          )
-                        }
-                      />
-                    ) : (
-                      <input
-                        type="month"
-                        className="el-bar-select"
-                        aria-label="표시할 달"
-                        title="비워 두면 페이지에 연결된 날짜의 달을 따라요"
-                        value={el.month ?? ''}
-                        onChange={(e) =>
-                          onUpdateElement(pageId, el.id, { month: e.target.value || undefined }, true)
-                        }
-                      />
-                    )}
-                    <button
-                      type="button"
-                      className="el-bar-btn"
-                      onClick={() => onDuplicateElement(pageId, el)}
-                      title="블록 복제"
-                      aria-label="블록 복제"
-                    >
-                      <Copy size={13} />
-                    </button>
-                    <button
-                      type="button"
-                      className="el-bar-btn is-danger"
-                      onClick={() => onDeleteElement(pageId, el.id)}
-                      title="블록 삭제 (기록은 남아요)"
-                      aria-label="블록 삭제"
-                    >
-                      <Trash2 size={13} />
-                    </button>
-                  </div>
+                      <button
+                        type="button"
+                        className="el-bar-btn"
+                        id="btn-tracker-habits"
+                        onClick={() => setTrackerDialog('habits')}
+                        title="습관 목록 편집"
+                      >
+                        <ListTodo size={13} /> 습관
+                      </button>
+                      {el.trackerType === 'today' || el.trackerType === 'habit-week' ? (
+                        <input
+                          type="date"
+                          className="el-bar-select"
+                          aria-label="기록 날짜"
+                          title="비워 두면 페이지에 연결된 날짜를 따라요"
+                          value={el.dateKey ?? ''}
+                          onChange={(e) =>
+                            onUpdateElement(
+                              pageId,
+                              el.id,
+                              { dateKey: e.target.value || undefined },
+                              true,
+                            )
+                          }
+                        />
+                      ) : (
+                        <input
+                          type="month"
+                          className="el-bar-select"
+                          aria-label="표시할 달"
+                          title="비워 두면 페이지에 연결된 날짜의 달을 따라요"
+                          value={el.month ?? ''}
+                          onChange={(e) =>
+                            onUpdateElement(pageId, el.id, { month: e.target.value || undefined }, true)
+                          }
+                        />
+                      )}
+                      <button
+                        type="button"
+                        className="el-bar-btn"
+                        onClick={() => onDuplicateElement(pageId, el)}
+                        title="블록 복제"
+                        aria-label="블록 복제"
+                      >
+                        <Copy size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        className="el-bar-btn is-danger"
+                        onClick={() => onDeleteElement(pageId, el.id)}
+                        title="블록 삭제 (기록은 남아요)"
+                        aria-label="블록 삭제"
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>,
+                  )}
                   <button
                     type="button"
                     className="el-handle-resize"
@@ -1064,7 +1117,7 @@ export function ElementsOverlay({
         }
 
         // TextElement (Text or Checklist)
-        const fontSizePx = Math.max(11, (el.fontSize / 1000) * cssWidth);
+        const fontSizePx = textSizePx(el.fontSize, cssWidth);
         return (
           <div
             key={el.id}
@@ -1152,7 +1205,7 @@ export function ElementsOverlay({
                       aria-label="체크 토글"
                     >
                       <CheckSquare
-                        size={Math.max(13, Math.round(fontSizePx * 0.95))}
+                        size={Math.max(4, Math.round(fontSizePx * 0.95 * 10) / 10)}
                         color={item.checked ? '#0f766e' : el.color}
                       />
                     </button>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Blend,
   BookmarkPlus,
@@ -19,7 +19,7 @@ import { PEN_SWATCHES } from '../../db/defaults.ts';
 import { clampElementOpacity, getElementOpacity, isBelowInk } from '../../engine/elementOrder.ts';
 import { canLock } from '../../engine/elementLock.ts';
 import type { Point2D } from '../../engine/lasso.ts';
-import { placeSelectionBar } from '../../engine/selectionBar.ts';
+import { SelectionBarDock } from './SelectionBarDock.tsx';
 import type { LassoSelection, PageElement } from '../../types/schema.ts';
 
 /** One tap on 얇게/굵게 */
@@ -121,27 +121,6 @@ export function LassoSelectionOverlay({
   }, []);
 
   const bbox = selection?.bbox;
-
-  // Keep the toolbar (and the open colour/opacity panel) inside the page, which clips its content
-  const dockRef = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const dock = dockRef.current;
-    if (!dock || !bbox) return;
-    const box = {
-      left: bbox[0] * cssWidth,
-      top: bbox[1] * cssHeight,
-      right: bbox[2] * cssWidth,
-      bottom: bbox[3] * cssHeight,
-    };
-    const at = placeSelectionBar(
-      box,
-      { width: dock.offsetWidth, height: dock.offsetHeight },
-      { width: cssWidth, height: cssHeight },
-    );
-    // The dock's parent is the selection box
-    dock.style.left = `${at.left - box.left}px`;
-    dock.style.top = `${at.top - box.top}px`;
-  });
 
   const startDrag = (
     e: React.PointerEvent,
@@ -252,7 +231,17 @@ export function LassoSelectionOverlay({
           onPointerCancel={endDrag}
           onLostPointerCapture={endDrag}
         >
-          <div ref={dockRef} className="lasso-bar-dock" style={{ maxWidth: cssWidth - 8 }}>
+          <SelectionBarDock
+            box={{
+              left: bbox[0] * cssWidth,
+              top: bbox[1] * cssHeight,
+              right: bbox[2] * cssWidth,
+              bottom: bbox[3] * cssHeight,
+            }}
+            origin={{ left: bbox[0] * cssWidth, top: bbox[1] * cssHeight }}
+            pageWidth={cssWidth}
+            pageHeight={cssHeight}
+          >
             <div
               className="element-floating-bar"
               onPointerDown={(e) => e.stopPropagation()}
@@ -468,7 +457,7 @@ export function LassoSelectionOverlay({
                 />
               </div>
             )}
-          </div>
+          </SelectionBarDock>
 
           <button
             type="button"

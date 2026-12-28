@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { newTextSize } from '../../engine/textSize.ts';
 import { calendarMoods } from '../../engine/tracker.ts';
 import {
   CalendarDays,
@@ -47,6 +48,8 @@ function loadCalendarViewMode(): CalendarViewMode {
 interface CalendarDrawerProps {
   notebook: NotebookMeta;
   currentPageId: string;
+  /** Width the current page has on screen */
+  pageWidthPx?: number;
   onJumpToPageId: (pageId: string) => void;
 }
 
@@ -72,6 +75,7 @@ export function CalendarDrawer(props: CalendarDrawerProps) {
 function AccountCalendarDrawer({
   notebook,
   currentPageId,
+  pageWidthPx = 0,
   onJumpToPageId,
 }: CalendarDrawerProps) {
   const {
@@ -242,7 +246,7 @@ function AccountCalendarDrawer({
       text: '',
       checklist,
       fontFamily: settings.textDefaults.fontFamily,
-      fontSize: settings.textDefaults.fontSize,
+      fontSize: newTextSize(settings.textDefaults.fontSize, pageWidthPx),
       color: settings.textDefaults.color,
       backgroundColor: settings.textDefaults.backgroundColor,
       bold: false,

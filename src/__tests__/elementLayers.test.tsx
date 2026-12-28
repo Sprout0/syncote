@@ -537,13 +537,13 @@ describe('PageCanvas / ElementsOverlay layering UI', () => {
     // the real pixels stay in the below layer
     expect(container.querySelector('.is-below-ink [data-element-id="under"] img')).not.toBeNull();
 
-    const toggle = ghost.querySelector('.el-layer-toggle') as HTMLButtonElement;
+    const toggle = aboveLayer.querySelector('.el-layer-toggle') as HTMLButtonElement;
     expect(toggle.textContent).toContain('필기 아래');
     act(() => toggle.click());
     expect(belowSpy).toHaveBeenCalledWith(PAGE_REF.pageId, 'under', false);
 
-    const backBtn = ghost.querySelector('[aria-label="뒤로 보내기"]') as HTMLButtonElement;
-    const fwdBtn = ghost.querySelector('[aria-label="앞으로 가져오기"]') as HTMLButtonElement;
+    const backBtn = aboveLayer.querySelector('[aria-label="뒤로 보내기"]') as HTMLButtonElement;
+    const fwdBtn = aboveLayer.querySelector('[aria-label="앞으로 가져오기"]') as HTMLButtonElement;
     expect(backBtn.disabled).toBe(true); // already bottom-most
     expect(fwdBtn.disabled).toBe(false);
     act(() => fwdBtn.click());
@@ -714,7 +714,7 @@ describe('PageCanvas / ElementsOverlay layering UI', () => {
     const bg = box.querySelector('.page-el-text-bg') as HTMLElement;
     expect(bg.style.opacity).toBe('0.3');
     // text toolbar now has the opacity slider too
-    expect((box.querySelector('.el-opacity-range') as HTMLInputElement).value).toBe('30');
+    expect((container.querySelector('.el-opacity-range') as HTMLInputElement).value).toBe('30');
   });
 
   it('masking tape opacity multiplies with the revealed state on its fill', () => {

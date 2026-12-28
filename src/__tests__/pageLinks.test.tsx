@@ -171,14 +171,14 @@ describe('user page links on a page', () => {
     );
     const area = container.querySelector('[data-element-id="area_1"]')!;
     expect(area.classList.contains('page-el-linkarea')).toBe(true);
-    act(() => area.querySelector<HTMLButtonElement>('#btn-linkarea-follow')!.click());
+    act(() => container.querySelector<HTMLButtonElement>('#btn-linkarea-follow')!.click());
     expect(follow).toHaveBeenCalledWith('pg_other', 'pg_links');
-    const change = [...area.querySelectorAll<HTMLButtonElement>('.el-bar-btn')].find(
+    const change = [...container.querySelectorAll<HTMLButtonElement>('.el-bar-btn')].find(
       (b) => b.textContent === '바꾸기',
     )!;
     act(() => change.click());
     expect(request).toHaveBeenCalledWith('pg_links', 'area_1');
-    act(() => area.querySelector<HTMLButtonElement>('.el-bar-btn.is-danger')!.click());
+    act(() => container.querySelector<HTMLButtonElement>('.el-bar-btn.is-danger')!.click());
     expect(del).toHaveBeenCalledWith('pg_links', 'area_1');
   });
 

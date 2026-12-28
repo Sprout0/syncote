@@ -1100,162 +1100,279 @@ export function EditorView({ notebook }: EditorViewProps) {
       />
 
       <div className="editor-workspace">
-        {returnTargetId && returnTargetIdx >= 0 && (
-          <button
-            type="button"
-            id="btn-link-return"
-            className="link-return-pill"
-            onClick={() => {
-              popLinkReturn();
-              if (notebook.viewMode === 'vertical') {
-                requestAnimationFrame(() => {
-                  frameRefsMap.current
-                    .get(returnTargetId)
-                    ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                });
-              }
-            }}
-          >
-            <CornerUpLeft size={14} /> 이전 페이지 ({returnTargetIdx + 1}쪽)
-          </button>
-        )}
-
-        {eyedropperTarget && !readOnlyMode && (
-          <button
-            type="button"
-            id="eyedropper-pill"
-            className="spen-oneshot-pill eyedropper-pill"
-            onClick={() => setEyedropperTarget(null)}
-            title="탭하여 스포이드 취소"
-          >
-            <Pipette size={14} aria-hidden="true" />
-            <span>스포이드: 페이지를 탭해 색 고르기</span>
-            <span className="spen-oneshot-cancel">취소</span>
-          </button>
-        )}
-
-        {sPenOneShotArmed &&
-          !readOnlyMode &&
-          activeTool !== 'hand' &&
-          activeTool !== 'eraser' && (
+        {/* Beside the drawers, so that they never cover the page bar */}
+        <div className="canvas-area">
+          {eyedropperTarget && !readOnlyMode && (
             <button
               type="button"
-              id="spen-oneshot-pill"
-              className="spen-oneshot-pill"
-              onClick={() => setSPenOneShotArmed(false)}
-              title="탭하여 1회 지우개 대기 취소"
+              id="eyedropper-pill"
+              className="spen-oneshot-pill eyedropper-pill"
+              onClick={() => setEyedropperTarget(null)}
+              title="탭하여 스포이드 취소"
             >
-              <span className="spen-oneshot-dot" aria-hidden="true" />
-              <span>1회 지우개 대기 · 문지르면 펜 복귀</span>
+              <Pipette size={14} aria-hidden="true" />
+              <span>스포이드: 페이지를 탭해 색 고르기</span>
               <span className="spen-oneshot-cancel">취소</span>
             </button>
           )}
 
-        <div
-          ref={viewportRef}
-          className={`canvas-viewport ${isWritingActive ? 'is-writing' : ''} ${
-            zoomWindowOpen ? 'has-zoom-dock' : ''
-          }`}
-          onContextMenu={(e) => e.preventDefault()}
-          onPointerDown={handleViewportPointerDown}
-          onPointerMove={handleViewportPointerMove}
-          onPointerUp={(e) => handleViewportPointerEnd(e, false)}
-          onPointerCancel={(e) => handleViewportPointerEnd(e, true)}
-        >
-          <div ref={stageRef} className={stageClass}>
-            {visiblePages.map((pg) => {
-              const { cssWidth, cssHeight } = computePageCssDimensions(pg);
-              const pgData = pagesData[pg.pageId];
-              const strokes = pgData?.strokes ?? [];
-              const elements = pgData?.elements ?? [];
-              const isCurr = pg.pageId === currentPage?.pageId;
-              return (
-                <PageCanvas
-                  key={pg.pageId}
-                  pageRef={pg}
-                  diaryTemplate={notebook.diaryTemplate}
-                  pdfDoc={docFor(pg)}
-                  cssWidth={cssWidth}
-                  cssHeight={cssHeight}
-                  zoom={zoom}
-                  readOnlyMode={readOnlyMode}
-                  activeTool={activeTool}
-                  penConfigs={settings.penConfigs}
-                  eraserMode={settings.eraserMode}
-                  eraserSize={settings.eraserSize}
-                  highlighterOnlyEraser={settings.highlighterOnlyEraser}
-                  straightLineHighlighter={settings.straightLineHighlighter}
-                  shapeSnapEnabled={settings.shapeSnapEnabled}
-                  sPenButtonAction={settings.sPenButtonAction}
-                  sPenOneShotArmed={sPenOneShotArmed}
-                  eyedropperActive={!!eyedropperTarget && !readOnlyMode}
-                  scribbleEraseEnabled={settings.scribbleEraseEnabled}
-                  onScribbleErase={handleScribbleErase}
-                  onRequestElementLink={(pageId, elementId) =>
-                    setLinkPicker({ pageId, elementId })
-                  }
-                  onCreateLinkArea={(pageId, bbox) => setLinkPicker({ pageId, bbox })}
-                  onFollowPageLink={handleFollowPageLink}
-                  searchHighlight={
-                    searchHighlight?.pageId === pg.pageId ? searchHighlight : null
-                  }
-                  onPickColor={(color) => {
-                    if (color) applyEyedropperColor(color);
-                    else {
-                      setEyedropperTarget(null);
-                      showToast('이 위치에서 색을 읽지 못했습니다.');
+          {sPenOneShotArmed &&
+            !readOnlyMode &&
+            activeTool !== 'hand' &&
+            activeTool !== 'eraser' && (
+              <button
+                type="button"
+                id="spen-oneshot-pill"
+                className="spen-oneshot-pill"
+                onClick={() => setSPenOneShotArmed(false)}
+                title="탭하여 1회 지우개 대기 취소"
+              >
+                <span className="spen-oneshot-dot" aria-hidden="true" />
+                <span>1회 지우개 대기 · 문지르면 펜 복귀</span>
+                <span className="spen-oneshot-cancel">취소</span>
+              </button>
+            )}
+
+          <div
+            ref={viewportRef}
+            className={`canvas-viewport ${isWritingActive ? 'is-writing' : ''} ${
+              zoomWindowOpen ? 'has-zoom-dock' : ''
+            }`}
+            onContextMenu={(e) => e.preventDefault()}
+            onPointerDown={handleViewportPointerDown}
+            onPointerMove={handleViewportPointerMove}
+            onPointerUp={(e) => handleViewportPointerEnd(e, false)}
+            onPointerCancel={(e) => handleViewportPointerEnd(e, true)}
+          >
+            <div ref={stageRef} className={stageClass}>
+              {visiblePages.map((pg) => {
+                const { cssWidth, cssHeight } = computePageCssDimensions(pg);
+                const pgData = pagesData[pg.pageId];
+                const strokes = pgData?.strokes ?? [];
+                const elements = pgData?.elements ?? [];
+                const isCurr = pg.pageId === currentPage?.pageId;
+                return (
+                  <PageCanvas
+                    key={pg.pageId}
+                    pageRef={pg}
+                    diaryTemplate={notebook.diaryTemplate}
+                    pdfDoc={docFor(pg)}
+                    cssWidth={cssWidth}
+                    cssHeight={cssHeight}
+                    zoom={zoom}
+                    readOnlyMode={readOnlyMode}
+                    activeTool={activeTool}
+                    penConfigs={settings.penConfigs}
+                    eraserMode={settings.eraserMode}
+                    eraserSize={settings.eraserSize}
+                    highlighterOnlyEraser={settings.highlighterOnlyEraser}
+                    straightLineHighlighter={settings.straightLineHighlighter}
+                    shapeSnapEnabled={settings.shapeSnapEnabled}
+                    sPenButtonAction={settings.sPenButtonAction}
+                    sPenOneShotArmed={sPenOneShotArmed}
+                    eyedropperActive={!!eyedropperTarget && !readOnlyMode}
+                    scribbleEraseEnabled={settings.scribbleEraseEnabled}
+                    onScribbleErase={handleScribbleErase}
+                    onRequestElementLink={(pageId, elementId) =>
+                      setLinkPicker({ pageId, elementId })
                     }
-                  }}
-                  tapeColor={settings.tapeColor}
-                  tapePattern={settings.tapePattern}
-                  textDefaults={settings.textDefaults}
-                  palmRejection={settings.palmRejection}
-                  isNightInverted={settings.pdfNightMode}
-                  strokes={strokes}
-                  elements={elements}
-                  lazyLoad={layoutMode === 'vertical'}
-                  isCurrentPage={isCurr}
-                  zoomWindowOpen={zoomWindowOpen}
-                  zoomBox={zoomBox}
-                  lassoSelection={lassoSelection}
-                  editingTextId={editingTextId}
-                  selectedElementId={selectedElementId}
-                  onCommitStroke={commitNewStroke}
-                  onEraseStrokes={(pageId, next) =>
-                    replacePageStrokes(pageId, next, true)
-                  }
-                  onToggleSPenEraser={toggleEraserWithSPen}
-                  onToggleSPenOneShot={toggleSPenOneShot}
-                  onConsumeSPenOneShot={() => setSPenOneShotArmed(false)}
-                  onApplyPageSnapshot={applyPageSnapshot}
-                  onAddElement={addPageElement}
-                  onUpdateElement={updatePageElement}
-                  onDeleteElement={deletePageElement}
-                  onReorderElement={reorderPageElement}
-                  onSetElementBelowInk={setPageElementBelowInk}
-                  onSetElementsLocked={setElementsLocked}
-                  onToggleTapeReveal={toggleMaskingTapeReveal}
-                  onSelectElement={setSelectedElementId}
-                  onStartEditText={setEditingTextId}
-                  onStopEditText={() => setEditingTextId(null)}
-                  onRecropImage={(pId, elId, dataUrl) =>
-                    setRecropTarget({ pageId: pId, elementId: elId, dataUrl })
-                  }
-                  onRequestImagePicker={() => imageInputRef.current?.click()}
-                  onSetLassoSelection={setLassoSelection}
-                  onSetClipboard={setClipboard}
-                  recentColors={settings.recentColors}
-                  onPickCustomColor={pushRecentColor}
-                  onSaveVectorSticker={(st) => void addCustomSticker(st)}
-                  onMoveZoomBox={setZoomBox}
-                  onShowToast={showToast}
-                  onNavigateLink={handleNavigateLink}
-                  onLinkHoldStateChange={setLinkHoldPos}
-                  registerFrameRef={registerFrameRef}
-                />
-              );
-            })}
+                    onCreateLinkArea={(pageId, bbox) => setLinkPicker({ pageId, bbox })}
+                    onFollowPageLink={handleFollowPageLink}
+                    searchHighlight={
+                      searchHighlight?.pageId === pg.pageId ? searchHighlight : null
+                    }
+                    onPickColor={(color) => {
+                      if (color) applyEyedropperColor(color);
+                      else {
+                        setEyedropperTarget(null);
+                        showToast('이 위치에서 색을 읽지 못했습니다.');
+                      }
+                    }}
+                    tapeColor={settings.tapeColor}
+                    tapePattern={settings.tapePattern}
+                    textDefaults={settings.textDefaults}
+                    palmRejection={settings.palmRejection}
+                    isNightInverted={settings.pdfNightMode}
+                    strokes={strokes}
+                    elements={elements}
+                    lazyLoad={layoutMode === 'vertical'}
+                    isCurrentPage={isCurr}
+                    zoomWindowOpen={zoomWindowOpen}
+                    zoomBox={zoomBox}
+                    lassoSelection={lassoSelection}
+                    editingTextId={editingTextId}
+                    selectedElementId={selectedElementId}
+                    onCommitStroke={commitNewStroke}
+                    onEraseStrokes={(pageId, next) =>
+                      replacePageStrokes(pageId, next, true)
+                    }
+                    onToggleSPenEraser={toggleEraserWithSPen}
+                    onToggleSPenOneShot={toggleSPenOneShot}
+                    onConsumeSPenOneShot={() => setSPenOneShotArmed(false)}
+                    onApplyPageSnapshot={applyPageSnapshot}
+                    onAddElement={addPageElement}
+                    onUpdateElement={updatePageElement}
+                    onDeleteElement={deletePageElement}
+                    onReorderElement={reorderPageElement}
+                    onSetElementBelowInk={setPageElementBelowInk}
+                    onSetElementsLocked={setElementsLocked}
+                    onToggleTapeReveal={toggleMaskingTapeReveal}
+                    onSelectElement={setSelectedElementId}
+                    onStartEditText={setEditingTextId}
+                    onStopEditText={() => setEditingTextId(null)}
+                    onRecropImage={(pId, elId, dataUrl) =>
+                      setRecropTarget({ pageId: pId, elementId: elId, dataUrl })
+                    }
+                    onRequestImagePicker={() => imageInputRef.current?.click()}
+                    onSetLassoSelection={setLassoSelection}
+                    onSetClipboard={setClipboard}
+                    recentColors={settings.recentColors}
+                    onPickCustomColor={pushRecentColor}
+                    onSaveVectorSticker={(st) => void addCustomSticker(st)}
+                    onMoveZoomBox={setZoomBox}
+                    onShowToast={showToast}
+                    onNavigateLink={handleNavigateLink}
+                    onLinkHoldStateChange={setLinkHoldPos}
+                    registerFrameRef={registerFrameRef}
+                  />
+                );
+              })}
+            </div>
           </div>
+
+          {/* Bottom Floating HUD */}
+          <div className={`editor-bottom-hud ${zoomWindowOpen ? 'is-raised' : ''}`}>
+            {returnTargetId && returnTargetIdx >= 0 && (
+              <button
+                type="button"
+                id="btn-link-return"
+                className="hud-return-btn"
+                title={`이전 페이지로 돌아가기 (${returnTargetIdx + 1}쪽)`}
+                aria-label={`이전 페이지로 돌아가기 (${returnTargetIdx + 1}쪽)`}
+                onClick={() => {
+                  popLinkReturn();
+                  if (notebook.viewMode === 'vertical') {
+                    requestAnimationFrame(() => {
+                      frameRefsMap.current
+                        .get(returnTargetId)
+                        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    });
+                  }
+                }}
+              >
+                <CornerUpLeft size={14} />
+                <span>{returnTargetIdx + 1}쪽</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              id="btn-prev-page"
+              className="icon-btn"
+              style={{ width: 28, height: 28 }}
+              disabled={currentIndex <= 0}
+              onClick={() => jumpToPageByIndex(currentIndex - pageStep)}
+              title="이전 페이지"
+              aria-label="이전 페이지"
+            >
+              <ChevronLeft size={16} />
+            </button>
+
+            <PageNumberJump
+              current={currentIndex + 1}
+              total={notebook.pages.length}
+              onJump={(n) => jumpToPageByIndex(n - 1, currentPage?.pageId)}
+            />
+
+            <button
+              type="button"
+              id="btn-next-page"
+              className="icon-btn"
+              style={{ width: 28, height: 28 }}
+              disabled={currentIndex >= notebook.pages.length - 1}
+              onClick={() => jumpToPageByIndex(currentIndex + pageStep)}
+              title="다음 페이지"
+              aria-label="다음 페이지"
+            >
+              <ChevronRight size={16} />
+            </button>
+
+            {currentPage && (
+              <button
+                type="button"
+                id="btn-hud-bookmark"
+                className={`icon-btn ${currentPage.bookmarked ? 'is-active' : ''}`}
+                style={{ width: 28, height: 28 }}
+                onClick={() => void togglePageBookmark(currentPage.pageId)}
+                title="현재 페이지 북마크"
+                aria-label="북마크 토글"
+              >
+                <Bookmark
+                  size={14}
+                  fill={currentPage.bookmarked ? 'currentColor' : 'none'}
+                />
+              </button>
+            )}
+
+            <div className="toolbar-divider" style={{ height: 16 }} />
+
+            <button
+              type="button"
+              id="btn-zoom-out"
+              className="icon-btn"
+              style={{ width: 28, height: 28 }}
+              onClick={() => zoomAroundViewportCenter(zoom - 0.15)}
+              title="축소"
+              aria-label="축소"
+            >
+              <ZoomOut size={15} />
+            </button>
+
+            <button
+              type="button"
+              className="hud-page-label"
+              onClick={() => zoomAroundViewportCenter(1)}
+              title="100%로 초기화"
+            >
+              {Math.round(zoom * 100)}%
+            </button>
+
+            <button
+              type="button"
+              id="btn-zoom-in"
+              className="icon-btn"
+              style={{ width: 28, height: 28 }}
+              onClick={() => zoomAroundViewportCenter(zoom + 0.15)}
+              title="확대"
+              aria-label="확대"
+            >
+              <ZoomIn size={15} />
+            </button>
+
+            <button
+              type="button"
+              id="btn-fit-mode"
+              className="hud-fit-btn"
+              onClick={() => {
+                setPageFitMode(settings.pageFitMode === 'page' ? 'width' : 'page');
+                setZoom(1);
+              }}
+              title={
+                settings.pageFitMode === 'page'
+                  ? '전체 맞춤: 페이지 전체가 한 화면에 보입니다 (누르면 폭 맞춤)'
+                  : '폭 맞춤: 페이지가 화면 너비를 채웁니다 (누르면 전체 맞춤)'
+              }
+              aria-label={settings.pageFitMode === 'page' ? '전체 맞춤' : '폭 맞춤'}
+            >
+              {settings.pageFitMode === 'page' ? (
+                <Maximize2 size={14} />
+              ) : (
+                <MoveHorizontal size={14} />
+              )}
+              <span>{settings.pageFitMode === 'page' ? '전체' : '폭'}</span>
+            </button>
+          </div>
+
         </div>
 
         {exportOpen && (
@@ -1269,116 +1386,6 @@ export function EditorView({ notebook }: EditorViewProps) {
             onClose={() => setExportOpen(false)}
           />
         )}
-
-        {/* Bottom Floating HUD */}
-        <div className={`editor-bottom-hud ${zoomWindowOpen ? 'is-raised' : ''}`}>
-          <button
-            type="button"
-            id="btn-prev-page"
-            className="icon-btn"
-            style={{ width: 28, height: 28 }}
-            disabled={currentIndex <= 0}
-            onClick={() => jumpToPageByIndex(currentIndex - pageStep)}
-            title="이전 페이지"
-            aria-label="이전 페이지"
-          >
-            <ChevronLeft size={16} />
-          </button>
-
-          <PageNumberJump
-            current={currentIndex + 1}
-            total={notebook.pages.length}
-            onJump={(n) => jumpToPageByIndex(n - 1, currentPage?.pageId)}
-          />
-
-          <button
-            type="button"
-            id="btn-next-page"
-            className="icon-btn"
-            style={{ width: 28, height: 28 }}
-            disabled={currentIndex >= notebook.pages.length - 1}
-            onClick={() => jumpToPageByIndex(currentIndex + pageStep)}
-            title="다음 페이지"
-            aria-label="다음 페이지"
-          >
-            <ChevronRight size={16} />
-          </button>
-
-          {currentPage && (
-            <button
-              type="button"
-              id="btn-hud-bookmark"
-              className={`icon-btn ${currentPage.bookmarked ? 'is-active' : ''}`}
-              style={{ width: 28, height: 28 }}
-              onClick={() => void togglePageBookmark(currentPage.pageId)}
-              title="현재 페이지 북마크"
-              aria-label="북마크 토글"
-            >
-              <Bookmark
-                size={14}
-                fill={currentPage.bookmarked ? 'currentColor' : 'none'}
-              />
-            </button>
-          )}
-
-          <div className="toolbar-divider" style={{ height: 16 }} />
-
-          <button
-            type="button"
-            id="btn-zoom-out"
-            className="icon-btn"
-            style={{ width: 28, height: 28 }}
-            onClick={() => zoomAroundViewportCenter(zoom - 0.15)}
-            title="축소"
-            aria-label="축소"
-          >
-            <ZoomOut size={15} />
-          </button>
-
-          <button
-            type="button"
-            className="hud-page-label"
-            onClick={() => zoomAroundViewportCenter(1)}
-            title="100%로 초기화"
-          >
-            {Math.round(zoom * 100)}%
-          </button>
-
-          <button
-            type="button"
-            id="btn-zoom-in"
-            className="icon-btn"
-            style={{ width: 28, height: 28 }}
-            onClick={() => zoomAroundViewportCenter(zoom + 0.15)}
-            title="확대"
-            aria-label="확대"
-          >
-            <ZoomIn size={15} />
-          </button>
-
-          <button
-            type="button"
-            id="btn-fit-mode"
-            className="hud-fit-btn"
-            onClick={() => {
-              setPageFitMode(settings.pageFitMode === 'page' ? 'width' : 'page');
-              setZoom(1);
-            }}
-            title={
-              settings.pageFitMode === 'page'
-                ? '전체 맞춤: 페이지 전체가 한 화면에 보입니다 (누르면 폭 맞춤)'
-                : '폭 맞춤: 페이지가 화면 너비를 채웁니다 (누르면 전체 맞춤)'
-            }
-            aria-label={settings.pageFitMode === 'page' ? '전체 맞춤' : '폭 맞춤'}
-          >
-            {settings.pageFitMode === 'page' ? (
-              <Maximize2 size={14} />
-            ) : (
-              <MoveHorizontal size={14} />
-            )}
-            <span>{settings.pageFitMode === 'page' ? '전체' : '폭'}</span>
-          </button>
-        </div>
 
         {/* Magnified Zoom Window Dock */}
         {zoomWindowOpen && currentPage && (
@@ -1429,6 +1436,7 @@ export function EditorView({ notebook }: EditorViewProps) {
           <CalendarDrawer
             notebook={notebook}
             currentPageId={currentPage.pageId}
+            pageWidthPx={computePageCssDimensions(currentPage).cssWidth}
             onJumpToPageId={handleJumpToPageId}
           />
         )}
