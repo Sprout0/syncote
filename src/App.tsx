@@ -2,6 +2,7 @@ import { Suspense, lazy, useEffect } from 'react';
 import { LibraryView } from './components/library/LibraryView.tsx';
 import { flushPendingPageSaves, useAppStore } from './store/useAppStore.ts';
 import { ensurePersistentStorage } from './utils/storagePersistence.ts';
+import { SESSION_STORAGE_KEY } from './sync/googleAuth.ts';
 import { IS_BETA } from './utils/appChannel.ts';
 import { NotebookTabs } from './components/editor/NotebookTabs.tsx';
 
@@ -81,6 +82,12 @@ export default function App() {
         void st.syncNow({ silent: true });
       }
     };
+    // Only fires for changes made in another tab; key null: everything was cleared
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === SESSION_STORAGE_KEY || e.key === null) {
+        useAppStore.getState().handleGoogleSessionChange();
+      }
+    };
     const onPageHide = () => {
       void flushPendingPageSaves();
     };
@@ -88,12 +95,14 @@ export default function App() {
     window.addEventListener('online', onOnlineStatus);
     window.addEventListener('offline', onOnlineStatus);
     document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('storage', onStorage);
     window.addEventListener('pagehide', onPageHide);
     window.addEventListener('beforeunload', onPageHide);
     return () => {
       window.removeEventListener('online', onOnlineStatus);
       window.removeEventListener('offline', onOnlineStatus);
       document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('storage', onStorage);
       window.removeEventListener('pagehide', onPageHide);
       window.removeEventListener('beforeunload', onPageHide);
     };

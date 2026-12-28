@@ -422,6 +422,8 @@ export interface AppState {
   setGoogleClientId: (clientId: string) => void;
   setAutoSyncEnabled: (enabled: boolean) => void;
   connectGoogleAccount: () => Promise<boolean>;
+  /** Another browser tab signed in or out: they share one Google session */
+  handleGoogleSessionChange: () => void;
   disconnectGoogleAccount: (opts?: { revoke?: boolean }) => Promise<void>;
   syncNow: (opts?: { silent?: boolean }) => Promise<boolean>;
   refreshPendingSyncCount: () => Promise<number>;
@@ -2600,6 +2602,17 @@ export const useAppStore = create<AppState>((set, get) => ({
       get().showToast(msg);
       return false;
     }
+  },
+
+  handleGoogleSessionChange: () => {
+    const stored = loadStoredGoogleSession();
+    if (!stored) clearAutoSyncTimer();
+    if (stored?.user.email !== get().googleUser?.email) clearCachedCalendarEvents();
+    set({
+      googleUser: stored?.user ?? null,
+      googleConnected: Boolean(stored),
+      googleSessionExpired: stored ? !isSessionValid(stored) : false,
+    });
   },
 
   disconnectGoogleAccount: async (opts) => {

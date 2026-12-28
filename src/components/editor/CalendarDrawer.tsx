@@ -19,6 +19,7 @@ import {
   createCalendarEvent,
   deleteCalendarEvent,
   formatEventTimeLabel,
+  getCalendarAccount,
   listCalendarEventsForDate,
   markMonthEventsStale,
   loadCachedCalendarEvents,
@@ -30,7 +31,7 @@ import { createId, getTodayDateKey, sanitizeExternalUrl } from '../../utils/page
 import { channelStorageKey } from '../../utils/appChannel.ts';
 import { monthKeyOf, shiftDateKey, shiftMonthKey } from '../../utils/calendarGrid.ts';
 import { MonthCalendarGrid } from '../common/MonthCalendarGrid.tsx';
-import { useMonthEvents } from '../common/useMonthEvents.ts';
+import { useCalendarAccount, useMonthEvents } from '../common/useMonthEvents.ts';
 
 type CalendarViewMode = 'day' | 'month';
 const CALENDAR_VIEW_KEY = channelStorageKey('syncote_cal_view_v1');
@@ -64,7 +65,11 @@ function formatKoreanDateHeading(dateKey: string): string {
   return `${m}월 ${d}일 (${weekdays[dt.getDay()] ?? ''})`;
 }
 
-export function CalendarDrawer({
+export function CalendarDrawer(props: CalendarDrawerProps) {
+  return <AccountCalendarDrawer key={useCalendarAccount()} {...props} />;
+}
+
+function AccountCalendarDrawer({
   notebook,
   currentPageId,
   onJumpToPageId,
@@ -250,12 +255,23 @@ export function CalendarDrawer({
     showToast(label);
   };
 
+  /** After adding or deleting an event; not if the user signed in as someone else for it */
+  const showEvents = (account: number, nextList: CalendarEventItem[]) => {
+    if (account === getCalendarAccount()) {
+      saveCachedCalendarEvents(selectedDate, nextList);
+      setLiveResult({ dateKey: selectedDate, events: nextList });
+    }
+    markMonthEventsStale();
+    setMonthRefreshTick((t) => t + 1);
+  };
+
   const handleQuickAddSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const title = newSummary.trim();
     if (!title || submittingEvent) return;
 
     setSubmittingEvent(true);
+    const account = getCalendarAccount();
     try {
       const token = await getValidGoogleToken({ interactive: true });
       if (!token) {
@@ -269,11 +285,7 @@ export function CalendarDrawer({
         startTime: newAllDay ? undefined : newStartTime,
         endTime: newAllDay ? undefined : newEndTime,
       });
-      const nextList = sortCalendarEvents([...events, created]);
-      saveCachedCalendarEvents(selectedDate, nextList);
-      setLiveResult({ dateKey: selectedDate, events: nextList });
-      markMonthEventsStale();
-      setMonthRefreshTick((t) => t + 1);
+      showEvents(account, sortCalendarEvents([...events, created]));
       setNewSummary('');
       setQuickAddOpen(false);
       showToast(`일정 "${created.summary}"을(를) 추가했습니다.`);
@@ -288,6 +300,7 @@ export function CalendarDrawer({
     if (!window.confirm(`"${ev.summary}" 일정을 Google 캘린더에서 삭제할까요?`)) {
       return;
     }
+    const account = getCalendarAccount();
     try {
       const token = await getValidGoogleToken({ interactive: true });
       if (!token) {
@@ -295,11 +308,10 @@ export function CalendarDrawer({
         return;
       }
       await deleteCalendarEvent(token, ev.id);
-      const nextList = events.filter((item) => item.id !== ev.id);
-      saveCachedCalendarEvents(selectedDate, nextList);
-      setLiveResult({ dateKey: selectedDate, events: nextList });
-      markMonthEventsStale();
-      setMonthRefreshTick((t) => t + 1);
+      showEvents(
+        account,
+        events.filter((item) => item.id !== ev.id),
+      );
       showToast('일정을 삭제했습니다.');
     } catch (err) {
       showToast(err instanceof Error ? err.message : '일정 삭제에 실패했습니다.');
@@ -520,6 +532,7 @@ export function CalendarDrawer({
                 <button
                   type="button"
                   id="btn-calendar-insert-all"
+                  title="이날 일정을 체크리스트로 페이지에 넣기"
                   className="btn btn-primary"
                   style={{ flex: 1.4, height: 30, fontSize: 12 }}
                   onClick={() =>
@@ -529,7 +542,7 @@ export function CalendarDrawer({
                     )
                   }
                 >
-                  <CheckSquare size={14} /> 일정 체크리스트로 페이지에 삽입
+                  <CheckSquare size={14} /> 모두 페이지에 넣기
                 </button>
               )}
             </div>

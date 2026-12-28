@@ -7,7 +7,7 @@ import type { NotebookMeta } from '../../types/schema.ts';
 import { monthKeyOf, parseDateKey, shiftMonthKey } from '../../utils/calendarGrid.ts';
 import { getTodayDateKey, sanitizeExternalUrl } from '../../utils/pageOps.ts';
 import { MonthCalendarGrid } from '../common/MonthCalendarGrid.tsx';
-import { useMonthEvents } from '../common/useMonthEvents.ts';
+import { useCalendarAccount, useMonthEvents } from '../common/useMonthEvents.ts';
 
 interface LibraryCalendarModalProps {
   notebooks: NotebookMeta[];
@@ -25,7 +25,11 @@ function formatDayHeading(dateKey: string): string {
  * Month calendar reachable from the library: Google Calendar events plus the diary pages
  * linked to each date, with a shortcut to open that page.
  */
-export function LibraryCalendarModal({ notebooks, onClose }: LibraryCalendarModalProps) {
+export function LibraryCalendarModal(props: LibraryCalendarModalProps) {
+  return <AccountCalendarModal key={useCalendarAccount()} {...props} />;
+}
+
+function AccountCalendarModal({ notebooks, onClose }: LibraryCalendarModalProps) {
   const googleConnected = useAppStore((s) => s.googleConnected);
   const googleSessionExpired = useAppStore((s) => s.googleSessionExpired);
   const openNotebook = useAppStore((s) => s.openNotebook);

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { useAppStore } from '../../store/useAppStore.ts';
 import {
   fetchMonthEvents,
+  getCalendarAccount,
   getCalendarVersion,
   loadCachedMonthEvents,
   monthReadDelay,
@@ -9,6 +10,9 @@ import {
 } from '../../sync/calendarClient.ts';
 import type { CalendarEventItem } from '../../types/schema.ts';
 import { getMonthGridRange, groupEventsByDate, type MonthKey } from '../../utils/calendarGrid.ts';
+
+/** Changes with the Google account. As a `key` it drops the events a calendar holds */
+export const useCalendarAccount = (): number => useSyncExternalStore(subscribeMonthEvents, getCalendarAccount);
 
 export interface MonthEventsState {
   eventsByDate: Record<string, CalendarEventItem[]>;

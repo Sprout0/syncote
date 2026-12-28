@@ -2,13 +2,15 @@ import 'fake-indexeddb/auto';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CalendarDrawer } from '../components/editor/CalendarDrawer.tsx';
 import { DiaryEventsLayer } from '../components/editor/DiaryEventsLayer.tsx';
+import { LibraryCalendarModal } from '../components/library/LibraryCalendarModal.tsx';
 import { DEFAULT_SETTINGS } from '../db/defaults.ts';
 import { buildWeeks, sampleDiaryPageNumbers } from '../engine/sampleDiaryLayout.ts';
 import { useAppStore } from '../store/useAppStore.ts';
 import { clearCachedCalendarEvents, loadCachedMonthEvents, markMonthEventsStale } from '../sync/calendarClient.ts';
-import { loadStoredGoogleSession, saveGoogleSession } from '../sync/googleAuth.ts';
-import type { DiaryTemplate, PageRef } from '../types/schema.ts';
+import { clearGoogleSession, loadStoredGoogleSession, saveGoogleSession } from '../sync/googleAuth.ts';
+import type { DiaryTemplate, NotebookMeta, PageRef } from '../types/schema.ts';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -281,5 +283,89 @@ describe('다이어리 일정과 Google 계정', () => {
     show([JAN]);
     await settle();
     expect(texts()).toEqual(['A 일정']);
+  });
+
+  describe('열어 둔 캘린더', () => {
+    const nb = { id: 'd', title: 'd', pages: [pageOf(JAN)], dateMap: {}, diaryTemplate: template } as unknown as NotebookMeta;
+    const open = {
+      '서랍 (일)': () => <CalendarDrawer notebook={nb} currentPageId={`p${JAN}`} onJumpToPageId={() => {}} />,
+      '서랍 (월)': () => <CalendarDrawer notebook={nb} currentPageId={`p${JAN}`} onJumpToPageId={() => {}} />,
+      '서재 달력': () => <LibraryCalendarModal notebooks={[nb]} onClose={() => {}} />,
+    };
+    it.each(Object.entries(open))('%s: 다른 계정으로 로그인하면 이전 계정 일정이 바로 사라진다', async (name, view) => {
+      localStorage.setItem('syncote_cal_view_v1', name === '서랍 (월)' ? 'month' : 'day');
+      session('A');
+      act(() => root.render(view()));
+      await settle();
+      expect(container.textContent).toContain('A 일정');
+      respond = async () => new Response('{}', { status: 403 });
+      await connect('B');
+      await settle();
+      expect(container.textContent).not.toContain('A 일정');
+    });
+
+    it('일정을 추가하면서 계정을 바꿔도 이전 계정의 일정이 새 계정에 저장되지 않는다', async () => {
+      session('A');
+      act(() => root.render(open['서랍 (일)']()));
+      await settle();
+      const click = (sel: string) => act(() => container.querySelector<HTMLElement>(sel)!.click());
+      click('#btn-calendar-new-event');
+      const title = container.querySelector<HTMLInputElement>('#input-cal-title')!;
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(title, '새 약속');
+        title.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      session('A', 0);
+      signInAs = 'B';
+      act(() => container.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+      await settle(3000);
+      expect(useAppStore.getState().googleUser?.email).toBe('B@example.com');
+      expect(JSON.stringify({ ...localStorage })).not.toContain('A 일정');
+      expect(container.textContent).not.toContain('A 일정');
+    });
+  });
+
+  describe('다른 탭', () => {
+    const otherTab = (change: () => void) =>
+      act(() => {
+        change();
+        useAppStore.getState().handleGoogleSessionChange();
+      });
+
+    it('연결을 끊으면 이 탭의 일정도 사라진다', async () => {
+      session('A');
+      show([JAN]);
+      await settle();
+      otherTab(clearGoogleSession);
+      await settle();
+      expect(texts()).toEqual([]);
+      expect(loadCachedMonthEvents('2027-01')).toBeNull();
+      expect(useAppStore.getState()).toMatchObject({ googleConnected: false, googleUser: null });
+    });
+
+    it('다른 계정으로 바꾸면 이 탭도 그 계정의 일정을 읽는다', async () => {
+      session('A');
+      useAppStore.setState({ googleUser: { email: 'A@example.com' } });
+      show([JAN]);
+      await settle();
+      otherTab(() => session('B'));
+      expect(texts()).toEqual([]);
+      await settle();
+      expect(texts()).toEqual(['B 일정']);
+      expect(useAppStore.getState().googleUser?.email).toBe('B@example.com');
+    });
+
+    it('같은 계정의 로그인 갱신은 일정을 지우지 않고, 만료 표시만 푼다', async () => {
+      session('A');
+      useAppStore.setState({ googleUser: { email: 'A@example.com' } });
+      show([JAN]);
+      await settle();
+      useAppStore.setState({ googleSessionExpired: true });
+      otherTab(() => session('A'));
+      expect(texts()).toEqual(['A 일정']);
+      await settle();
+      expect(requests).toHaveLength(1);
+      expect(useAppStore.getState().googleSessionExpired).toBe(false);
+    });
   });
 });

@@ -1,10 +1,11 @@
 // @vitest-environment node
 // (Node's Blob is a real one that IndexedDB can store and slice; jsdom's is not)
 import 'fake-indexeddb/auto';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createBackup, readBackup, restoreBackup, summarizeBackup } from '../db/backup.ts';
 import { db, deleteNotebook, listNotebooks, loadAppSettings, loadNotebookPages, saveAppSettings, savePageData } from '../db/storage.ts';
 import { resetAssetCachesForTests } from '../db/pageAssets.ts';
+import { saveCachedCalendarEvents, saveCachedMonthEvents } from '../sync/calendarClient.ts';
 import { DEFAULT_SETTINGS } from '../db/defaults.ts';
 import { SYNCOTE_SCHEMA_VERSION, type NotebookMeta, type PageElement, type PageRef, type Stroke } from '../types/schema.ts';
 
@@ -89,6 +90,24 @@ describe('backup file', () => {
     expect((await db.stickers.toArray()).map((s) => s.name)).toEqual(['별']);
     // Goes to Drive on the next sync
     expect(await queueIds()).toEqual(expect.arrayContaining(['notebook-meta:nb1', 'notebook-pdf:nb1', 'page:nb1:p1']));
+  });
+
+  it('Google 일정은 백업 파일에 들어가지 않는다', async () => {
+    const stored = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => stored.get(k) ?? null,
+      setItem: (k: string, v: string) => void stored.set(k, v),
+      removeItem: (k: string) => void stored.delete(k),
+    });
+    const event = { id: 'e', summary: 'secret-event', start: '2027-01-05', end: '2027-01-06', allDay: true };
+    saveCachedMonthEvents('2027-01', [event]);
+    saveCachedCalendarEvents('2027-01-05', [event]);
+    await saveAppSettings({ ...DEFAULT_SETTINGS, showDiaryEvents: true });
+    expect(JSON.stringify([...stored])).toContain('secret-event');
+    const { blob } = await createBackup();
+    expect(await blob.text()).not.toContain('secret-event');
+    expect(JSON.stringify(await Promise.all(db.tables.map((t) => t.toArray())))).not.toContain('secret-event');
+    vi.unstubAllGlobals();
   });
 
   it('never overwrites a notebook that is still here', async () => {
