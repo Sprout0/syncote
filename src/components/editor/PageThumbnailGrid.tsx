@@ -86,7 +86,7 @@ function ThumbCell({
     <button
       ref={ref}
       type="button"
-      className={`thumb-cell ${isCurrent ? 'is-current' : ''} ${
+      className={`thumb-cell ${isCurrent && isSelected === null ? 'is-current' : ''} ${
         dragState === 'source' ? 'is-drag-source' : ''
       } ${dragState === 'target' ? 'is-drop-target' : ''} ${isSelected ? 'is-selected' : ''}`}
       data-grid-index={index}

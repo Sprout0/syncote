@@ -340,6 +340,8 @@ describe('selecting several pages', () => {
     press(1);
     press(2);
     expect(chosen()).toEqual([1, 2]);
+    // The page on screen has the same outline as a chosen one: not shown while choosing
+    expect(cell(0).classList.contains('is-current')).toBe(false);
     expect($('.page-select-count').textContent).toBe('2쪽 선택');
     press(1);
     expect(chosen()).toEqual([2]);
