@@ -1,16 +1,15 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Bookmark, Check } from 'lucide-react';
 import type { PDFDocumentProxy } from 'pdfjs-dist/types/src/display/api';
 import {
   clearThumbnailQueue,
   getCachedThumbnail,
-  requestThumbnail,
-  subscribeThumbnails,
   thumbnailKey,
   thumbnailSize,
 } from '../../engine/pageThumbnail.ts';
 import type { TrackerNotebook } from '../../engine/trackerRender.ts';
 import type { NotebookMeta, PageData, PageRef } from '../../types/schema.ts';
+import { usePageThumbnail } from './usePageThumbnail.ts';
 
 interface PageThumbnailGridProps {
   notebook: NotebookMeta;
@@ -28,10 +27,6 @@ interface PageThumbnailGridProps {
 /** Press this long (without moving) to pick a page up */
 export const THUMB_LONG_PRESS_MS = 380;
 const MOVE_CANCEL_PX = 8;
-
-function useThumbnailUrl(pageId: string, key: string): string | null {
-  return useSyncExternalStore(subscribeThumbnails, () => getCachedThumbnail(pageId, key).url);
-}
 
 function ThumbCell({
   page,
@@ -58,29 +53,8 @@ function ThumbCell({
   onPress: (e: React.PointerEvent<HTMLButtonElement>, index: number) => void;
 }) {
   const ref = useRef<HTMLButtonElement>(null);
-  const [visible, setVisible] = useState(false);
-  const key = thumbnailKey(page, data, Boolean(pdfDoc), nb);
-  const url = useThumbnailUrl(page.pageId, key);
+  const url = usePageThumbnail(ref, page, data, pdfDoc, nb);
   const { w, h } = thumbnailSize(page, 100);
-
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    if (typeof IntersectionObserver === 'undefined') {
-      setVisible(true); // oxlint-disable-line react/set-state-in-effect
-      return;
-    }
-    const io = new IntersectionObserver(
-      (entries) => setVisible(entries.some((en) => en.isIntersecting)),
-      { rootMargin: '200px 0px' },
-    );
-    io.observe(el);
-    return () => io.disconnect();
-  }, []);
-
-  useEffect(() => {
-    if (visible) requestThumbnail(page, data, pdfDoc, undefined, nb);
-  }, [visible, page, data, pdfDoc, nb, key]);
 
   return (
     <button

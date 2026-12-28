@@ -292,6 +292,9 @@ button:disabled {
   pointer-events: none;
   bottom: 70px;
   left: 50%;
+  /* Not only the half right of `left` */
+  width: max-content;
+  max-width: calc(100vw - 32px);
   transform: translateX(-50%);
   z-index: 300;
   display: inline-flex;
