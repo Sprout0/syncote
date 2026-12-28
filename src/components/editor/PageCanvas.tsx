@@ -64,6 +64,7 @@ import type {
 } from '../../types/schema.ts';
 import { createId, normalizePointToPage } from '../../utils/pageOps.ts';
 import { DiaryEventsLayer } from './DiaryEventsLayer.tsx';
+import { newTextSize } from '../../engine/textSize.ts';
 import { ElementsOverlay, type ElementLiveDrag } from './ElementsOverlay.tsx';
 import {
   getElementOpacity,
@@ -858,7 +859,7 @@ export function PageCanvas({
       text: '',
       checklist: [],
       fontFamily: textDefaults.fontFamily,
-      fontSize: textDefaults.fontSize,
+      fontSize: newTextSize(textDefaults.fontSize, cssWidth),
       color: textDefaults.color,
       backgroundColor: textDefaults.backgroundColor,
       bold: false,

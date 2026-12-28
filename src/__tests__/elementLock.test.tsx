@@ -200,7 +200,7 @@ describe('locked objects', () => {
       show([photo('a', { locked: true })], 'fountain');
       act(() => S().setSelectedElementId('a'));
       expect(boxOf('a').style.pointerEvents).toBe('none');
-      expect(host.querySelector<HTMLElement>('.element-floating-bar')!.style.pointerEvents).toBe('auto');
+      expect(host.querySelector<HTMLElement>('.element-floating-bar')!.parentElement!.style.pointerEvents).toBe('auto');
       const canvas = host.querySelector('.page-layer-active')!;
       fire(canvas, 'pointerdown', 100, 200, 'pen');
       act(() => void vi.advanceTimersByTime(2000)); // a resting pen must not select it

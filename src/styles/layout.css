@@ -288,6 +288,8 @@ button:disabled {
 /* Toast notification */
 .toast-banner {
   position: fixed;
+  /* A message must not take the pen or a tap from the page under it */
+  pointer-events: none;
   bottom: 70px;
   left: 50%;
   transform: translateX(-50%);
@@ -763,6 +765,7 @@ button:disabled {
 }
 
 .toast-action {
+  pointer-events: auto;
   margin-left: 2px;
   padding: 3px 10px;
   border-radius: var(--radius-full);

@@ -161,8 +161,6 @@ export default function App() {
         <div
           className="toast-banner"
           role="status"
-          onClick={() => clearToast()}
-          title="클릭하여 닫기"
         >
           <span>{toastMessage}</span>
           {toastAction && (

@@ -1349,6 +1349,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     // Keep where we were in the notebook we leave (tabs), and make sure its edits are
     // on disk before any notebook is (re)loaded from storage
     const seq = ++openNotebookSeq;
+    leaveSelection();
     const leaving = get();
     stashActiveSession(leaving);
     // Tools armed for the notebook we leave don't carry over (eyedropper, a toast's 되돌리기)
@@ -1436,6 +1437,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   closeEditor: () => {
     openNotebookSeq += 1; // a still-loading notebook must not reopen the editor
+    leaveSelection();
     discardUnusedQuickMemoPage(get());
     stashActiveSession(get());
     set({
@@ -2740,3 +2742,47 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 }));
+
+/** Before a notebook is left: its selected text box, if empty, goes while the page is still loaded */
+function leaveSelection(): void {
+  useAppStore.setState({ selectedElementId: null, editingTextId: null });
+}
+
+const isEmptyTextBox = (el: PageElement): boolean =>
+  el.kind === 'text' &&
+  el.mode === 'text' &&
+  !el.text.trim() &&
+  !el.linkPageId &&
+  // An empty box with a colour is used as a coloured area
+  (!el.backgroundColor || el.backgroundColor === 'transparent');
+
+/** A text box nothing was written in does not stay on the page once it is no longer selected */
+function removeEmptyTextBox(elementId: string): void {
+  const { pagesData, historyByPage, currentPageId, applyPageSnapshot } = useAppStore.getState();
+  const page = Object.values(pagesData).find((pg) => pg.elements?.some((el) => el.id === elementId));
+  const box = page?.elements?.find((el) => el.id === elementId);
+  if (!page || !box || !isEmptyTextBox(box)) return;
+  applyPageSnapshot(
+    page.pageId,
+    page.strokes,
+    (page.elements ?? []).filter((el) => el.id !== elementId),
+    false,
+  );
+  // Adding it was the last step: then there is nothing left to undo
+  const history = historyByPage[page.pageId];
+  const last = history?.past.at(-1);
+  const justAdded = last && !last.elements.some((el) => el.id === elementId);
+  useAppStore.setState((s) => ({
+    currentPageId,
+    ...(justAdded
+      ? { historyByPage: { ...s.historyByPage, [page.pageId]: { ...history, past: history.past.slice(0, -1) } } }
+      : {}),
+  }));
+}
+
+useAppStore.subscribe((s, prev) => {
+  if (s.editingTextId === prev.editingTextId && s.selectedElementId === prev.selectedElementId) return;
+  for (const id of new Set([prev.editingTextId, prev.selectedElementId])) {
+    if (id && id !== s.editingTextId && id !== s.selectedElementId) removeEmptyTextBox(id);
+  }
+});

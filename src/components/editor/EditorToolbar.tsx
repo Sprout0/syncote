@@ -271,7 +271,7 @@ export function EditorToolbar({
   const positionPopoverFromButton = (el: HTMLElement) => {
     const rect = el.getBoundingClientRect();
     const dock = settings.toolbarDock;
-    const popW = 268;
+    const popW = 288; // editor.css .tool-popover
     const vw = window.innerWidth;
     const vh = window.innerHeight;
 
@@ -756,7 +756,7 @@ export function EditorToolbar({
                   key={kind}
                   type="button"
                   id={`btn-tool-${kind}`}
-                  className={`icon-btn ${isSelected ? 'is-active' : ''}`}
+                  className={`icon-btn ${dock === 'top' ? 'has-ink-line' : ''} ${isSelected ? 'is-active' : ''}`}
                   style={{
                     borderBottom: dock === 'top' ? `2.5px solid ${cfg.color}` : undefined,
                   }}
