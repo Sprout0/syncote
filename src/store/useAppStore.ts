@@ -43,7 +43,7 @@ import {
   setElementsBelowInk,
   type ElementOrderAction,
 } from '../engine/elementOrder.ts';
-import { clearCachedCalendarEvents } from '../sync/calendarClient.ts';
+import { clearCachedCalendarEvents, markMonthEventsStale } from '../sync/calendarClient.ts';
 import { DriveApiError } from '../sync/driveClient.ts';
 import {
   clearGoogleSession,
@@ -54,6 +54,7 @@ import {
   requestGoogleAccessToken,
   revokeGoogleToken,
   saveGoogleSession,
+  type GoogleSession,
 } from '../sync/googleAuth.ts';
 import { clampZoom } from '../engine/zoomAnchor.ts';
 import { isLocked, withLock } from '../engine/elementLock.ts';
@@ -850,6 +851,30 @@ function formatSyncSummary(res: {
   return parts.length > 0 ? parts.join(' · ') : '최신 상태';
 }
 
+/** Called on every sign-in in a Google window, before the session is saved */
+function handleGoogleSignIn(previousEmail: string | undefined, email: string | undefined): void {
+  // Events of one account must never be shown to another; an unknown account may be another one
+  if (email && email === previousEmail) markMonthEventsStale();
+  else clearCachedCalendarEvents();
+}
+
+/** The token renewal running in the background, shared by everything that needs a token meanwhile */
+let silentTokenRequest: { forToken: string; promise: ReturnType<typeof requestGoogleAccessToken> } | null = null;
+
+function requestSilentToken(clientId: string, stored: GoogleSession | null) {
+  const forToken = stored?.accessToken ?? '';
+  if (silentTokenRequest?.forToken !== forToken) {
+    const promise = requestGoogleAccessToken(clientId, {
+      prompt: '',
+      loginHint: stored?.user.email ?? readStableGoogleEmail(),
+    }).finally(() => {
+      if (silentTokenRequest?.promise === promise) silentTokenRequest = null;
+    });
+    silentTokenRequest = { forToken, promise };
+  }
+  return silentTokenRequest!.promise;
+}
+
 async function ensureValidAccessToken(
   get: () => AppState,
   set: (partial: Partial<AppState>) => void,
@@ -892,16 +917,26 @@ async function ensureValidAccessToken(
     return null;
   }
 
+  /** The account was disconnected or changed while a token was renewed in the background */
+  const isSuperseded = () => {
+    if (opts?.interactive) return false;
+    const now = loadStoredGoogleSession();
+    return !now || now.user.email !== stored?.user.email;
+  };
+
   try {
-    const tokenRes = await requestGoogleAccessToken(clientId, {
-      prompt: opts?.interactive ? 'select_account' : '',
-      loginHint: stored?.user.email ?? readStableGoogleEmail(),
-    });
+    const tokenRes = opts?.interactive
+      ? await requestGoogleAccessToken(clientId, {
+          prompt: 'select_account',
+          loginHint: stored?.user.email ?? readStableGoogleEmail(),
+        })
+      : await requestSilentToken(clientId, stored);
+    if (isSuperseded()) return null;
     let user = stored?.user;
     if (!user || opts?.interactive) {
-      user = await fetchGoogleUserProfile(tokenRes.accessToken).catch(
-        () => stored?.user ?? { email: 'google-user' },
-      );
+      const profile = await fetchGoogleUserProfile(tokenRes.accessToken).catch(() => null);
+      handleGoogleSignIn(stored?.user.email, profile?.email);
+      user = profile ?? stored?.user ?? { email: 'google-user' };
     }
     saveGoogleSession({
       accessToken: tokenRes.accessToken,
@@ -918,7 +953,7 @@ async function ensureValidAccessToken(
     });
     return tokenRes.accessToken;
   } catch (err) {
-    if (stored) {
+    if (stored && !isSuperseded()) {
       set({
         googleUser: stored.user,
         googleConnected: true,
@@ -2540,9 +2575,9 @@ export const useAppStore = create<AppState>((set, get) => ({
         prompt: 'select_account',
         loginHint: stored?.user.email ?? readStableGoogleEmail(),
       });
-      const user = await fetchGoogleUserProfile(tokenRes.accessToken).catch(
-        () => stored?.user ?? { email: 'google-user' },
-      );
+      const profile = await fetchGoogleUserProfile(tokenRes.accessToken).catch(() => null);
+      handleGoogleSignIn(stored?.user.email, profile?.email);
+      const user = profile ?? stored?.user ?? { email: 'google-user' };
       saveGoogleSession({
         accessToken: tokenRes.accessToken,
         expiresAt: tokenRes.expiresAt,
@@ -2572,9 +2607,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const stored = loadStoredGoogleSession();
     clearGoogleSession();
     clearCachedCalendarEvents();
-    if (opts?.revoke && stored?.accessToken && isNavigatorOnline()) {
-      await revokeGoogleToken(stored.accessToken).catch(() => undefined);
-    }
+    // Before waiting for Google: nothing may ask for this account's data meanwhile
     set({
       googleUser: null,
       googleConnected: false,
@@ -2583,6 +2616,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       syncError: null,
       lastSyncSummary: null,
     });
+    if (opts?.revoke && stored?.accessToken && isNavigatorOnline()) {
+      await revokeGoogleToken(stored.accessToken).catch(() => undefined);
+    }
     await get().refreshPendingSyncCount();
     get().showToast('Google 계정 연결을 해제했습니다.');
   },

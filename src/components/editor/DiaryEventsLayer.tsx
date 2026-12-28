@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { diaryEventLines } from '../../engine/diaryEvents.ts';
 import { diaryEventSlots, diaryFrame } from '../../engine/sampleDiaryLayout.ts';
 import { useAppStore } from '../../store/useAppStore.ts';
@@ -35,8 +35,18 @@ function EventLines({
   cssHeight,
   slots,
 }: DiaryEventsLayerProps & { slots: ReturnType<typeof diaryEventSlots> }) {
+  const ref = useRef<HTMLDivElement>(null);
+  // Scrolling down a notebook keeps the pages passed by mounted: they must not read their months
+  const [onScreen, setOnScreen] = useState(typeof IntersectionObserver === 'undefined');
+  useEffect(() => {
+    if (!ref.current || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver((entries) => setOnScreen(entries[entries.length - 1].isIntersecting));
+    observer.observe(ref.current);
+    return () => observer.disconnect();
+  }, []);
+
   // The middle date: all 7 days of a week are inside the month grid of its Thursday
-  const eventsByDate = useDiaryMonthEvents(slots[Math.floor(slots.length / 2)].dateKey.slice(0, 7));
+  const eventsByDate = useDiaryMonthEvents(slots[Math.floor(slots.length / 2)].dateKey.slice(0, 7), onScreen);
   const sideways = page.rotation % 180 !== 0;
   const width = sideways ? cssHeight : cssWidth;
   const height = sideways ? cssWidth : cssHeight;
@@ -44,6 +54,7 @@ function EventLines({
 
   return (
     <div
+      ref={ref}
       className="diary-events-layer"
       aria-hidden="true"
       style={{ width, height, transform: `translate(-50%, -50%) rotate(${page.rotation}deg)` }}

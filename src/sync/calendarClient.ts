@@ -100,18 +100,18 @@ export function saveCachedCalendarEvents(
 }
 
 export function clearCachedCalendarEvents(): void {
-  monthMemory.clear();
-  failedAt.clear();
-  // Answers still on their way belong to the account that was disconnected
-  calendarVersion += 1;
-  notifyMonthEvents();
-  if (typeof localStorage === 'undefined') return;
   try {
     localStorage.removeItem(CALENDAR_CACHE_KEY);
     localStorage.removeItem(CALENDAR_MONTH_CACHE_KEY);
   } catch {
     // Ignore storage errors
   }
+  monthMemory.clear();
+  monthFailures.clear();
+  // Answers still on their way belong to the account that was disconnected
+  calendarVersion += 1;
+  // Last: the listeners read the cache again
+  notifyMonthEvents();
 }
 
 function localMidnightIso(dateKey: string): string {
@@ -165,11 +165,12 @@ interface MonthCacheEntry {
   events: CalendarEventItem[];
 }
 
-/** Months read since the app started, shared by every calendar on the screen */
-const monthMemory = new Map<string, MonthCacheEntry>();
+/** Months looked up since the app started (null: not stored), shared by every calendar on the screen */
+const monthMemory = new Map<string, MonthCacheEntry | null>();
 const monthListeners = new Set<() => void>();
 const monthRequests = new Map<string, { version: number; promise: Promise<CalendarEventItem[] | null> }>();
-const failedAt = new Map<string, number>();
+/** Months that could not be read, and when to try again */
+const monthFailures = new Map<string, { until: number; retry: boolean }>();
 /** Goes up when events change on Google by this app, or the account is disconnected */
 let calendarVersion = 0;
 
@@ -188,37 +189,48 @@ export function subscribeMonthEvents(listener: () => void): () => void {
 export const getCalendarVersion = (): number => calendarVersion;
 
 function readStoredMonths(): Record<string, MonthCacheEntry> {
-  if (typeof localStorage === 'undefined') return {};
+  const out: Record<string, MonthCacheEntry> = {};
   try {
-    return (JSON.parse(localStorage.getItem(CALENDAR_MONTH_CACHE_KEY) ?? '{}') ?? {}) as Record<string, MonthCacheEntry>;
+    const map = JSON.parse(localStorage.getItem(CALENDAR_MONTH_CACHE_KEY) ?? '{}') as Record<
+      string,
+      Partial<MonthCacheEntry> | null
+    >;
+    for (const [monthKey, entry] of Object.entries(map ?? {})) {
+      if (!Array.isArray(entry?.events)) continue;
+      const at = Number(entry.fetchedAt);
+      out[monthKey] = { events: entry.events, fetchedAt: at <= Date.now() ? at : 0 };
+    }
   } catch {
-    return {};
+    // No storage, or damaged data: nothing is known
   }
+  return out;
 }
 
 /** The same array until the month is read again */
 export function loadCachedMonthEvents(monthKey: string): CalendarEventItem[] | null {
-  const known = monthMemory.get(monthKey);
-  if (known) return known.events;
-  const entry = readStoredMonths()[monthKey];
-  if (!entry || !Array.isArray(entry.events)) return null;
-  monthMemory.set(monthKey, entry);
-  return entry.events;
+  let entry = monthMemory.get(monthKey);
+  if (entry === undefined) {
+    entry = readStoredMonths()[monthKey] ?? null;
+    monthMemory.set(monthKey, entry);
+  }
+  return entry?.events ?? null;
 }
 
-/** Whether a month should be read (again): not in the last 5 minutes, nor just after a failure */
-export function isMonthDue(monthKey: string): boolean {
-  if (Date.now() - (failedAt.get(monthKey) ?? 0) < RETRY_AFTER_FAILURE_MS) return false;
+/** ms until a diary should read a month: 0 now, null: no need (read lately, or it is of no use) */
+export function monthReadDelay(monthKey: string): number | null {
+  const now = Date.now();
+  const failure = monthFailures.get(monthKey);
+  if (failure && failure.until > now) return failure.retry ? failure.until - now : null;
   loadCachedMonthEvents(monthKey);
-  return Date.now() - (monthMemory.get(monthKey)?.fetchedAt ?? 0) >= MONTH_FRESH_MS;
+  return now - (monthMemory.get(monthKey)?.fetchedAt ?? 0) >= MONTH_FRESH_MS ? 0 : null;
 }
 
-/** Events were added or deleted: months shown on a diary are read again */
+/** Events were added or deleted, or the user signed in again: diaries read their months again */
 export function markMonthEventsStale(): void {
   calendarVersion += 1;
-  failedAt.clear();
+  monthFailures.clear();
   const stored = readStoredMonths();
-  for (const entry of [...monthMemory.values(), ...Object.values(stored)]) entry.fetchedAt = 0;
+  for (const entry of [...monthMemory.values(), ...Object.values(stored)]) if (entry) entry.fetchedAt = 0;
   try {
     localStorage.setItem(CALENDAR_MONTH_CACHE_KEY, JSON.stringify(stored));
   } catch {
@@ -238,19 +250,24 @@ export function fetchMonthEvents(
   const run = async () => {
     try {
       const token = await getToken();
-      if (!token) {
-        failedAt.set(monthKey, Date.now());
-        return null;
-      }
+      if (!token) return null;
       const { startKey, endKeyExclusive } = getMonthGridRange(monthKey);
       const events = await listCalendarEventsForRange(token, startKey, endKeyExclusive);
       if (version === calendarVersion) {
-        failedAt.delete(monthKey);
+        monthFailures.delete(monthKey);
         saveCachedMonthEvents(monthKey, events);
       }
       return events;
     } catch (err) {
-      if (version === calendarVersion) failedAt.set(monthKey, Date.now());
+      if (version === calendarVersion) {
+        // Without permission only signing in again helps
+        const status = (err as { status?: number }).status;
+        const refused = status === 401 || status === 403;
+        monthFailures.set(monthKey, {
+          until: Date.now() + (refused ? MONTH_FRESH_MS : RETRY_AFTER_FAILURE_MS),
+          retry: !refused,
+        });
+      }
       throw err;
     } finally {
       if (monthRequests.get(monthKey)?.promise === promise) monthRequests.delete(monthKey);
@@ -284,6 +301,7 @@ export async function listCalendarEventsForDate(
   accessToken: string,
   dateKey: string,
 ): Promise<CalendarEventItem[]> {
+  const version = calendarVersion;
   const { timeMin, timeMax } = getLocalDayRangeIso(dateKey);
   const qs = new URLSearchParams({
     timeMin,
@@ -312,7 +330,7 @@ export async function listCalendarEventsForDate(
     .filter((item): item is CalendarEventItem => item !== null);
 
   const sorted = sortCalendarEvents(mapped);
-  saveCachedCalendarEvents(dateKey, sorted);
+  if (version === calendarVersion) saveCachedCalendarEvents(dateKey, sorted);
   return sorted;
 }
 

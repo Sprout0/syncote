@@ -3,8 +3,8 @@ import { useAppStore } from '../../store/useAppStore.ts';
 import {
   fetchMonthEvents,
   getCalendarVersion,
-  isMonthDue,
   loadCachedMonthEvents,
+  monthReadDelay,
   subscribeMonthEvents,
 } from '../../sync/calendarClient.ts';
 import type { CalendarEventItem } from '../../types/schema.ts';
@@ -97,26 +97,37 @@ export function useMonthEvents(
 const SETTLE_MS = 300;
 
 /**
- * Events for the diary pages on the screen. Unlike an opened calendar it reads a month at most
- * every 5 minutes, and says nothing when that fails.
+ * Events for a page of the diary, read only while the page is on the screen. Unlike an opened
+ * calendar it reads a month at most every 5 minutes, and says nothing when that fails.
  */
-export function useDiaryMonthEvents(monthKey: MonthKey): Record<string, CalendarEventItem[]> {
+export function useDiaryMonthEvents(monthKey: MonthKey, onScreen: boolean): Record<string, CalendarEventItem[]> {
   const connected = useAppStore((s) => s.googleConnected);
-  const enabled = useAppStore((s) => s.googleConnected && !s.googleSessionExpired);
+  const enabled = useAppStore((s) => s.googleConnected && !s.googleSessionExpired) && onScreen;
   const getValidGoogleToken = useAppStore((s) => s.getValidGoogleToken);
   const events = useSyncExternalStore(subscribeMonthEvents, () => loadCachedMonthEvents(monthKey));
   const version = useSyncExternalStore(subscribeMonthEvents, getCalendarVersion);
 
   useEffect(() => {
     if (!enabled) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const read = () => {
-      if (navigator.onLine === false || document.visibilityState === 'hidden' || !isMonthDue(monthKey)) return;
-      fetchMonthEvents(monthKey, () => getValidGoogleToken({ interactive: false })).catch(() => undefined);
+      clearTimeout(timer);
+      if (cancelled || navigator.onLine === false || document.visibilityState === 'hidden') return;
+      const delay = monthReadDelay(monthKey);
+      if (delay === null) return;
+      if (delay > 0) {
+        timer = setTimeout(read, delay);
+        return;
+      }
+      // A failure sets the delay until the next try
+      fetchMonthEvents(monthKey, () => getValidGoogleToken({ interactive: false })).catch(read);
     };
-    const timer = setTimeout(read, SETTLE_MS);
+    timer = setTimeout(read, SETTLE_MS);
     window.addEventListener('online', read);
     document.addEventListener('visibilitychange', read);
     return () => {
+      cancelled = true;
       clearTimeout(timer);
       window.removeEventListener('online', read);
       document.removeEventListener('visibilitychange', read);
