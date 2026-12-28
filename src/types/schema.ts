@@ -281,6 +281,8 @@ export interface StickerItem {
   strokes?: Stroke[];
   aspectRatio: number;
   createdAt: number;
+  /** Last change (category); missing = unchanged since createdAt */
+  updatedAt?: number;
 }
 
 export interface PageData {
@@ -472,7 +474,7 @@ export interface SyncoteRemoteIndex {
   updatedAt: number;
   folders: Folder[];
   notebooks: Record<string, SyncoteRemoteNotebookManifest>;
-  stickers: Record<string, { id: string; createdAt: number }>;
+  stickers: Record<string, { id: string; createdAt: number; updatedAt?: number }>;
   tombstones: SyncTombstones;
 }
 

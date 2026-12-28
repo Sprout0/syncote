@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import {
-  addSticker,
+  addStickers,
   countSyncQueue,
   createFolder,
   createSampleDiaryNotebook,
@@ -8,7 +8,7 @@ import {
   deleteFolder,
   deleteNotebook,
   deletePageData,
-  deleteSticker,
+  deleteStickers,
   getSyncMeta,
   importPdfNotebook,
   listFolders,
@@ -1995,14 +1995,14 @@ export const useAppStore = create<AppState>((set, get) => ({
   setRecropTarget: (recropTarget) => set({ recropTarget }),
 
   addCustomSticker: async (item) => {
-    await addSticker(item);
+    await addStickers([item]);
     set((s) => ({ stickers: [item, ...s.stickers] }));
     get().showToast(`스티커 "${item.name}"을(를) 스티커북에 저장했습니다.`);
     scheduleAutoSync();
   },
 
   removeCustomSticker: async (id) => {
-    await deleteSticker(id);
+    await deleteStickers([id]);
     set((s) => ({ stickers: s.stickers.filter((st) => st.id !== id) }));
     scheduleAutoSync();
   },

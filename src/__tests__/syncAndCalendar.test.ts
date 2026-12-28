@@ -161,15 +161,6 @@ vi.mock('../db/storage.ts', async (importOriginal) => {
     listStickers: async () => mockStore.db.stickers.slice(),
     listAllCustomStickers: async () =>
       mockStore.db.stickers.filter((s) => !s.id.startsWith('stk_builtin_')),
-    addSticker: async (item: StickerItem) => {
-      mockStore.db.stickers.unshift(item);
-      if (!item.id.startsWith('stk_builtin_')) mockStore.enqueue('sticker', item.id);
-    },
-    deleteSticker: async (id: string) => {
-      mockStore.db.stickers = mockStore.db.stickers.filter((s) => s.id !== id);
-      mockStore.db.tombstones.stickers[id] = Date.now();
-      mockStore.enqueue('sticker-delete', id);
-    },
     listNotebooks: async () =>
       mockStore.db.notebooks.slice().sort((a, b) => b.updatedAt - a.updatedAt),
     getNotebookMeta: async (id: string) =>
@@ -694,6 +685,32 @@ async function waitForCondition(predicate: () => boolean, timeoutMs = 1500): Pro
   expect(predicate()).toBe(true);
 }
 
+const tick = () => new Promise((r) => setTimeout(r, 5));
+
+/** Two devices = two copies of the local database sharing one (fake) Drive */
+function setupTwoDevices() {
+  const drive = createFakeDriveServer();
+  vi.stubGlobal('fetch', drive.fetchMock as unknown as typeof fetch);
+  const devices: Record<string, typeof mockStore.db> = {};
+  const on = (name: string) => {
+    if (!devices[name]) {
+      mockStore.reset();
+      devices[name] = { ...mockStore.db, pagesData: new Map(), pdfBlobs: new Map(), syncMeta: new Map() };
+    }
+    Object.assign(mockStore.db, devices[name]);
+  };
+  const leave = (name: string) => {
+    devices[name] = { ...mockStore.db };
+  };
+  const sync = async (name: string) => {
+    on(name);
+    const res = await runIncrementalSync('tok_test');
+    leave(name);
+    return res;
+  };
+  return { devices, on, leave, sync };
+}
+
 describe('Milestone 3: conflictMerge, Drive incremental sync, Google Calendar & UI', () => {
   let container: HTMLDivElement | null = null;
   let root: Root | null = null;
@@ -1078,28 +1095,8 @@ describe('Milestone 3: conflictMerge, Drive incremental sync, Google Calendar & 
   });
 
   it('brings two devices to the same notebook info after both changed it offline', async () => {
-    const drive = createFakeDriveServer();
-    vi.stubGlobal('fetch', drive.fetchMock as unknown as typeof fetch);
-    // Two devices = two copies of the local database sharing one Drive
-    const devices: Record<string, typeof mockStore.db> = {};
-    const on = (name: string) => {
-      if (!devices[name]) {
-        mockStore.reset();
-        devices[name] = { ...mockStore.db, pagesData: new Map(), pdfBlobs: new Map(), syncMeta: new Map() };
-      }
-      Object.assign(mockStore.db, devices[name]);
-    };
-    const leave = (name: string) => {
-      devices[name] = { ...mockStore.db };
-    };
-    const sync = async (name: string) => {
-      on(name);
-      const res = await runIncrementalSync('tok_test');
-      leave(name);
-      return res;
-    };
+    const { devices, on, leave, sync } = setupTwoDevices();
     const nbOf = (name: string) => devices[name].notebooks.find((n) => n.id === 'nb_two')!;
-    const tick = () => new Promise((r) => setTimeout(r, 5));
     const ref = (pageId: string): PageRef => ({
       pageId,
       sourceType: 'template',
@@ -1159,6 +1156,56 @@ describe('Milestone 3: conflictMerge, Drive incremental sync, Google Calendar & 
     // Settled: nothing keeps bouncing between the devices
     const settled = [await sync('B'), await sync('A')];
     expect(settled.map((r) => r.uploadedCount)).toEqual([0, 0]);
+  });
+
+  it('carries a sticker category change to the other device; the later change wins', async () => {
+    const { devices, on, leave, sync } = setupTwoDevices();
+    const categoryOn = (name: string) => devices[name].stickers.find((s) => s.id === 'stk_mine')?.category;
+    const recategorize = (name: string, category: string) => {
+      on(name);
+      mockStore.db.stickers = mockStore.db.stickers.map((s) =>
+        s.id === 'stk_mine' ? { ...s, category, updatedAt: Date.now() } : s,
+      );
+      mockStore.enqueue('sticker', 'stk_mine');
+      leave(name);
+    };
+    on('A');
+    mockStore.db.stickers = [
+      { id: 'stk_mine', name: '별', category: '내 스티커', kind: 'image', dataUrl: 'data:image/png;base64,AA==', aspectRatio: 1, createdAt: 1000 },
+    ];
+    mockStore.enqueue('sticker', 'stk_mine');
+    leave('A');
+    await sync('A');
+    await sync('B');
+    expect(categoryOn('B')).toBe('내 스티커');
+
+    await tick();
+    recategorize('A', '봄');
+    await sync('A');
+    await sync('B');
+    expect(categoryOn('B')).toBe('봄');
+
+    // Both change it offline, B later; A syncs first, then the older change must not win
+    await tick();
+    recategorize('A', '여름');
+    await tick();
+    recategorize('B', '가을');
+    await sync('A');
+    await sync('B');
+    await sync('A');
+    expect([categoryOn('A'), categoryOn('B')]).toEqual(['가을', '가을']);
+
+    // Same again, but the later change is synced first
+    await tick();
+    recategorize('B', '겨울');
+    await tick();
+    recategorize('A', '새해');
+    await sync('A');
+    await sync('B');
+    expect([categoryOn('A'), categoryOn('B')]).toEqual(['새해', '새해']);
+
+    const settled = [await sync('A'), await sync('B'), await sync('A')];
+    expect(settled.map((r) => r.uploadedCount + r.downloadedCount)).toEqual([0, 0, 0]);
   });
 
   it('sorts and caches Google Calendar events, formats checklists, and uses exclusive all-day end date', async () => {

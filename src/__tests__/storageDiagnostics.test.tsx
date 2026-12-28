@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { StorageStatusCard } from '../components/common/StorageStatusCard.tsx';
 import { computeAssetId, resetAssetCachesForTests } from '../db/pageAssets.ts';
 import {
-  addSticker,
+  addStickers,
   createTemplateNotebook,
   db,
   listSyncQueue,
@@ -123,7 +123,7 @@ describe('storageDiagnostics & batch image recompression', () => {
       aspectRatio: 1,
       createdAt: Date.now(),
     };
-    await addSticker(customSticker);
+    await addStickers([customSticker]);
 
     const breakdown = await inspectStorageBreakdown();
     expect(breakdown).not.toBeNull();
@@ -187,7 +187,7 @@ describe('storageDiagnostics & batch image recompression', () => {
         },
       ],
     );
-    await addSticker({
+    await addStickers([{
       id: 'stk_big',
       name: '큰 스티커',
       category: '내 스티커',
@@ -195,7 +195,7 @@ describe('storageDiagnostics & batch image recompression', () => {
       dataUrl: bigSticker,
       aspectRatio: 1,
       createdAt: 100,
-    });
+    }]);
     await db.syncQueue.clear();
 
     const oldBigId = await computeAssetId(bigImg);
