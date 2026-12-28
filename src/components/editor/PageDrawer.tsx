@@ -21,12 +21,12 @@ import { PageSearchPanel } from './PageSearchPanel.tsx';
 import { PageThumbnailGrid } from './PageThumbnailGrid.tsx';
 import { channelStorageKey } from '../../utils/appChannel.ts';
 import { useAppStore } from '../../store/useAppStore.ts';
-import type { NotebookMeta, PaperTemplate, PdfOutlineItem } from '../../types/schema.ts';
+import type { NotebookMeta, PageRef, PaperTemplate, PdfOutlineItem } from '../../types/schema.ts';
 import { getTodayDateKey } from '../../utils/pageOps.ts';
 
 interface PageDrawerProps {
   notebook: NotebookMeta;
-  pdfDoc: PDFDocumentProxy | null;
+  docFor: (page: PageRef) => PDFDocumentProxy | null;
   outline: PdfOutlineItem[];
   onJumpToPageId: (pageId: string) => void;
   onJumpToPdfPageNumber: (pdfPageNumber: number) => void;
@@ -46,7 +46,7 @@ const TEMPLATES: PaperTemplate[] = ['lined', 'grid', 'dot', 'blank', 'cornell'];
 
 export function PageDrawer({
   notebook,
-  pdfDoc,
+  docFor,
   outline,
   onJumpToPageId,
   onJumpToPdfPageNumber,
@@ -90,10 +90,10 @@ export function PageDrawer({
   );
 
   const handleAutoDetectDates = async () => {
-    if (!pdfDoc || detecting) return;
+    if (detecting) return;
     setDetecting(true);
     try {
-      const detected = await autoDetectPdfDates(pdfDoc, notebook.pages);
+      const detected = await autoDetectPdfDates(docFor, notebook.pages);
       const count = Object.keys(detected).length;
       if (count === 0) {
         showToast('PDF 텍스트에서 날짜를 찾지 못했습니다. 아래 연속 매핑을 이용해 보세요.');
@@ -199,7 +199,7 @@ export function PageDrawer({
                   id="btn-auto-detect-dates"
                   className="btn"
                   style={{ height: 32, fontSize: 12 }}
-                  disabled={!pdfDoc || detecting}
+                  disabled={detecting || !notebook.pages.some((p) => docFor(p))}
                   onClick={() => void handleAutoDetectDates()}
                 >
                   <CalendarSearch size={14} />
@@ -231,7 +231,7 @@ export function PageDrawer({
             {pageView === 'grid' && (
               <PageThumbnailGrid
                 notebook={notebook}
-                pdfDoc={pdfDoc}
+                docFor={docFor}
                 pagesData={pagesData}
                 currentPageId={currentPageId}
                 onJumpToPageId={onJumpToPageId}
@@ -367,7 +367,7 @@ export function PageDrawer({
         {tab === 'search' && (
           <PageSearchPanel
             notebook={notebook}
-            pdfDoc={pdfDoc}
+            docFor={docFor}
             onJumpToPageId={onJumpToPageId}
           />
         )}

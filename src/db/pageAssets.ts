@@ -1,4 +1,4 @@
-import type { PageData, PageElement } from '../types/schema.ts';
+import type { NotebookMeta, PageData, PageElement } from '../types/schema.ts';
 
 /**
  * Image assets separated from page JSON.
@@ -83,6 +83,11 @@ export function collectAssetIds(page: Pick<PageData, 'elements'>): string[] {
   return [...out];
 }
 
+/** Asset ids of the PDF pieces that a notebook's pages show (see pdfPieces.ts). */
+export function collectNotebookAssetIds(nb: Pick<NotebookMeta, 'pages'>): string[] {
+  return [...new Set(nb.pages.flatMap((p) => (p.pdfAssetId ? [p.pdfAssetId] : [])))];
+}
+
 export function pageHasInlineImages(page: Pick<PageData, 'elements'>): boolean {
   return (page.elements ?? []).some((el) => isAssetCapable(el) && Boolean(el.dataUrl));
 }
@@ -145,12 +150,8 @@ export async function hydratePage(page: PageData, store: AssetStore): Promise<Pa
   };
 }
 
-/** Asset ids a page references that the store does not have. */
-export async function findMissingAssetIds(
-  page: Pick<PageData, 'elements'>,
-  store: AssetStore,
-): Promise<string[]> {
-  const ids = collectAssetIds(page);
+/** Those of the given asset ids that the store does not have. */
+export async function findMissingAssetIds(ids: string[], store: AssetStore): Promise<string[]> {
   if (ids.length === 0) return [];
   const recs = await store.getMany(ids);
   return ids.filter((_, i) => !recs[i]);

@@ -14,7 +14,7 @@ import type { NotebookMeta, PageData, PageRef } from '../../types/schema.ts';
 
 interface PageThumbnailGridProps {
   notebook: NotebookMeta;
-  pdfDoc: PDFDocumentProxy | null;
+  docFor: (page: PageRef) => PDFDocumentProxy | null;
   pagesData: Record<string, PageData | undefined>;
   currentPageId: string | null;
   onJumpToPageId: (pageId: string) => void;
@@ -112,7 +112,7 @@ function ThumbCell({
 /** Page previews in a grid; tap to open, long-press + drag to reorder (touch, pen, mouse) */
 export function PageThumbnailGrid({
   notebook,
-  pdfDoc,
+  docFor,
   pagesData,
   currentPageId,
   onJumpToPageId,
@@ -274,7 +274,7 @@ export function PageThumbnailGrid({
 
   const dragged = drag ? notebook.pages[drag.from] : null;
   const draggedKey = dragged
-    ? thumbnailKey(dragged, pagesData[dragged.pageId], Boolean(pdfDoc), notebook)
+    ? thumbnailKey(dragged, pagesData[dragged.pageId], Boolean(docFor(dragged)), notebook)
     : '';
   const draggedUrl = dragged ? getCachedThumbnail(dragged.pageId, draggedKey).url : null;
 
@@ -303,7 +303,7 @@ export function PageThumbnailGrid({
           page={page}
           index={index}
           data={pagesData[page.pageId]}
-          pdfDoc={pdfDoc}
+          pdfDoc={docFor(page)}
           nb={notebook}
           isCurrent={page.pageId === currentPageId}
           dateLabel={dateByPage[page.pageId]?.slice(5).replace('-', '/') ?? null}

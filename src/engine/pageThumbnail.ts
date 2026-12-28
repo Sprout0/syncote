@@ -38,6 +38,7 @@ export function thumbnailKey(
   return [
     page.sourceType,
     page.pdfPageNumber ?? '',
+    page.pdfAssetId ?? '',
     page.template ?? '',
     page.paperColor ?? '',
     page.rotation,

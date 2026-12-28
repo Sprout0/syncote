@@ -226,7 +226,7 @@ function blocksByPage(t: DiaryTemplate): Map<number, SampleDiaryTrackerBlock[]> 
  * every device, so a block edited on two devices merges instead of appearing twice.
  */
 export function templateElementsForPage(t: DiaryTemplate, page: PageRef): TrackerElement[] {
-  if (t.kind !== 'sample-diary' || page.sourceType !== 'pdf' || !page.pdfPageNumber) return [];
+  if (t.kind !== 'sample-diary' || page.sourceType !== 'pdf' || !page.pdfPageNumber || page.pdfAssetId) return [];
   return (blocksByPage(t).get(page.pdfPageNumber) ?? []).map((b, i) => ({
     id: `tpl_${page.pageId}_${i}`,
     kind: 'tracker',

@@ -35,7 +35,10 @@ export interface Folder {
 export interface PageRef {
   pageId: string;
   sourceType: 'pdf' | 'template';
-  pdfPageNumber?: number; // 1-based page number in source.pdf
+  /** 1-based page number in source.pdf, or in the PDF piece if `pdfAssetId` is set */
+  pdfPageNumber?: number;
+  /** Asset id of the PDF piece holding this page's background (see pdfPieces.ts) */
+  pdfAssetId?: string;
   template?: PaperTemplate;
   paperColor?: string;
   widthPt: number;

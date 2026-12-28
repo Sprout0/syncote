@@ -93,14 +93,15 @@ export function parseDateFromText(
 }
 
 export async function autoDetectPdfDates(
-  pdfDoc: PDFDocumentProxy,
+  docFor: (page: PageRef) => PDFDocumentProxy | null,
   pages: PageRef[],
   fallbackYear: number = new Date().getFullYear(),
 ): Promise<Record<string, string>> {
   const detected: Record<string, string> = {};
 
   for (const pageRef of pages) {
-    if (pageRef.sourceType !== 'pdf' || !pageRef.pdfPageNumber) continue;
+    const pdfDoc = docFor(pageRef);
+    if (!pdfDoc || pageRef.sourceType !== 'pdf' || !pageRef.pdfPageNumber) continue;
     try {
       const page = await pdfDoc.getPage(pageRef.pdfPageNumber);
       const content = await page.getTextContent();

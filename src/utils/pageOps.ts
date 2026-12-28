@@ -147,7 +147,27 @@ export function getTrashRemainingDays(trashedAt: number, now: number = Date.now(
   return Math.max(0, TRASH_RETENTION_DAYS - elapsedDays);
 }
 
+/** Do both pages show the same PDF (the notebook's source PDF, or the same PDF piece)? */
+export function samePdfSource(a: PageRef, b: PageRef): boolean {
+  return a.sourceType === 'pdf' && b.sourceType === 'pdf' && (a.pdfAssetId ?? '') === (b.pdfAssetId ?? '');
+}
+
+/**
+ * Index of the page showing a PDF page number, or -1. A link opens pages of the PDF it is in:
+ * pass its page as `from`. Without `from` the number belongs to the notebook's source PDF.
+ */
+export function findPdfPageIndex(pages: PageRef[], pdfPageNumber: number, from?: PageRef): number {
+  return pages.findIndex(
+    (p) =>
+      p.sourceType === 'pdf' &&
+      p.pdfPageNumber === pdfPageNumber &&
+      (from ? samePdfSource(p, from) : !p.pdfAssetId),
+  );
+}
+
 export function getPageSummaryLabel(page: PageRef, index: number): string {
+  // The number inside a PDF piece says nothing about the original
+  if (page.pdfAssetId) return `${index + 1}쪽 (PDF)`;
   if (page.sourceType === 'pdf') {
     return `${index + 1}쪽 (PDF p.${page.pdfPageNumber ?? index + 1})`;
   }

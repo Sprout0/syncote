@@ -6,7 +6,7 @@ import type {
   StickerItem,
 } from '../types/schema.ts';
 import { createId } from '../utils/pageOps.ts';
-import { collectAssetIds, type AssetRecord } from './pageAssets.ts';
+import { collectAssetIds, collectNotebookAssetIds, type AssetRecord } from './pageAssets.ts';
 import {
   addRestoredNotebook,
   addRestoredShared,
@@ -91,6 +91,7 @@ export async function createBackup(): Promise<{ blob: Blob; notebooks: number }>
       const assetIds = new Set<string>();
       for (const meta of metas) {
         addJson({ kind: 'notebook', id: meta.id }, meta);
+        for (const id of collectNotebookAssetIds(meta)) assetIds.add(id);
         for (const page of await db.pages.where('notebookId').equals(meta.id).toArray()) {
           addJson({ kind: 'page', id: page.pageId, notebookId: meta.id }, page);
           for (const id of collectAssetIds(page)) assetIds.add(id);
@@ -232,7 +233,7 @@ export async function restoreBackup(
       if (p.kind === 'page' && p.notebookId === part.id) pages.push(await parse<PageData>(p));
     }
     const assets: AssetRecord[] = [];
-    for (const id of new Set(pages.flatMap((p) => collectAssetIds(p)))) {
+    for (const id of new Set([...collectNotebookAssetIds(meta), ...pages.flatMap((p) => collectAssetIds(p))])) {
       const asset = assetParts.get(id);
       if (asset && !(await db.assets.get(id))) assets.push(await parse<AssetRecord>(asset));
     }
