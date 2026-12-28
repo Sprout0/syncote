@@ -69,6 +69,33 @@ export function reorderPages(pages: PageRef[], fromIndex: number, toIndex: numbe
   return next;
 }
 
+/** A place among a notebook's pages */
+export type PagePosition = { at: 'start' } | { at: 'end' } | { at: 'after'; pageId: string };
+
+export function insertPagesAt(pages: PageRef[], added: PageRef[], position: PagePosition): PageRef[] {
+  let index = position.at === 'start' ? 0 : pages.length;
+  if (position.at === 'after') {
+    const found = pages.findIndex((p) => p.pageId === position.pageId);
+    if (found >= 0) index = found + 1;
+  }
+  return [...pages.slice(0, index), ...added, ...pages.slice(index)];
+}
+
+/** Moves pages to a place in their own notebook; they keep their order */
+export function movePagesWithin(pages: PageRef[], pageIds: string[], position: PagePosition): PageRef[] {
+  const ids = new Set(pageIds);
+  const moved = pages.filter((p) => ids.has(p.pageId));
+  const rest = pages.filter((p) => !ids.has(p.pageId));
+  if (position.at === 'after' && ids.has(position.pageId)) {
+    // After a page that moves too: where that page was
+    const before = pages
+      .slice(0, pages.findIndex((p) => p.pageId === position.pageId))
+      .findLast((p) => !ids.has(p.pageId));
+    return insertPagesAt(rest, moved, before ? { at: 'after', pageId: before.pageId } : { at: 'start' });
+  }
+  return insertPagesAt(rest, moved, position);
+}
+
 export function createTemplatePageRef(
   template: PaperTemplate,
   widthPt = 595.28,

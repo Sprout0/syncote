@@ -9,6 +9,7 @@ import {
   deleteNotebook,
   deletePageData,
   deleteStickers,
+  getNotebookMeta,
   getSyncMeta,
   importPdfNotebook,
   listFolders,
@@ -24,10 +25,10 @@ import {
   setPrimaryDiary,
   setFolderColor,
   setStickerCategory,
-  restorePageData,
   updateNotebookMeta,
   type NotebookPatch,
 } from '../db/storage.ts';
+import { deletePagesFrom, PageTransferError, transferPages } from '../db/pageTransfer.ts';
 import { DEFAULT_SETTINGS, DEFAULT_STICKERS } from '../db/defaults.ts';
 import { computeFittedNormalizedBox } from '../engine/imageOptimize.ts';
 import {
@@ -129,6 +130,7 @@ import {
   reorderPages,
   rotateClockwise,
   createTemplatePageRef,
+  type PagePosition,
 } from '../utils/pageOps.ts';
 
 export type LibraryFilter = 'all' | 'favorites' | 'trash';
@@ -304,6 +306,14 @@ export interface AppState {
   rotatePage: (pageId: string) => Promise<void>;
   movePageOrder: (fromIndex: number, toIndex: number) => Promise<void>;
   deletePage: (pageId: string) => Promise<void>;
+  deletePages: (pageIds: string[]) => Promise<void>;
+  /** Moves or copies pages of the open notebook; false if nothing was changed */
+  transferSelectedPages: (params: {
+    targetId: string;
+    pageIds: string[];
+    position: PagePosition;
+    mode: 'copy' | 'move';
+  }) => Promise<boolean>;
 
   // Stroke, elements & undo/redo actions
   commitNewStroke: (pageId: string, stroke: Stroke) => void;
@@ -504,16 +514,18 @@ function scheduleAutoSync(delayMs = 2500): void {
   }, delayMs);
 }
 
-export async function flushPendingPageSaves(): Promise<void> {
+/** @returns false if something could not be saved */
+export async function flushPendingPageSaves(): Promise<boolean> {
   const entries = Array.from(pendingSavePayloads.values());
   for (const timer of saveTimers.values()) {
     clearTimeout(timer);
   }
   saveTimers.clear();
   pendingSavePayloads.clear();
-  if (entries.length === 0) return;
+  await Promise.all(runningPageSaves.values());
+  if (entries.length === 0) return true;
 
-  await Promise.all(
+  const saved = await Promise.all(
     entries.map((entry) =>
       savePageData(
         entry.notebookId,
@@ -525,6 +537,7 @@ export async function flushPendingPageSaves(): Promise<void> {
     ),
   );
   scheduleAutoSync();
+  return saved.every((page) => page !== null);
 }
 
 function schedulePageSave(
@@ -654,96 +667,103 @@ function discardUnusedQuickMemoPage(state: AppState): void {
   quickMemoCleanup = cleanup;
 }
 
-let pageDeletions: Promise<void> = Promise.resolve();
+/** Page moves and deletions run one at a time, so quick taps cannot remove the last page */
+let pageJobs: Promise<unknown> = Promise.resolve();
 
-async function deletePageNow(pageId: string): Promise<void> {
-  const { getState: get } = useAppStore;
-  const nb = get().notebooks.find((n) => n.id === get().activeNotebookId);
-  if (!nb || nb.pages.length <= 1) {
-    get().showToast('최소 1개의 페이지가 필요합니다.');
-    return;
-  }
-  if (!nb.pages.some((p) => p.pageId === pageId)) return;
-
-  // Kept for 되돌리기. Revision 0 = never saved (default diary block shown from its template)
-  const content = get().pagesData[pageId];
-  const history = get().historyByPage[pageId];
-  const dates = Object.keys(nb.dateMap).filter((d) => nb.dateMap[d] === pageId);
-  let index = -1;
-  let ref: PageRef | undefined;
-  let nextPageId: string | null = null;
-
-  await settlePageSave(pageId);
-  await deletePageData(pageId, nb.id);
-  const updated = await patchNotebook(
-    nb.id,
-    (cur) => {
-      index = cur.pages.findIndex((p) => p.pageId === pageId);
-      ref = cur.pages[index];
-      const pages = cur.pages.filter((p) => p.pageId !== pageId);
-      nextPageId = pages[Math.min(Math.max(index, 0), pages.length - 1)]?.pageId ?? null;
-      return {
-        pages,
-        dateMap: Object.fromEntries(Object.entries(cur.dateMap).filter(([, id]) => id !== pageId)),
-        lastOpenedPageId: nextPageId ?? undefined,
-      };
-    },
-    (s) => {
-      const pagesData = { ...s.pagesData };
-      const historyByPage = { ...s.historyByPage };
-      delete pagesData[pageId];
-      delete historyByPage[pageId];
-      return {
-        pagesData,
-        historyByPage,
-        currentPageId: s.currentPageId === pageId ? nextPageId : s.currentPageId,
-      };
-    },
-  );
-  if (!updated) return;
-
-  const restore = async () => {
-    if (!ref) return;
-    const restoredRef = ref;
-    const saved = content && content.revision > 0 ? content : null;
-    const at = await restorePageData(pageId, nb.id, saved);
-    await patchNotebook(
-      nb.id,
-      (cur) => {
-        const pages = cur.pages.filter((p) => p.pageId !== pageId);
-        // Later than the deletion, so other devices bring the page back too
-        pages.splice(Math.min(index, pages.length), 0, { ...restoredRef, changedAt: at });
-        return {
-          pages,
-          dateMap: { ...Object.fromEntries(dates.map((d) => [d, pageId])), ...cur.dateMap },
-          lastOpenedPageId: pageId,
-        };
-      },
-      (s) =>
-        s.activeNotebookId === nb.id
-          ? {
-              currentPageId: pageId,
-              pagesData: content
-                ? {
-                    ...s.pagesData,
-                    [pageId]: saved
-                      ? { ...content, revision: content.revision + 1, updatedAt: at }
-                      : content,
-                  }
-                : s.pagesData,
-              historyByPage: history ? { ...s.historyByPage, [pageId]: history } : s.historyByPage,
-            }
-          : {},
-    );
-    get().showToast('페이지를 되돌렸습니다.');
-  };
-  get().showToast('페이지를 삭제했습니다.', {
-    label: '되돌리기',
-    run: () => {
-      void restore().catch(() => get().showToast('페이지를 되돌리지 못했습니다.'));
-    },
-  });
+function queuePageJob<T>(run: () => Promise<T>): Promise<T> {
+  const job = pageJobs.then(run);
+  pageJobs = job.catch(() => undefined);
+  return job;
 }
+
+/** Shows notebooks whose pages were changed in the database (page moves and deletions) */
+async function showStoredPages(
+  notebookIds: string[],
+  opts: { goTo?: string; history?: Record<string, PageHistory> } = {},
+): Promise<void> {
+  const metas = new Map<string, NotebookMeta>();
+  for (const id of notebookIds) {
+    const meta = await getNotebookMeta(id);
+    if (meta) metas.set(id, meta);
+  }
+  const activeId = useAppStore.getState().activeNotebookId;
+  const active = activeId ? metas.get(activeId) : undefined;
+  const loaded = active ? await loadNotebookPages(active.id) : null;
+  useAppStore.setState((s) => {
+    const notebooks = s.notebooks.map((n) => {
+      const meta = metas.get(n.id);
+      if (!meta) return n;
+      const { pages, dateMap, lastOpenedPageId, updatedAt, changedAt } = meta;
+      return { ...n, pages, dateMap, lastOpenedPageId, updatedAt, changedAt };
+    });
+    if (!active || !loaded || s.activeNotebookId !== active.id) return { notebooks };
+    const pagesData: Record<string, PageData> = {};
+    const historyByPage: Record<string, PageHistory> = {};
+    for (const { pageId } of active.pages) {
+      // Pages in memory may hold newer ink than the database
+      const data = s.pagesData[pageId] ?? loaded.get(pageId);
+      if (data) pagesData[pageId] = data;
+      const history = s.historyByPage[pageId] ?? opts.history?.[pageId];
+      if (history) historyByPage[pageId] = history;
+    }
+    const wanted = opts.goTo ?? s.currentPageId;
+    const stays = active.pages.some((p) => p.pageId === wanted);
+    return {
+      notebooks,
+      pagesData,
+      historyByPage,
+      currentPageId: stays ? wanted : (active.lastOpenedPageId ?? active.pages[0].pageId),
+      ...(stays && !opts.goTo ? {} : { lassoSelection: null, editingTextId: null, selectedElementId: null }),
+    };
+  });
+  scheduleAutoSync();
+}
+
+const UNSAVED_INK = '방금 쓴 내용을 저장하지 못했습니다. 저장 공간을 확인해 주세요.';
+
+async function deletePagesNow(pageIds: string[]): Promise<void> {
+  const { getState: get } = useAppStore;
+  const notebookId = get().activeNotebookId;
+  if (!notebookId) return;
+  const what = pageIds.length > 1 ? `${pageIds.length}쪽을` : '페이지를';
+  const history = get().historyByPage;
+  try {
+    // For undo; a full storage must not stop a deletion
+    await flushPendingPageSaves();
+    const result = await deletePagesFrom(notebookId, pageIds);
+    if (!result) return;
+    await Promise.all(pageIds.map(settlePageSave));
+    await showStoredPages([notebookId]);
+    get().showToast(`${what} 삭제했습니다.`, {
+      label: '되돌리기',
+      run: () => undoPageJob(result.undo, [notebookId], pageIds, history),
+    });
+  } catch (err) {
+    get().showToast(err instanceof PageTransferError ? err.message : `${what} 삭제하지 못했습니다.`);
+  }
+}
+
+function undoPageJob(
+  undo: () => Promise<boolean>,
+  notebookIds: string[],
+  pageIds: string[],
+  history: Record<string, PageHistory>,
+): void {
+  const { getState: get } = useAppStore;
+  void queuePageJob(async () => {
+    await flushPendingPageSaves();
+    if (!(await undo())) {
+      get().showToast('그 뒤에 바뀐 내용이 있어 되돌리지 않았습니다.');
+      return;
+    }
+    const first = get().activeNotebookId === notebookIds[0] ? firstOf(await getNotebookMeta(notebookIds[0]), pageIds) : undefined;
+    await showStoredPages(notebookIds, { goTo: first, history });
+    get().showToast(pageIds.length > 1 ? `${pageIds.length}쪽을 되돌렸습니다.` : '페이지를 되돌렸습니다.');
+  }).catch(() => get().showToast('페이지를 되돌리지 못했습니다.'));
+}
+
+const firstOf = (nb: NotebookMeta | undefined, pageIds: string[]): string | undefined =>
+  nb?.pages.find((p) => pageIds.includes(p.pageId))?.pageId;
 
 /** Optimistic tracker update (taps feel instant), then saved + queued for sync */
 async function persistTracker(
@@ -1723,12 +1743,40 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
   },
 
-  deletePage: (pageId) => {
-    // One at a time, so quick taps cannot delete the last page
-    const job = pageDeletions.then(() => deletePageNow(pageId));
-    pageDeletions = job.catch(() => undefined);
-    return job;
-  },
+  deletePage: (pageId) => get().deletePages([pageId]),
+
+  deletePages: (pageIds) => queuePageJob(() => deletePagesNow(pageIds)),
+
+  transferSelectedPages: ({ targetId, pageIds, position, mode }) =>
+    queuePageJob(async () => {
+      const sourceId = get().activeNotebookId;
+      if (!sourceId) return false;
+      const history = get().historyByPage;
+      try {
+        if (!(await flushPendingPageSaves())) throw new PageTransferError(UNSAVED_INK);
+        const { undo } = await transferPages({ sourceId, targetId, pageIds, position, mode });
+        const notebookIds = [...new Set([sourceId, targetId])];
+        if (mode === 'move' && sourceId !== targetId) await Promise.all(pageIds.map(settlePageSave));
+        await showStoredPages(notebookIds);
+        const title = get().notebooks.find((n) => n.id === targetId)?.title ?? '';
+        if (mode === 'copy') {
+          get().showToast(`${pageIds.length}쪽을 ‘${title}’에 복사했습니다.`);
+        } else {
+          get().showToast(
+            sourceId === targetId ? `${pageIds.length}쪽의 순서를 바꿨습니다.` : `${pageIds.length}쪽을 ‘${title}’(으)로 옮겼습니다.`,
+            { label: '되돌리기', run: () => undoPageJob(undo, notebookIds, pageIds, history) },
+          );
+        }
+        return true;
+      } catch (err) {
+        get().showToast(
+          err instanceof PageTransferError
+            ? err.message
+            : `페이지를 ${mode === 'copy' ? '복사하지' : '옮기지'} 못했습니다. 저장 공간을 확인해 주세요.`,
+        );
+        return false;
+      }
+    }),
 
   commitNewStroke: (pageId, stroke) => {
     const existing = get().pagesData[pageId];
