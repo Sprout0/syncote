@@ -1323,6 +1323,7 @@ describe('Milestone 3: conflictMerge, Drive incremental sync, Google Calendar & 
       libSyncBtn.click();
     });
     expect(useAppStore.getState().settingsOpen).toBe(true);
+    expect(useAppStore.getState().settingsTab).toBe('sync');
 
     // 2. SettingsModal persists Google Client ID and toggles auto-sync
     const settingsEl = mountEl(createElement(SettingsModal));

@@ -25,7 +25,7 @@ export function ToolbarSettingsPanel() {
   return (
     <div id="toolbar-settings-panel" className="toolbar-settings">
       <p className="toolbar-settings-intro">
-        켜 둔 항목은 툴바에 바로 보이고, 끈 항목은 ＋ / 보기 / ⋯ 메뉴 안에 들어갑니다. 화면이
+        켜 둔 항목은 도구줄에 바로 보이고, 끈 항목은 ＋ / 보기 / ⋯ 메뉴 안에 들어갑니다. 화면이
         좁으면 자리가 모자란 항목은 자동으로 메뉴로 옮겨집니다.
       </p>
 

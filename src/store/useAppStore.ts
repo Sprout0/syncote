@@ -82,7 +82,7 @@ const PEN_KIND_LABELS: Record<PenKind, string> = {
   highlighter: '형광펜',
 };
 
-export type SettingsTab = 'general' | 'toolbar';
+export type SettingsTab = 'display' | 'pen' | 'toolbar' | 'sync' | 'backup' | 'storage';
 import {
   DRIVE_ROOT_META_KEY,
   type DriveRootMeta,
@@ -213,7 +213,8 @@ export interface AppState {
   pageDrawerOpen: boolean;
   settingsOpen: boolean;
   /** Tab shown when the settings dialog opens */
-  settingsTab: SettingsTab;
+  /** null: none chosen yet (the first one, or the list on phones) */
+  settingsTab: SettingsTab | null;
   stickerDrawerOpen: boolean;
   zoomWindowOpen: boolean;
   zoomBox: ZoomBox;
@@ -297,7 +298,7 @@ export interface AppState {
   setPageDrawerOpen: (open: boolean) => void;
   setSettingsOpen: (open: boolean) => void;
   openSettingsTab: (tab: SettingsTab) => void;
-  setSettingsTab: (tab: SettingsTab) => void;
+  setSettingsTab: (tab: SettingsTab | null) => void;
   setStickerDrawerOpen: (open: boolean) => void;
   setZoomWindowOpen: (open: boolean) => void;
   setZoomBox: (box: ZoomBox) => void;
@@ -1125,7 +1126,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   pageDrawerOpen: false,
   calendarDrawerOpen: false,
   settingsOpen: false,
-  settingsTab: 'general',
+  settingsTab: null,
   stickerDrawerOpen: false,
   zoomWindowOpen: false,
   zoomBox: DEFAULT_ZOOM_BOX,
@@ -1734,7 +1735,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     })),
 
   setSettingsOpen: (settingsOpen) =>
-    set(settingsOpen ? { settingsOpen } : { settingsOpen, settingsTab: 'general' }),
+    set(settingsOpen ? { settingsOpen } : { settingsOpen, settingsTab: null }),
   openSettingsTab: (settingsTab) => set({ settingsOpen: true, settingsTab }),
   setSettingsTab: (settingsTab) => set({ settingsTab }),
 

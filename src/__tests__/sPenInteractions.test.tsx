@@ -224,6 +224,7 @@ describe('S Pen Settings diagnostics and PageCanvas/EditorView pointer integrati
   });
 
   it('SettingsModal defaults S Pen action to off, shows updated labels, and preserves pointerdown & ctx logs', async () => {
+    useAppStore.setState({ settingsTab: 'pen' });
     act(() => {
       root.render(<SettingsModal />);
     });
@@ -231,16 +232,18 @@ describe('S Pen Settings diagnostics and PageCanvas/EditorView pointer integrati
       await Promise.resolve();
       await Promise.resolve();
     });
+    act(() => (container.querySelector('#btn-spen-action') as HTMLButtonElement).click());
 
     const selector = container.querySelector('#spen-action-selector');
     expect(selector).not.toBeNull();
-    const buttons = Array.from(selector?.querySelectorAll('button') ?? []).map(
+    const buttons = Array.from(selector?.querySelectorAll('button strong') ?? []).map(
       (b) => b.textContent,
     );
     expect(buttons).toEqual(['끄기', '지우개 전환', '1회 지우기', '누른 채 지우기']);
-    const activeBtn = selector?.querySelector('.segmented-btn.is-active');
+    const activeBtn = selector?.querySelector('.is-active strong');
     expect(activeBtn?.textContent).toBe('끄기');
 
+    act(() => (container.querySelector('#btn-spen-test') as HTMLButtonElement).click());
     const tester = container.querySelector('#spen-signal-tester')!;
     expect(tester).not.toBeNull();
 
@@ -306,8 +309,11 @@ describe('S Pen Settings diagnostics and PageCanvas/EditorView pointer integrati
     expect(container.querySelector('#spen-signal-tester')).toBeNull();
 
     act(() => {
-      (container.querySelector('#tab-settings-general') as HTMLButtonElement).click();
+      (container.querySelector('#tab-settings-sync') as HTMLButtonElement).click();
     });
+    expect(container.textContent).toContain(`${DRIVE_ROOT_FOLDER_NAME}/`);
+    act(() => (container.querySelector('#tab-settings-pen') as HTMLButtonElement).click());
+    act(() => (container.querySelector('#btn-spen-test') as HTMLButtonElement).click());
     await act(async () => {
       await Promise.resolve();
       await Promise.resolve();
@@ -315,7 +321,6 @@ describe('S Pen Settings diagnostics and PageCanvas/EditorView pointer integrati
 
     const tester = container.querySelector('#spen-signal-tester')!;
     expect(tester).not.toBeNull();
-    expect(container.textContent).toContain(`${DRIVE_ROOT_FOLDER_NAME}/`);
 
     const touchEv = new Event('touchstart', { bubbles: true, cancelable: true });
     Object.defineProperties(touchEv, {
@@ -334,7 +339,7 @@ describe('S Pen Settings diagnostics and PageCanvas/EditorView pointer integrati
     expect(container.querySelector('#spen-probe-log')?.textContent ?? '').toContain('tstart');
     act(() => {
       useAppStore.setState({
-        settingsTab: 'general',
+        settingsTab: null,
         googleConnected: false,
         googleUser: null,
       });

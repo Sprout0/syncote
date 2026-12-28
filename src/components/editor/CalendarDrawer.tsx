@@ -83,7 +83,7 @@ function AccountCalendarDrawer({
     googleSessionExpired,
     settings,
     setCalendarDrawerOpen,
-    setSettingsOpen,
+    openSettingsTab,
     setShowDiaryEvents,
     connectGoogleAccount,
     getValidGoogleToken,
@@ -499,7 +499,7 @@ function AccountCalendarDrawer({
               id="btn-calendar-open-settings"
               className="btn btn-primary"
               style={{ marginTop: 4 }}
-              onClick={() => setSettingsOpen(true)}
+              onClick={() => openSettingsTab('sync')}
             >
               Google 계정 연결하기
             </button>

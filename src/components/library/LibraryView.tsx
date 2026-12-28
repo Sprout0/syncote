@@ -23,6 +23,7 @@ import { getTodayDateKey } from '../../utils/pageOps.ts';
 import { LIBRARY_SORT_LABELS, sortNotebooks } from '../../utils/librarySort.ts';
 import type { LibrarySort } from '../../types/schema.ts';
 import { nextCoverColor } from '../../utils/coverColor.ts';
+import { describeSyncStatus } from '../../sync/statusText.ts';
 import { PHONE_QUERY, useMediaQuery } from '../../utils/useMediaQuery.ts';
 import { CreateMenu } from './CreateMenu.tsx';
 import { NewNotebookModal } from './NewNotebookModal.tsx';
@@ -75,6 +76,7 @@ export function LibraryView() {
     permanentlyDeleteNotebook,
     emptyTrash,
     setSettingsOpen,
+    openSettingsTab,
     syncNow,
   } = useAppStore();
 
@@ -187,17 +189,12 @@ export function LibraryView() {
     void openTodayDiaryPage();
   };
 
-  const [syncLabel, syncTone] = !googleConnected
-    ? ['연결 안 됨', 'is-warn']
-    : syncStatus === 'syncing'
-      ? ['동기화 중', '']
-      : syncStatus === 'offline'
-        ? ['오프라인', 'is-off']
-        : googleSessionExpired || syncStatus === 'error'
-          ? ['다시 연결 필요', 'is-error']
-          : pendingSyncCount > 0
-            ? [`올릴 변경 ${pendingSyncCount}건`, 'is-pending']
-            : ['동기화됨', 'is-ok'];
+  const { text: syncLabel, tone: syncTone } = describeSyncStatus({
+    googleConnected,
+    googleSessionExpired,
+    syncStatus,
+    pendingSyncCount,
+  });
 
   return (
     <div
@@ -552,7 +549,7 @@ export function LibraryView() {
               if (googleConnected && !googleSessionExpired) {
                 void syncNow();
               } else {
-                setSettingsOpen(true);
+                openSettingsTab('sync');
               }
             }}
             aria-label={`동기화 상태: ${syncLabel}`}

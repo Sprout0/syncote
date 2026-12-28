@@ -610,7 +610,7 @@ export function EditorToolbar({
             if (googleConnected && !googleSessionExpired) {
               void syncNow();
             } else {
-              setSettingsOpen(true);
+              openSettingsTab('sync');
             }
           },
         };
