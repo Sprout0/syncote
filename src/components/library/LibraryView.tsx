@@ -6,7 +6,6 @@ import {
   Cloud,
   CloudOff,
   FileUp,
-  Folder as FolderIcon,
   FolderPlus,
   Menu,
   Moon,
@@ -28,6 +27,8 @@ import type { LibrarySort } from '../../types/schema.ts';
 import { NewNotebookModal } from './NewNotebookModal.tsx';
 import { SampleDiaryModal } from './SampleDiaryModal.tsx';
 import { NotebookCard } from './NotebookCard.tsx';
+import { FOLDER_COLORS } from '../../db/defaults.ts';
+import { FolderGlyph } from './FolderGlyph.tsx';
 
 const LibraryCalendarModal = lazy(() =>
   import('./LibraryCalendarModal.tsx').then((m) => ({ default: m.LibraryCalendarModal })),
@@ -53,6 +54,7 @@ export function LibraryView() {
     setSearchQuery,
     addFolder,
     editFolderName,
+    setFolderColor,
     removeFolder,
     createNewNotebook,
     importPdfFile,
@@ -359,21 +361,44 @@ export function LibraryView() {
             const isActive = libraryFilter !== 'trash' && selectedFolderId === fld.id;
             if (renamingFolder?.id === fld.id) {
               return (
-                <input
-                  key={fld.id}
-                  className="text-input folder-rename-input"
-                  value={renamingFolder.name}
-                  aria-label="폴더 이름"
-                  autoFocus
-                  onFocus={(e) => e.target.select()}
-                  onChange={(e) => setRenamingFolder({ id: fld.id, name: e.target.value })}
-                  onKeyDown={(e) => {
-                    if (e.nativeEvent.isComposing) return; // Hangul still being typed
-                    if (e.key === 'Enter') handleRenameFolder();
-                    if (e.key === 'Escape') setRenamingFolder(null);
-                  }}
-                  onBlur={handleRenameFolder}
-                />
+                <div key={fld.id} className="folder-editor">
+                  <input
+                    className="text-input folder-rename-input"
+                    value={renamingFolder.name}
+                    aria-label="폴더 이름"
+                    autoFocus
+                    onFocus={(e) => e.target.select()}
+                    onChange={(e) => setRenamingFolder({ id: fld.id, name: e.target.value })}
+                    onKeyDown={(e) => {
+                      if (e.nativeEvent.isComposing) return; // Hangul still being typed
+                      if (e.key === 'Enter') handleRenameFolder();
+                      if (e.key === 'Escape') setRenamingFolder(null);
+                    }}
+                    onBlur={handleRenameFolder}
+                  />
+                  {/* Pressing a colour must not blur the name, which would close the editor */}
+                  <div
+                    className="folder-color-row"
+                    role="group"
+                    aria-label="폴더 색"
+                    onMouseDown={(e) => e.preventDefault()}
+                  >
+                    {[{ name: '기본', hex: null }, ...FOLDER_COLORS].map((c) => (
+                      <button
+                        key={c.name}
+                        type="button"
+                        className={`folder-color-btn ${(fld.color ?? null) === c.hex ? 'is-active' : ''}`}
+                        style={{ color: c.hex ?? 'var(--text-secondary)' }}
+                        aria-label={`폴더 색 ${c.name}`}
+                        aria-pressed={(fld.color ?? null) === c.hex}
+                        title={c.name}
+                        onClick={() => void setFolderColor(fld.id, c.hex)}
+                      >
+                        <FolderGlyph color={c.hex ?? undefined} />
+                      </button>
+                    ))}
+                  </div>
+                </div>
               );
             }
             return (
@@ -392,7 +417,7 @@ export function LibraryView() {
                   }}
                 >
                   <span className="sidebar-nav-left">
-                    <FolderIcon size={15} />
+                    <FolderGlyph color={fld.color} />
                     <span className="sidebar-nav-label">{fld.name}</span>
                   </span>
                   <span className="sidebar-nav-count">{count}</span>
@@ -402,8 +427,8 @@ export function LibraryView() {
                   className="icon-btn"
                   style={{ width: 26, height: 26 }}
                   onClick={() => setRenamingFolder({ id: fld.id, name: fld.name })}
-                  aria-label={`${fld.name} 폴더 이름 변경`}
-                  title="이름 변경"
+                  aria-label={`${fld.name} 폴더 이름·색 변경`}
+                  title="이름·색 변경"
                 >
                   <Pencil size={13} />
                 </button>

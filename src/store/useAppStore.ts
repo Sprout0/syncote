@@ -22,6 +22,7 @@ import {
   saveAppSettings,
   savePageData,
   setPrimaryDiary,
+  setFolderColor,
   setStickerCategory,
   restorePageData,
   updateNotebookMeta,
@@ -241,6 +242,7 @@ export interface AppState {
   setSearchQuery: (query: string) => void;
   addFolder: (name: string) => Promise<void>;
   editFolderName: (folderId: string, name: string) => Promise<void>;
+  setFolderColor: (folderId: string, color: string | null) => Promise<void>;
   removeFolder: (folderId: string) => Promise<void>;
   createNewNotebook: (params: {
     title: string;
@@ -1173,6 +1175,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((s) => ({
       folders: s.folders.map((f) => (f.id === folderId ? { ...f, name: trimmed } : f)),
     }));
+    scheduleAutoSync();
+  },
+
+  setFolderColor: async (folderId, color) => {
+    await setFolderColor(folderId, color);
+    set({ folders: await listFolders() });
     scheduleAutoSync();
   },
 

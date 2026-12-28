@@ -1208,6 +1208,21 @@ describe('Milestone 3: conflictMerge, Drive incremental sync, Google Calendar & 
     expect(settled.map((r) => r.uploadedCount + r.downloadedCount)).toEqual([0, 0, 0]);
   });
 
+  it('carries a folder colour to the other device', async () => {
+    const { devices, on, leave, sync } = setupTwoDevices();
+    on('A');
+    mockStore.db.folders = [{ id: 'f1', name: '여행', parentId: null, createdAt: 1000, updatedAt: 1000 }];
+    leave('A');
+    await sync('A');
+    await sync('B');
+    on('A');
+    mockStore.db.folders = [{ ...mockStore.db.folders[0], color: '#4a86d8', updatedAt: 2000 }];
+    leave('A');
+    await sync('A');
+    await sync('B');
+    expect(devices.B.folders).toEqual([expect.objectContaining({ id: 'f1', color: '#4a86d8' })]);
+  });
+
   it('sorts and caches Google Calendar events, formats checklists, and uses exclusive all-day end date', async () => {
     let postedBody: Record<string, unknown> | null = null;
     vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {

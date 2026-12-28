@@ -17,6 +17,18 @@ export const COVER_PALETTE = [
   '#4a5568', // Steel Grey
 ];
 
+/** Mid tones that stay visible as a small icon in the light and the dark theme */
+export const FOLDER_COLORS = [
+  { name: '빨강', hex: '#d9534f' },
+  { name: '주황', hex: '#e08a3c' },
+  { name: '노랑', hex: '#c9a227' },
+  { name: '초록', hex: '#5a9e5f' },
+  { name: '청록', hex: '#2f9c95' },
+  { name: '파랑', hex: '#4a86d8' },
+  { name: '보라', hex: '#8a6bc9' },
+  { name: '분홍', hex: '#c9679a' },
+];
+
 export const PEN_SWATCHES = [
   '#1e293b', // Deep Slate
   '#0f172a', // Ink Black

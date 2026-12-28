@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import type { Folder, NotebookMeta } from '../../types/schema.ts';
 import { getTrashRemainingDays } from '../../utils/pageOps.ts';
+import { FolderGlyph } from './FolderGlyph.tsx';
 
 interface NotebookCardProps {
   notebook: NotebookMeta;
@@ -280,7 +281,7 @@ export function NotebookCard({
                     setMovingFolder(false);
                   }}
                 >
-                  {fld.name}
+                  <FolderGlyph color={fld.color} size={14} /> {fld.name}
                 </button>
               ))}
             </>

@@ -25,6 +25,8 @@ export type ImageQualityPreset = 'saving' | 'standard' | 'high';
 export interface Folder {
   id: string;
   name: string;
+  /** Icon colour (hex); missing = default */
+  color?: string;
   parentId: string | null;
   createdAt: number;
   updatedAt: number;
