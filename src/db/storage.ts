@@ -38,6 +38,7 @@ import { normalizeToolbarLayout } from '../engine/toolbarLayout.ts';
 import { stampNotebookPatch } from '../engine/notebookChanges.ts';
 import {
   collectAssetIds,
+  collectNotebookAssetIds,
   dehydratePage,
   findMissingAssetIds,
   forgetAssetIds,
@@ -170,8 +171,8 @@ export async function hydratePageFromStorage(page: PageData): Promise<PageData> 
   return hydratePage(page, localAssetStore);
 }
 
-export async function findMissingLocalAssetIds(page: PageData): Promise<string[]> {
-  return findMissingAssetIds(page, localAssetStore);
+export async function findMissingLocalAssetIds(ids: string[]): Promise<string[]> {
+  return findMissingAssetIds(ids, localAssetStore);
 }
 
 /**
@@ -198,7 +199,7 @@ export async function migrateInlinePageImages(): Promise<number> {
 }
 
 /**
- * Delete assets that no stored page references any more (older than `minAgeMs` so an image
+ * Delete assets that no stored page or notebook references any more (older than `minAgeMs` so an image
  * that is being inserted right now is never collected). In-memory undo history still holds the
  * bytes and re-persists them on the next save if an image is restored.
  */
@@ -206,6 +207,9 @@ export async function pruneUnusedAssets(minAgeMs = 24 * 60 * 60 * 1000): Promise
   const referenced = new Set<string>();
   await db.pages.each((page) => {
     for (const id of collectAssetIds(page)) referenced.add(id);
+  });
+  await db.notebooks.each((nb) => {
+    for (const id of collectNotebookAssetIds(nb)) referenced.add(id);
   });
   const cutoff = Date.now() - minAgeMs;
   const stale = (await db.assets.where('createdAt').below(cutoff).primaryKeys()).filter(

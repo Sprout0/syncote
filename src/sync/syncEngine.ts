@@ -37,7 +37,7 @@ import {
   setSyncMeta,
 } from '../db/storage.ts';
 import { mergeFolders, mergeNotebookMeta, mergePageData, mergeTombstones } from './conflictMerge.ts';
-import { blobToDataUrl, collectAssetIds, dataUrlToBlob } from '../db/pageAssets.ts';
+import { blobToDataUrl, collectAssetIds, collectNotebookAssetIds, dataUrlToBlob } from '../db/pageAssets.ts';
 import {
   DriveApiError,
   downloadDriveBlobFile,
@@ -257,8 +257,8 @@ async function executeIncrementalSync(accessToken: string): Promise<SyncRunResul
   const cachedRoot = await getSyncMeta<DriveRootMeta>(DRIVE_ROOT_META_KEY);
   const rootMeta = await ensureRootFolders(accessToken, cachedRoot);
 
-  // ---- Image assets (Syncote/assets/<assetId>) -------------------------------------------
-  // Page JSON only references images by content-addressed assetId; bytes are uploaded once.
+  // ---- Images and PDF pieces (Syncote/assets/<assetId>) ----------------------------------
+  // Page and notebook JSON only reference them by content-addressed assetId; bytes are uploaded once.
   let assetsFolderId: string | null = null;
   const getAssetsFolderId = async (): Promise<string> => {
     if (!assetsFolderId) {
@@ -267,10 +267,8 @@ async function executeIncrementalSync(accessToken: string): Promise<SyncRunResul
     return assetsFolderId;
   };
 
-  /** Dehydrate a page and make sure every asset it references exists on Drive first. */
-  const preparePageForUpload = async (page: PageData): Promise<PageData> => {
-    const dehydrated = await dehydratePageForStorage(page);
-    for (const assetId of collectAssetIds(dehydrated)) {
+  const uploadAssets = async (assetIds: string[]): Promise<void> => {
+    for (const assetId of assetIds) {
       const uploaded = await getSyncMeta<{ fileId: string; rootFolderId?: string }>(
         `${ASSET_SYNC_PREFIX}${assetId}`,
       );
@@ -295,13 +293,19 @@ async function executeIncrementalSync(accessToken: string): Promise<SyncRunResul
         rootFolderId: rootMeta.rootFolderId,
       });
     }
+  };
+
+  /** Dehydrate a page and make sure every asset it references exists on Drive first. */
+  const preparePageForUpload = async (page: PageData): Promise<PageData> => {
+    const dehydrated = await dehydratePageForStorage(page);
+    await uploadAssets(collectAssetIds(dehydrated));
     return dehydrated;
   };
 
-  /** Download assets referenced by a (remote) page that this device does not have yet. */
+  /** Download the assets that this device does not have yet. */
   let assetsDownloaded = 0;
-  const fetchMissingAssets = async (page: PageData): Promise<void> => {
-    const missing = await findMissingLocalAssetIds(page);
+  const fetchMissingAssets = async (assetIds: string[]): Promise<void> => {
+    const missing = await findMissingLocalAssetIds(assetIds);
     for (const assetId of missing) {
       try {
         const folderId = await getAssetsFolderId();
@@ -488,6 +492,7 @@ async function executeIncrementalSync(accessToken: string): Promise<SyncRunResul
         (pageId) => remoteManifest.pages[pageId]?.updatedAt ?? 0,
       );
       await applyRemoteNotebookMeta(cleanMeta);
+      await fetchMissingAssets(collectNotebookAssetIds(cleanMeta));
       downloadedCount += 1;
 
       const nbSync: NotebookSyncRecord = {
@@ -534,7 +539,7 @@ async function executeIncrementalSync(accessToken: string): Promise<SyncRunResul
                 elements: Array.isArray(pgRes.data.elements) ? pgRes.data.elements : [],
               };
               await applyRemotePageData(normalizedPage);
-              await fetchMissingAssets(normalizedPage);
+              await fetchMissingAssets(collectAssetIds(normalizedPage));
               await setSyncMeta<PageSyncRecord>(`pg_sync:${pageId}`, {
                 fileId: pgRes.fileId,
                 notebookId: nbId,
@@ -625,6 +630,7 @@ async function executeIncrementalSync(accessToken: string): Promise<SyncRunResul
           JSON.stringify(mergedMeta) !== JSON.stringify(remoteMetaRes.data);
         let finalMetaFileId = remoteMetaRes.fileId;
         if (changedFromRemote) {
+          await uploadAssets(collectNotebookAssetIds(mergedMeta));
           finalMetaFileId = await uploadJsonSafe(accessToken, {
             fileId: remoteMetaRes.fileId,
             name: 'meta.json',
@@ -655,6 +661,7 @@ async function executeIncrementalSync(accessToken: string): Promise<SyncRunResul
         await applyRemoteNotebookMeta(cleanedMeta);
       }
       effectiveNb = cleanedMeta;
+      await uploadAssets(collectNotebookAssetIds(cleanedMeta));
       const metaFileId = await uploadJsonSafe(accessToken, {
         fileId: nbSync?.metaFileId,
         name: 'meta.json',
@@ -782,7 +789,7 @@ async function executeIncrementalSync(accessToken: string): Promise<SyncRunResul
             elements: Array.isArray(pgRes.data.elements) ? pgRes.data.elements : [],
           };
           await applyRemotePageData(normalizedPage);
-          await fetchMissingAssets(normalizedPage);
+          await fetchMissingAssets(collectAssetIds(normalizedPage));
           await setSyncMeta<PageSyncRecord>(`pg_sync:${pageId}`, {
             fileId: pgRes.fileId,
             notebookId: nbId,
@@ -845,7 +852,7 @@ async function executeIncrementalSync(accessToken: string): Promise<SyncRunResul
 
         if (mergeResult.outcome === 'remote' || mergeResult.outcome === 'merged') {
           await applyRemotePageData(mergeResult.merged);
-          await fetchMissingAssets(mergeResult.merged);
+          await fetchMissingAssets(collectAssetIds(mergeResult.merged));
           downloadedCount += 1;
         }
         if (mergeResult.hadConflict) {
@@ -871,9 +878,10 @@ async function executeIncrementalSync(accessToken: string): Promise<SyncRunResul
       }
     }
 
-    // Retry images that could not be downloaded earlier (placeholders on this device)
+    // PDF pieces of new pages, and whatever could not be downloaded earlier
+    await fetchMissingAssets(collectNotebookAssetIds(effectiveNb));
     for (const pg of await listAllPagesForNotebook(nbId)) {
-      await fetchMissingAssets(pg);
+      await fetchMissingAssets(collectAssetIds(pg));
     }
 
     if (nbSyncDirty && nbSync) {

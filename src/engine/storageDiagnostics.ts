@@ -1,5 +1,5 @@
 import { DEFAULT_STICKERS } from '../db/defaults.ts';
-import { computeAssetId } from '../db/pageAssets.ts';
+import { collectNotebookAssetIds, computeAssetId } from '../db/pageAssets.ts';
 import {
   applyRecompressedAssetsInDb,
   db,
@@ -110,6 +110,7 @@ export async function inspectStorageBreakdown(): Promise<StorageBreakdown | null
   }
 
   const globalReferencedAssetIds = new Set<string>();
+  const pdfPieceIds = new Set(snapshot.notebooks.flatMap((nb) => collectNotebookAssetIds(nb)));
   let totalInlineImageBytes = 0;
   let totalImageReferenceCount = 0;
   let totalInkAndMetaBytes = estimateJsonBytes(snapshot.folders);
@@ -146,7 +147,8 @@ export async function inspectStorageBreakdown(): Promise<StorageBreakdown | null
     for (const id of nbUniqueAssetIds) {
       nbAssetBytes += assetSizeById.get(id) ?? 0;
     }
-    const nbPdfBytes = pdfSizeByNb.get(nb.id) ?? 0;
+    let nbPdfBytes = pdfSizeByNb.get(nb.id) ?? 0;
+    for (const id of collectNotebookAssetIds(nb)) nbPdfBytes += assetSizeById.get(id) ?? 0;
     const nbImageBytes = nbAssetBytes + nbInlineImageBytes;
     totalInkAndMetaBytes += nbInkBytes;
 
@@ -188,7 +190,9 @@ export async function inspectStorageBreakdown(): Promise<StorageBreakdown | null
   let orphanAssetsCount = 0;
   for (const asset of snapshot.assets) {
     const size = assetSizeById.get(asset.id) ?? 0;
-    if (globalReferencedAssetIds.has(asset.id)) {
+    if (pdfPieceIds.has(asset.id)) {
+      pdfBytes += size;
+    } else if (globalReferencedAssetIds.has(asset.id)) {
       imageAssetsBytes += size;
     } else {
       orphanAssetsCount += 1;
