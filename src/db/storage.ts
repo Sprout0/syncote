@@ -548,26 +548,45 @@ export async function listAllCustomStickers(): Promise<StickerItem[]> {
     .sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
 }
 
-export async function addSticker(item: StickerItem): Promise<StickerItem> {
+export async function addStickers(items: StickerItem[]): Promise<void> {
+  if (items.length === 0) return;
   const now = Date.now();
   await db.transaction('rw', db.stickers, db.syncQueue, async () => {
-    await db.stickers.put(item);
-    await db.syncQueue.bulkPut([stickerQueueOp(item.id, now), indexQueueOp(now)]);
+    await db.stickers.bulkPut(items);
+    await db.syncQueue.bulkPut([...items.map((s) => stickerQueueOp(s.id, now)), indexQueueOp(now)]);
   });
-  return item;
 }
 
-export async function deleteSticker(id: string): Promise<void> {
+/** Moves stickers to a category (created by using it); returns the changed ones */
+export async function setStickerCategory(ids: string[], category: string): Promise<StickerItem[]> {
+  const name = category.trim();
+  if (!name) return [];
+  const now = Date.now();
+  return db.transaction('rw', db.stickers, db.syncQueue, async () => {
+    const found = (await db.stickers.bulkGet(ids)).filter((s): s is StickerItem => Boolean(s));
+    const changed = found
+      .filter((s) => s.category !== name)
+      // Always later than its last change, even if a device clock is behind
+      .map((s) => ({ ...s, category: name, updatedAt: Math.max(now, (s.updatedAt ?? s.createdAt) + 1) }));
+    if (changed.length > 0) {
+      await db.stickers.bulkPut(changed);
+      await db.syncQueue.bulkPut([...changed.map((s) => stickerQueueOp(s.id, now)), indexQueueOp(now)]);
+    }
+    return changed;
+  });
+}
+
+export async function deleteStickers(ids: string[]): Promise<void> {
+  const custom = ids.filter((id) => !id.startsWith('stk_builtin_'));
+  if (custom.length === 0) return;
   const now = Date.now();
   await db.transaction('rw', db.stickers, db.syncQueue, db.syncMeta, async () => {
-    await db.stickers.delete(id);
-    if (!id.startsWith('stk_builtin_')) {
-      const tombstones = await loadTombstonesInCurrentTx();
-      tombstones.stickers[id] = now;
-      await db.syncMeta.put({ key: TOMBSTONES_META_KEY, value: tombstones });
-      await db.syncQueue.delete(`sticker:${id}`);
-      await db.syncQueue.bulkPut([stickerDeleteQueueOp(id, now), indexQueueOp(now)]);
-    }
+    await db.stickers.bulkDelete(custom);
+    const tombstones = await loadTombstonesInCurrentTx();
+    for (const id of custom) tombstones.stickers[id] = now;
+    await db.syncMeta.put({ key: TOMBSTONES_META_KEY, value: tombstones });
+    await db.syncQueue.bulkDelete(custom.map((id) => `sticker:${id}`));
+    await db.syncQueue.bulkPut([...custom.map((id) => stickerDeleteQueueOp(id, now)), indexQueueOp(now)]);
   });
 }
 

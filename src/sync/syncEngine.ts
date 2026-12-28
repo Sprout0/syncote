@@ -81,7 +81,13 @@ interface PageSyncRecord {
 interface StickerSyncRecord {
   fileId: string;
   syncedCreatedAt: number;
+  /** stickerVersion() when last synced; missing in records of older app versions */
+  syncedVersion?: number;
 }
+
+/** When a sticker last changed; the later one wins between devices */
+const stickerVersion = (s: { createdAt: number; updatedAt?: number }): number =>
+  s.updatedAt ?? s.createdAt;
 
 export interface SyncRunResult {
   uploadedCount: number;
@@ -896,28 +902,31 @@ async function executeIncrementalSync(accessToken: string): Promise<SyncRunResul
       continue;
     }
 
-    if (!localStk && remoteStk) {
+    const stkSync = await getSyncMeta<StickerSyncRecord>(`stk_sync:${stkId}`);
+    if (remoteStk && (!localStk || stickerVersion(remoteStk) > stickerVersion(localStk))) {
       const stkRes = await downloadJsonWithFallback<StickerItem>(accessToken, {
+        fileId: stkSync?.fileId,
         name: `${stkId}.json`,
         parentId: rootMeta.stickersFolderId,
       });
-      if (stkRes) {
+      if (stkRes && (!localStk || stickerVersion(stkRes.data) > stickerVersion(localStk))) {
         await applyRemoteCustomSticker(stkRes.data);
         await setSyncMeta<StickerSyncRecord>(`stk_sync:${stkId}`, {
           fileId: stkRes.fileId,
           syncedCreatedAt: stkRes.data.createdAt,
+          syncedVersion: stickerVersion(stkRes.data),
         });
         downloadedCount += 1;
+        continue;
       }
-      continue;
     }
 
     if (localStk) {
-      const stkSync = await getSyncMeta<StickerSyncRecord>(`stk_sync:${stkId}`);
+      const version = stickerVersion(localStk);
       if (
         !stkSync ||
         dirtyStickers.has(stkId) ||
-        localStk.createdAt > stkSync.syncedCreatedAt ||
+        version > (stkSync.syncedVersion ?? stkSync.syncedCreatedAt) ||
         !remoteStk
       ) {
         const fileId = await uploadJsonSafe(accessToken, {
@@ -929,6 +938,7 @@ async function executeIncrementalSync(accessToken: string): Promise<SyncRunResul
         await setSyncMeta<StickerSyncRecord>(`stk_sync:${stkId}`, {
           fileId,
           syncedCreatedAt: localStk.createdAt,
+          syncedVersion: version,
         });
         uploadedCount += 1;
         remoteNeedsIndexUpdate = true;
@@ -958,9 +968,13 @@ async function executeIncrementalSync(accessToken: string): Promise<SyncRunResul
     };
   }
 
-  const convergedStickers: Record<string, { id: string; createdAt: number }> = {};
+  const convergedStickers: SyncoteRemoteIndex['stickers'] = {};
   for (const st of finalCustomStickers) {
-    convergedStickers[st.id] = { id: st.id, createdAt: st.createdAt };
+    convergedStickers[st.id] = {
+      id: st.id,
+      createdAt: st.createdAt,
+      ...(st.updatedAt ? { updatedAt: st.updatedAt } : {}),
+    };
   }
 
   const baseRemoteIndex = remoteIndex ?? emptyRemoteIndex();
