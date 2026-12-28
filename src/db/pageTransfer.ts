@@ -16,6 +16,7 @@ import {
   addWholeNotebook,
   db,
   indexQueueOp,
+  loadPagesToFetch,
   loadTombstonesInCurrentTx,
   notebookMetaQueueOp,
   pageDeleteQueueOp,
@@ -192,6 +193,11 @@ async function copyRows(
   now: number,
 ): Promise<PageData[]> {
   const rows = await db.pages.bulkGet(refs.map((p) => p.pageId));
+  // Looks blank, but its ink is still on Drive (a sync stopped halfway)
+  const toFetch = new Set(await loadPagesToFetch(source.id));
+  if (refs.some((ref, i) => !rows[i] && toFetch.has(ref.pageId))) {
+    throw new PageTransferError('아직 내려받지 못한 쪽이 있습니다. 동기화한 뒤 다시 시도해 주세요.');
+  }
   return refs.flatMap((ref, i): PageData[] => {
     // Default diary: a page never saved shows blocks that are worked out from the diary
     const elements =
@@ -257,7 +263,8 @@ async function reorder(notebookId: string, pageIds: string[], position: PagePosi
 
 /**
  * Moves or copies pages to a place in another (or the same) notebook, in their notebook order.
- * Bookmarks and calendar dates move along, but are not copied. Unsaved ink must be saved before.
+ * Bookmarks and calendar dates move along, but are not copied.
+ * @param params.saveInk writes ink that is not in the database yet; called when everything else is ready
  */
 export async function transferPages(params: {
   sourceId: string;
@@ -265,6 +272,7 @@ export async function transferPages(params: {
   pageIds: string[];
   position: PagePosition;
   mode: 'copy' | 'move';
+  saveInk?: () => Promise<void>;
 }): Promise<TransferResult> {
   const { sourceId, targetId, position, mode } = params;
   const sameNotebook = sourceId === targetId;
@@ -277,6 +285,7 @@ export async function transferPages(params: {
   if (mode === 'move' && sourceNow.pages.every((p) => wanted.has(p.pageId))) throw new PageTransferError(LAST_PAGE);
   // Outside the transaction (it takes a while); page numbers of a page never change
   const piece = sameNotebook ? null : await pieceFor(sourceNow, wanted);
+  await params.saveInk?.();
 
   return db.transaction('rw', tables(), async () => {
     const [source, target] = await Promise.all([db.notebooks.get(sourceId), usableNotebook(targetId)]);

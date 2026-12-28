@@ -347,6 +347,10 @@ vi.mock('../db/storage.ts', async (importOriginal) => {
       mockStore.db.syncMeta.delete(key);
     },
     loadSyncTombstones: async () => mockStore.db.tombstones,
+    updateSyncTombstones: async (update: (current: SyncTombstones) => SyncTombstones) =>
+      (mockStore.db.tombstones = update(mockStore.db.tombstones)),
+    loadPagesToFetch: async () => [],
+    savePagesToFetch: async () => undefined,
     saveSyncTombstones: async (tombstones: SyncTombstones) => {
       mockStore.db.tombstones = tombstones;
     },

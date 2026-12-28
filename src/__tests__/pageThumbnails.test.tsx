@@ -425,6 +425,23 @@ describe('selecting several pages', () => {
     expect(chosen()).toEqual([0]);
   });
 
+  it('옮기는 동안에는 창이 닫히지 않는다', async () => {
+    let finish = (_ok: boolean) => {};
+    transfer.mockImplementationOnce(() => new Promise((r) => (finish = r)));
+    press(0);
+    click('#btn-select-move');
+    act(() => container.querySelectorAll<HTMLButtonElement>('.transfer-row')[1].click());
+    click('#btn-transfer-run');
+    click('.modal-backdrop');
+    click('#page-transfer [aria-label="닫기"]');
+    act(() => {
+      $('#page-transfer').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(container.querySelector('#page-transfer')).not.toBeNull();
+    await act(async () => finish(true));
+    expect(container.querySelector('#page-transfer')).toBeNull();
+  });
+
   it('트래커 블록이 있는 쪽은 다른 노트로 보내기 전에 기록이 따라가지 않는다고 알린다', () => {
     act(() =>
       useAppStore.setState({

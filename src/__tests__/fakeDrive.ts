@@ -13,10 +13,13 @@ export const drive = {
   nodes: new Map<string, { id: string; name: string; parent?: string; json?: string; blob?: Blob }>(),
   uploads: [] as string[],
   failDownloads: false,
+  /** Runs before a file is up- or downloaded, e.g. to change something in the middle of a sync */
+  onTransfer: null as ((name: string) => unknown) | null,
   reset() {
     this.nodes.clear();
     this.uploads.length = 0;
     this.failDownloads = false;
+    this.onTransfer = null;
   },
 };
 
@@ -42,9 +45,16 @@ export function fakeDriveClient(actual: DriveClient): DriveClient {
     },
     verifyDriveItemExists: async (_t, id) => drive.nodes.has(id),
     ensureDriveFolder: async (_t, name, parentId) => find(name, parentId)?.id ?? put({ name, parentId }, {}),
-    uploadDriveJsonFile: async (_t, p) => put(p, { json: JSON.stringify(p.data) }),
+    uploadDriveJsonFile: async (_t, p) => {
+      const json = JSON.stringify(p.data);
+      await drive.onTransfer?.(p.name);
+      return put(p, { json });
+    },
     uploadDriveBinaryFile: async (_t, p) => put(p, { blob: p.blob }),
-    downloadDriveJsonFile: async <T>(_t: string, id: string) => JSON.parse(get(id).json!) as T,
+    downloadDriveJsonFile: async <T>(_t: string, id: string) => {
+      await drive.onTransfer?.(get(id).name);
+      return JSON.parse(get(id).json!) as T;
+    },
     downloadDriveBlobFile: async (_t, id) => {
       if (drive.failDownloads) throw new actual.DriveApiError('Unavailable', 503);
       return get(id).blob!;

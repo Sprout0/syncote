@@ -471,6 +471,29 @@ export async function saveSyncTombstones(tombstones: SyncTombstones): Promise<vo
   await db.syncMeta.put({ key: TOMBSTONES_META_KEY, value: tombstones });
 }
 
+/** Reads and writes in one step, so a deletion recorded meanwhile is not lost */
+export async function updateSyncTombstones(
+  update: (current: SyncTombstones) => SyncTombstones,
+): Promise<SyncTombstones> {
+  return db.transaction('rw', db.syncMeta, async () => {
+    const next = update(await loadTombstonesInCurrentTx());
+    await saveSyncTombstones(next);
+    return next;
+  });
+}
+
+/** Pages of a notebook whose contents are on Drive but not on this device yet */
+const pagesToFetchKey = (notebookId: string) => `pages_to_fetch:${notebookId}`;
+
+export async function loadPagesToFetch(notebookId: string): Promise<string[]> {
+  return (await getSyncMeta<string[]>(pagesToFetchKey(notebookId))) ?? [];
+}
+
+export async function savePagesToFetch(notebookId: string, pageIds: string[]): Promise<void> {
+  if (pageIds.length > 0) await setSyncMeta(pagesToFetchKey(notebookId), pageIds);
+  else await deleteSyncMeta(pagesToFetchKey(notebookId));
+}
+
 export async function loadAppSettings(): Promise<AppSettings> {
   const row = await db.settings.get(SETTINGS_KEY);
   if (!row || !row.value || typeof row.value !== 'object') {
@@ -1118,6 +1141,33 @@ export async function applyRemoteDeletePage(pageId: string): Promise<void> {
     if (staleIds.length > 0) {
       await db.syncQueue.bulkDelete(staleIds);
     }
+  });
+}
+
+/** Another device deleted a page that was written on here: dates the page after the deletion */
+export async function keepPageAfterDeletion(pageId: string, deletedAt: number): Promise<void> {
+  await db.transaction('rw', db.pages, async () => {
+    const page = await db.pages.get(pageId);
+    if (!page) return;
+    await db.pages.put({
+      ...page,
+      revision: page.revision + 1,
+      updatedAt: Math.max(Date.now(), deletedAt + 1),
+    });
+  });
+}
+
+/** This device deleted a page without knowing its latest contents: takes the page back */
+export async function restoreRemotePage(page: PageData, deletedAt: number): Promise<void> {
+  const now = Math.max(Date.now(), deletedAt + 1, page.updatedAt);
+  const row = await dehydratePage(
+    { ...page, elements: page.elements ?? [], revision: page.revision + 1, updatedAt: now },
+    localAssetStore,
+  );
+  await db.transaction('rw', db.pages, db.syncQueue, async () => {
+    await db.pages.put(row);
+    await db.syncQueue.delete(pageDeleteQueueOp(page.notebookId, page.pageId, now).id);
+    await db.syncQueue.put(pageQueueOp(page.notebookId, page.pageId, now));
   });
 }
 

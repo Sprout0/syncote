@@ -7,7 +7,7 @@ import { deletePagesFrom, duplicateNotebook, transferPages } from '../db/pageTra
 import { computeAssetId } from '../db/pageAssets.ts';
 import { db, loadNotebookPages, pruneUnusedAssets, savePageData } from '../db/storage.ts';
 import { getPdfPieceBlob } from '../engine/pdfPieces.ts';
-import { useAppStore } from '../store/useAppStore.ts';
+import { flushPendingPageSaves, useAppStore } from '../store/useAppStore.ts';
 import {
   SYNCOTE_SCHEMA_VERSION,
   type NotebookMeta,
@@ -514,6 +514,57 @@ describe('열려 있는 노트에서', () => {
     expect(S().toastMessage).toContain('못했습니다');
   });
 
+  it('저장에 실패한 획은 다시 시도하면 함께 옮겨진다', async () => {
+    await open();
+    S().commitNewStroke('a', stroke('fresh'));
+    const spy = vi.spyOn(db.pages, 'put').mockRejectedValue(new Error('QuotaExceeded'));
+    const move = () => S().transferSelectedPages({ targetId: 'to', pageIds: ['a'], position: END, mode: 'move' });
+    expect(await move()).toBe(false);
+    expect(await move()).toBe(false);
+    spy.mockRestore();
+    expect(await move()).toBe(true);
+    expect((await db.pages.get((await ids('to'))[2]))?.strokes).toHaveLength(1);
+  });
+
+  it('자동 저장에 실패한 획도 옮길 때 다시 저장한다', async () => {
+    await open();
+    const spy = vi.spyOn(db.pages, 'put').mockRejectedValue(new Error('QuotaExceeded'));
+    S().commitNewStroke('a', stroke('fresh'));
+    await new Promise((r) => setTimeout(r, 350));
+    spy.mockRestore();
+    expect(await S().transferSelectedPages({ targetId: 'to', pageIds: ['a'], position: END, mode: 'move' })).toBe(true);
+    expect((await db.pages.get((await ids('to'))[2]))?.strokes).toHaveLength(1);
+  });
+
+  it('늦게 실패한 옛 저장이 더 새로운 필기를 덮지 않는다', async () => {
+    await open();
+    let fail = (_e: Error) => {};
+    const spy = vi.spyOn(db.pages, 'put').mockImplementationOnce((() => new Promise((_, no) => (fail = no))) as never);
+    S().commitNewStroke('a', stroke('one'));
+    await expect.poll(() => spy.mock.calls.length).toBe(1);
+    S().commitNewStroke('a', stroke('two'));
+    fail(new Error('QuotaExceeded'));
+    await new Promise((r) => setTimeout(r, 350));
+    spy.mockRestore();
+    await flushPendingPageSaves();
+    expect((await db.pages.get('a'))!.strokes.map((s) => s.id)).toEqual(['one', 'two']);
+  });
+
+  it('옮기는 동안 쓴 획도 함께 옮겨진다', async () => {
+    await db.notebooks.update('from', { hasSourcePdf: true, pages: [pdfPage('a', 1), paper('b')] });
+    await db.pdfBlobs.put({ notebookId: 'from', blob: new Blob([await makePdf([310, 320], [[1, 2]])]), updatedAt: 1 });
+    await open();
+    const get = db.pdfBlobs.get.bind(db.pdfBlobs);
+    const spy = vi.spyOn(db.pdfBlobs, 'get').mockImplementationOnce(((id: string) => {
+      S().commitNewStroke('a', stroke('late'));
+      return get(id);
+    }) as never);
+    await S().transferSelectedPages({ targetId: 'to', pageIds: ['a'], position: END, mode: 'move' });
+    expect(spy).toHaveBeenCalled();
+    spy.mockRestore();
+    expect((await db.pages.get((await ids('to'))[2]))?.strokes).toHaveLength(1);
+  });
+
   it('여러 쪽을 지우면 남은 쪽이 보이고, 한 번에 되돌린다', async () => {
     await open();
     S().commitNewStroke('b', stroke('fresh'));
@@ -569,5 +620,135 @@ describe('두 기기', () => {
     expect(await count()).toEqual({ pages: 6, moved: 1 });
     expect(await ids('from')).toEqual(['a', 'b', 'c', 'd']);
     expect(await ids('to')).toEqual(['x', 'y']);
+  });
+
+  const move = () => transferPages({ sourceId: 'from', targetId: 'to', pageIds: ['b'], position: END, mode: 'move' });
+  const inkOf = async (id: string) => (await db.pages.get(id))?.strokes.map((x) => x.id) ?? null;
+  /** Two devices with the same notebooks; page b has one stroke. Afterwards B is loaded */
+  const twoDevices = async () => {
+    await savePageData('from', 'b', [stroke('old')]);
+    await sync();
+    const a = await saveDevice();
+    await wipeDevice();
+    await sync();
+    return { a, b: await saveDevice() };
+  };
+
+  it('B가 오프라인에서 쓴 필기는 A가 그 쪽을 옮겨도 남는다', async () => {
+    const { a } = await twoDevices();
+    await savePageData('from', 'b', [stroke('old'), stroke('fromB')]);
+    const b = await saveDevice();
+    await a.load();
+    await new Promise((r) => setTimeout(r, 5));
+    await move();
+    await sync();
+    const a2 = await saveDevice();
+    await b.load();
+    await sync();
+    expect(await inkOf('b')).toEqual(['old', 'fromB']);
+    expect(await ids('from')).toEqual(['a', 'b', 'c', 'd']);
+    expect(await ids('to')).toHaveLength(3);
+    await a2.load();
+    await sync();
+    expect(await inkOf('b')).toEqual(['old', 'fromB']);
+    expect(await ids('from')).toEqual(['a', 'b', 'c', 'd']);
+  });
+
+  it('A가 아직 받지 않은 B의 필기는 A가 그 쪽을 옮겨도 남는다', async () => {
+    const { a } = await twoDevices();
+    await savePageData('from', 'b', [stroke('old'), stroke('fromB')]);
+    await sync();
+    const b = await saveDevice();
+    await a.load();
+    await new Promise((r) => setTimeout(r, 5));
+    await move();
+    await sync();
+    expect(await inkOf('b')).toEqual(['old', 'fromB']);
+    expect(await ids('from')).toEqual(['a', 'b', 'c', 'd']);
+    await sync();
+    expect(await inkOf('b')).toEqual(['old', 'fromB']);
+    await b.load();
+    await sync();
+    expect(await inkOf('b')).toEqual(['old', 'fromB']);
+    expect(await ids('from')).toEqual(['a', 'b', 'c', 'd']);
+    expect(await ids('to')).toHaveLength(3);
+  });
+
+  it('내려받다 끊겨도 받지 않은 필기를 다음 동기화에서 되찾는다', async () => {
+    const { a } = await twoDevices();
+    await savePageData('from', 'b', [stroke('old'), stroke('fromB')]);
+    await sync();
+    await a.load();
+    await move();
+    for (const name of ['meta.json', 'b.json']) {
+      drive.onTransfer = (n) => {
+        if (n === name) throw new Error('offline');
+      };
+      await expect(sync()).rejects.toThrow('offline');
+    }
+    drive.onTransfer = null;
+    await sync();
+    expect(await inkOf('b')).toEqual(['old', 'fromB']);
+    expect(await ids('from')).toEqual(['a', 'b', 'c', 'd']);
+  });
+
+  it('동기화하는 동안 쓴 뒤 바로 지운 쪽은 다시 나타나지 않는다', async () => {
+    await savePageData('from', 'b', [stroke('old')]);
+    drive.onTransfer = async (name) => {
+      if (name !== 'c.json' && name !== 'syncote-index.json') return;
+      drive.onTransfer = null;
+      await savePageData('from', 'b', [stroke('old'), stroke('mine')]);
+    };
+    await sync();
+    expect(await inkOf('b')).toEqual(['old', 'mine']);
+    await deletePagesFrom('from', ['b']);
+    await sync();
+    await sync();
+    expect(await ids('from')).toEqual(['a', 'c', 'd']);
+    expect(await inkOf('b')).toBeNull();
+  });
+
+  it.each(['syncote-index.json', 'meta.json', 'x.json'])('동기화 도중(%s) 옮긴 쪽이 되살아나지 않는다', async (when) => {
+    const { a, b } = await twoDevices();
+    await savePageData('to', 'x', [stroke('fromB')]);
+    await sync();
+    await a.load();
+    await savePageData('to', 'x', [stroke('fromA')]);
+    let moved = false;
+    drive.onTransfer = async (name) => {
+      if (moved || name !== when) return;
+      moved = true;
+      await move();
+    };
+    await sync();
+    expect(moved).toBe(true);
+    expect(await ids('from')).toEqual(['a', 'c', 'd']);
+    await sync();
+    expect(await ids('from')).toEqual(['a', 'c', 'd']);
+    expect(await ids('to')).toHaveLength(3);
+    await b.load();
+    await sync();
+    expect(await ids('from')).toEqual(['a', 'c', 'd']);
+    expect(await ids('to')).toHaveLength(3);
+    expect(await inkOf('b')).toBeNull();
+  });
+
+  it('아직 내려받지 못한 쪽은 옮기거나 복제하지 않는다', async () => {
+    await savePageData('from', 'b', [stroke('old')]);
+    await sync();
+    await wipeDevice();
+    drive.onTransfer = (name) => {
+      if (name === 'b.json') throw new Error('offline');
+    };
+    await expect(sync()).rejects.toThrow('offline');
+    expect(await ids('from')).toHaveLength(4);
+    if (!(await db.notebooks.get('to'))) await db.notebooks.put(nb('to', [paper('x'), paper('y')]));
+    await expect(move()).rejects.toThrow('내려받지');
+    await expect(duplicateNotebook('from')).rejects.toThrow('내려받지');
+    expect(await ids('from')).toHaveLength(4);
+    drive.onTransfer = null;
+    await sync();
+    await move();
+    expect(await inkOf((await ids('to'))[2])).toHaveLength(1);
   });
 });
