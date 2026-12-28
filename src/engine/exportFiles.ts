@@ -1,5 +1,5 @@
 import type { NotebookMeta, PageData } from '../types/schema.ts';
-import { exportFileName } from '../utils/pageRange.ts';
+import { exportFileName, MissingPdfPagesError } from '../utils/pageRange.ts';
 import { collectNotebookAssetIds } from '../db/pageAssets.ts';
 import { exportNotebookToPdf } from './pdfExport.ts';
 import { getPdfPieceBlob } from './pdfPieces.ts';
@@ -27,6 +27,12 @@ export async function buildExportFiles(
     const piece = await getPdfPieceBlob(id);
     if (piece) pieces.set(id, await piece.arrayBuffer());
   }
+  // Never hand out pages that silently lost their background
+  const missing = pageNumbers.filter((_, i) => {
+    const page = refs[i];
+    return page.sourceType === 'pdf' && !(page.pdfAssetId ? pieces.has(page.pdfAssetId) : sourcePdf);
+  });
+  if (missing.length > 0) throw new MissingPdfPagesError(missing);
   const bytes = await exportNotebookToPdf(
     notebook,
     sourcePdf ? await sourcePdf.arrayBuffer() : null,

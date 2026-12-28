@@ -12,6 +12,9 @@ import { mergeTracker, sanitizeTracker } from '../engine/tracker.ts';
 import { filterDeleted, mergeDeletedIds } from '../engine/pageChanges.ts';
 import { MERGED_FIELDS, mergePageOrder, stableStringify } from '../engine/notebookChanges.ts';
 
+/** When a sticker last changed; the later one wins between devices */
+export const stickerVersion = (s: { createdAt: number; updatedAt?: number }): number => s.updatedAt ?? s.createdAt;
+
 function mergeTimestampMaps(
   a: Record<string, number>,
   b: Record<string, number>,

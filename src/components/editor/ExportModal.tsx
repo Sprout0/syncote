@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Download, Share2, X } from 'lucide-react';
 import type { ExportFormat } from '../../engine/exportFiles.ts';
 import type { NotebookMeta } from '../../types/schema.ts';
-import { parsePageRange } from '../../utils/pageRange.ts';
+import { MissingPdfPagesError, parsePageRange } from '../../utils/pageRange.ts';
 
 /** One file per page: more than this is too much for the downloads list and the tablet's memory */
 const MAX_IMAGES = 30;
@@ -90,8 +90,12 @@ export function ExportModal({
       const result = await onShare(files);
       if (result === 'shared') onClose();
       setReady(result === 'needs-tap' ? files : null);
-    } catch {
-      setError('내보내는 중 오류가 발생했습니다. 쪽수를 줄여 다시 시도해 주세요.');
+    } catch (err) {
+      setError(
+        err instanceof MissingPdfPagesError
+          ? err.message
+          : '내보내는 중 오류가 발생했습니다. 쪽수를 줄여 다시 시도해 주세요.',
+      );
     } finally {
       setBusy(null);
     }

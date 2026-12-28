@@ -373,6 +373,7 @@ vi.mock('../db/storage.ts', async (importOriginal) => {
       const idx = mockStore.db.stickers.findIndex((s) => s.id === sticker.id);
       if (idx >= 0) mockStore.db.stickers[idx] = sticker;
       else mockStore.db.stickers.push(sticker);
+      return true;
     },
     applyRemoteDeleteNotebook: async (notebookId: string) => {
       mockStore.db.notebooks = mockStore.db.notebooks.filter((n) => n.id !== notebookId);

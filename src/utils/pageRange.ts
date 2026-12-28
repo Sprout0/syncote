@@ -29,6 +29,13 @@ export function formatPageRange(pages: number[]): string {
   return groups.map(([a, b]) => (a === b ? `${a}` : `${a}-${b}`)).join(', ');
 }
 
+/** The PDF behind these pages (1-based) is not on this device. Its message can be shown to the user */
+export class MissingPdfPagesError extends Error {
+  constructor(pages: number[]) {
+    super(`${formatPageRange(pages)}쪽의 PDF를 아직 내려받지 못했습니다. 동기화한 뒤 다시 시도하거나, 그 쪽을 빼고 내보내 주세요.`);
+  }
+}
+
 export function exportFileName(title: string, pages: number[], total: number, ext: string): string {
   const range = pages.length === total && total > 1 ? '' : ` (${formatPageRange(pages)}쪽)`;
   // Many scattered pages would make the name too long for some systems

@@ -4,7 +4,7 @@ import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRef } from 'pdf-lib';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ExportModal } from '../components/editor/ExportModal.tsx';
 import { exportNotebookToPdf } from '../engine/pdfExport.ts';
-import { exportFileName, formatPageRange, parsePageRange } from '../utils/pageRange.ts';
+import { exportFileName, formatPageRange, parsePageRange, MissingPdfPagesError } from '../utils/pageRange.ts';
 import { shareFiles } from '../utils/saveFile.ts';
 import { SYNCOTE_SCHEMA_VERSION, type NotebookMeta, type PageRef } from '../types/schema.ts';
 
@@ -185,6 +185,15 @@ describe('export dialog', () => {
     await click('#export-format-image');
     await click('#btn-export-save');
     expect(buildFiles).toHaveBeenCalledWith([3], 'image', expect.any(Function));
+  });
+
+  it('받지 못한 쪽이 있으면 어느 쪽인지 알린다', async () => {
+    const { buildFiles, onSave } = open();
+    buildFiles.mockRejectedValueOnce(new MissingPdfPagesError([2, 3]));
+    await click('#btn-export-save');
+    expect(onSave).not.toHaveBeenCalled();
+    expect(host.querySelector('#export-status')!.textContent).toContain('2-3쪽');
+    expect(host.querySelector('#export-status')!.textContent).toContain('동기화');
   });
 
   it('exports bookmarked pages, and cannot export a wrong range', async () => {

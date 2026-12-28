@@ -2,10 +2,19 @@
 // (Node's Blob is a real one that IndexedDB can store; jsdom's is not)
 import 'fake-indexeddb/auto';
 import { PDFDocument } from 'pdf-lib';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { deletePagesFrom, duplicateNotebook, transferPages } from '../db/pageTransfer.ts';
 import { computeAssetId } from '../db/pageAssets.ts';
-import { db, loadNotebookPages, pruneUnusedAssets, savePageData } from '../db/storage.ts';
+import {
+  addStickers,
+  applyRecompressedAssetsInDb,
+  db,
+  deleteStickers,
+  loadNotebookPages,
+  pruneUnusedAssets,
+  savePageData,
+  setStickerCategory,
+} from '../db/storage.ts';
 import { getPdfPieceBlob } from '../engine/pdfPieces.ts';
 import { flushPendingPageSaves, useAppStore } from '../store/useAppStore.ts';
 import {
@@ -22,6 +31,12 @@ import { linkTargets, makePdf } from './pdfHelpers.ts';
 vi.mock('../sync/driveClient.ts', async (original) =>
   (await import('./fakeDrive.ts')).fakeDriveClient(await original()),
 );
+
+// Node has no canvas: a cover is the text "page:strokes"
+vi.mock('../engine/pageThumbnail.ts', async (original) => ({
+  ...(await original<typeof import('../engine/pageThumbnail.ts')>()),
+  renderPageThumbnail: async (page: PageRef, data?: { strokes: unknown[] }) => `${page.pageId}:${data?.strokes.length ?? 0}`,
+}));
 
 const PNG = 'data:image/png;base64,iVBORw0KGgo=';
 const paper = (pageId: string, extra: Partial<PageRef> = {}): PageRef => ({
@@ -363,6 +378,43 @@ describe('여러 쪽 삭제', () => {
   });
 });
 
+describe('이미지 정리와 되돌리기', () => {
+  const pictureIn = async (id: string) =>
+    ((await loadNotebookPages('from')).get(id)?.elements?.[0] as { dataUrl?: string } | undefined)?.dataUrl;
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('쪽을 지우고 이미지를 정리한 뒤 되돌려도 사진과 PDF 조각이 남는다', async () => {
+    await savePageData('from', 'c', [], [el('i', 'image', { dataUrl: PNG })]);
+    await db.assets.put({ id: 'piece', dataUrl: 'data:application/pdf;base64,AA==', byteLength: 1, createdAt: 1 } as never);
+    await db.notebooks.update('from', {
+      pages: (await stored('from')).pages.map((p) => (p.pageId === 'd' ? { ...pdfPage('d', 1), pdfAssetId: 'piece' } : p)),
+    });
+    const { undo } = (await deletePagesFrom('from', ['c', 'd']))!;
+    await pruneUnusedAssets(0);
+    expect(await undo()).toBe(true);
+    expect(await pictureIn('c')).toBe(PNG);
+    expect(await db.assets.get('piece')).toBeDefined();
+  });
+
+  it('되돌릴 수 없게 된 뒤에는 정리한다', async () => {
+    await savePageData('from', 'c', [], [el('i', 'image', { dataUrl: PNG })]);
+    await deletePagesFrom('from', ['c']);
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 5 * 60_000 });
+    expect(await pruneUnusedAssets(0)).toBe(1);
+  });
+
+  it('쪽을 지우고 사진 용량을 줄인 뒤 되돌려도 사진이 남는다', async () => {
+    await savePageData('from', 'c', [], [el('i', 'image', { dataUrl: PNG })]);
+    const id = await computeAssetId(PNG);
+    const { undo } = (await deletePagesFrom('from', ['c']))!;
+    await applyRecompressedAssetsInDb({ replacements: new Map([[id, 'smaller']]), updatedStickers: [] });
+    expect(await undo()).toBe(true);
+    expect(await pictureIn('c')).toBe(PNG);
+  });
+});
+
 describe('노트 복제', () => {
   const HABITS = { habits: [{ id: 'h1', name: '물', color: '#000', order: 0, updatedAt: 1 }], entries: { '2027-01-01|h:h1': { v: 1, t: 1 } } };
   beforeEach(async () => {
@@ -485,6 +537,29 @@ describe('열려 있는 노트에서', () => {
     await expect.poll(() => shown('from')).toEqual(['a', 'b', 'c', 'd']);
     expect(shown('to')).toEqual(['x', 'y']);
     await expect.poll(() => S().pagesData.a?.strokes.map((s) => s.id)).toEqual(['fresh']);
+  });
+
+  it('맨 앞에 쪽을 넣으면 받는 노트의 표지를 다시 그리고, 되돌리면 표지도 돌아온다', async () => {
+    await savePageData('from', 'b', [stroke('s1'), stroke('s2')]);
+    await open();
+    await S().transferSelectedPages({ targetId: 'to', pageIds: ['b'], position: { at: 'start' }, mode: 'move' });
+    const [first] = await ids('to');
+    await expect.poll(async () => (await stored('to')).thumbnailDataUrl).toBe(`${first}:2`);
+    expect(S().notebooks.find((n) => n.id === 'to')!.thumbnailDataUrl).toBe(`${first}:2`);
+    S().toastAction!.run();
+    await expect.poll(async () => (await stored('to')).thumbnailDataUrl).toBe('x:0');
+  });
+
+  it('뒤에 넣거나 배경 PDF가 아직 없으면 표지를 그대로 둔다', async () => {
+    await db.notebooks.update('to', { thumbnailDataUrl: 'old' });
+    await open();
+    await S().transferSelectedPages({ targetId: 'to', pageIds: ['b'], position: END, mode: 'copy' });
+    await db.notebooks.update('from', {
+      pages: (await stored('from')).pages.map((p) => (p.pageId === 'c' ? { ...pdfPage('c', 1), pdfAssetId: 'missing' } : p)),
+    });
+    await S().transferSelectedPages({ targetId: 'to', pageIds: ['c'], position: { at: 'start' }, mode: 'copy' });
+    await new Promise((r) => setTimeout(r, 150));
+    expect((await stored('to')).thumbnailDataUrl).toBe('old');
   });
 
   it('복사는 되돌리기 없이 끝났다고만 알린다', async () => {
@@ -690,6 +765,41 @@ describe('두 기기', () => {
     await sync();
     expect(await inkOf('b')).toEqual(['old', 'fromB']);
     expect(await ids('from')).toEqual(['a', 'b', 'c', 'd']);
+  });
+
+  /** Another device changed sticker s; this device does something while downloading it */
+  const stickerSync = async (meanwhile: () => Promise<unknown>) => {
+    const s = { id: 's', name: 's', category: '처음', kind: 'image' as const, dataUrl: PNG, aspectRatio: 1, createdAt: 1000 };
+    await addStickers([s]);
+    await sync();
+    const mine = await saveDevice();
+    await setStickerCategory(['s'], '다른 기기');
+    await sync();
+    await mine.load();
+    drive.onTransfer = async (name) => {
+      if (name !== 's.json') return;
+      drive.onTransfer = null;
+      await new Promise((r) => setTimeout(r, 5));
+      await meanwhile();
+    };
+    await sync();
+    expect(drive.onTransfer).toBeNull();
+  };
+
+  it('동기화 도중 바꾼 스티커 분류가 덮이지 않는다', async () => {
+    await stickerSync(() => setStickerCategory(['s'], '방금 바꿈'));
+    expect((await db.stickers.get('s'))?.category).toBe('방금 바꿈');
+    await sync();
+    await wipeDevice();
+    await sync();
+    expect((await db.stickers.get('s'))?.category).toBe('방금 바꿈');
+  });
+
+  it('동기화 도중 지운 스티커가 되살아나지 않는다', async () => {
+    await stickerSync(() => deleteStickers(['s']));
+    expect(await db.stickers.get('s')).toBeUndefined();
+    await sync();
+    expect(await db.stickers.get('s')).toBeUndefined();
   });
 
   it('동기화하는 동안 쓴 뒤 바로 지운 쪽은 다시 나타나지 않는다', async () => {

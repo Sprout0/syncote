@@ -377,15 +377,13 @@ export async function optimizeStickerFile(file: File): Promise<OptimizedStickerR
     let aspectRatio = 1;
     let width = STICKER_MAX_EDGE;
     let height = STICKER_MAX_EDGE;
-    try {
-      const img = await loadImageFromSrc(svgDataUrl);
-      if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-        width = img.naturalWidth;
-        height = img.naturalHeight;
-        aspectRatio = width / height;
-      }
-    } catch {
-      // Keep default 1:1 aspect ratio if SVG Intrinsic dims absent
+    // Fails for a broken file, which could never be shown
+    const img = await loadImageFromSrc(svgDataUrl);
+    // An SVG without a size of its own keeps 1:1
+    if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+      width = img.naturalWidth;
+      height = img.naturalHeight;
+      aspectRatio = width / height;
     }
     return {
       dataUrl: svgDataUrl,

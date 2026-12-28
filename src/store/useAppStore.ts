@@ -422,6 +422,8 @@ export interface AppState {
   setGoogleClientId: (clientId: string) => void;
   setAutoSyncEnabled: (enabled: boolean) => void;
   connectGoogleAccount: () => Promise<boolean>;
+  /** Another browser tab signed in or out: they share one Google session */
+  handleGoogleSessionChange: () => void;
   disconnectGoogleAccount: (opts?: { revoke?: boolean }) => Promise<void>;
   syncNow: (opts?: { silent?: boolean }) => Promise<boolean>;
   refreshPendingSyncCount: () => Promise<number>;
@@ -688,6 +690,20 @@ function queuePageJob<T>(run: () => Promise<T>): Promise<T> {
   return job;
 }
 
+async function redrawCover(nb: NotebookMeta): Promise<void> {
+  try {
+    const { drawStoredCover } = await import('../engine/notebookCover.ts');
+    const url = await drawStoredCover(nb);
+    // Undone or changed again meanwhile: that change draws its own cover
+    const now = useAppStore.getState().notebooks.find((n) => n.id === nb.id);
+    if (url && now?.pages[0]?.pageId === nb.pages[0].pageId) {
+      await useAppStore.getState().setNotebookThumbnail(nb.id, url);
+    }
+  } catch {
+    // Only a preview: the old cover stays
+  }
+}
+
 /** Shows notebooks whose pages were changed in the database (page moves and deletions) */
 async function showStoredPages(
   notebookIds: string[],
@@ -700,6 +716,11 @@ async function showStoredPages(
   }
   const activeId = useAppStore.getState().activeNotebookId;
   const active = activeId ? metas.get(activeId) : undefined;
+  // The editor redraws the cover of the open notebook
+  const newCovers = useAppStore.getState().notebooks.flatMap((nb) => {
+    const meta = metas.get(nb.id);
+    return meta && nb.id !== activeId && meta.pages[0]?.pageId !== nb.pages[0]?.pageId ? [meta] : [];
+  });
   const loaded = active ? await loadNotebookPages(active.id) : null;
   useAppStore.setState((s) => {
     const notebooks = s.notebooks.map((n) => {
@@ -728,6 +749,7 @@ async function showStoredPages(
       ...(stays && !opts.goTo ? {} : { lassoSelection: null, editingTextId: null, selectedElementId: null }),
     };
   });
+  for (const nb of newCovers) void redrawCover(nb);
   scheduleAutoSync();
 }
 
@@ -2600,6 +2622,17 @@ export const useAppStore = create<AppState>((set, get) => ({
       get().showToast(msg);
       return false;
     }
+  },
+
+  handleGoogleSessionChange: () => {
+    const stored = loadStoredGoogleSession();
+    if (!stored) clearAutoSyncTimer();
+    if (stored?.user.email !== get().googleUser?.email) clearCachedCalendarEvents();
+    set({
+      googleUser: stored?.user ?? null,
+      googleConnected: Boolean(stored),
+      googleSessionExpired: stored ? !isSessionValid(stored) : false,
+    });
   },
 
   disconnectGoogleAccount: async (opts) => {

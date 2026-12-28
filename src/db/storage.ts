@@ -48,6 +48,7 @@ import {
   type AssetStore,
 } from './pageAssets.ts';
 import { LOCAL_DB_NAME } from '../utils/appChannel.ts';
+import { stickerVersion } from '../sync/conflictMerge.ts';
 // Pure layout data only (no pdf-lib), so it stays in the main chunk cheaply
 import { DIARY_YEAR, templateElementsForPage } from '../engine/sampleDiaryLayout.ts';
 
@@ -198,27 +199,44 @@ export async function migrateInlinePageImages(): Promise<number> {
   return migrated;
 }
 
+/** Pictures and PDF pieces of deleted pages that can still be brought back with 되돌리기 */
+const heldAssets = new Map<string, number>();
+/** Longer than the 되돌리기 button is shown */
+const HOLD_MS = 60_000;
+
+export function holdAssetsForUndo(ids: string[]): void {
+  for (const id of ids) heldAssets.set(id, Date.now() + HOLD_MS);
+}
+
+function isAssetHeld(id: string): boolean {
+  const until = heldAssets.get(id) ?? 0;
+  if (until <= Date.now()) heldAssets.delete(id);
+  return until > Date.now();
+}
+
 /**
  * Delete assets that no stored page or notebook references any more (older than `minAgeMs` so an image
  * that is being inserted right now is never collected). In-memory undo history still holds the
  * bytes and re-persists them on the next save if an image is restored.
  */
 export async function pruneUnusedAssets(minAgeMs = 24 * 60 * 60 * 1000): Promise<number> {
-  const referenced = new Set<string>();
-  await db.pages.each((page) => {
-    for (const id of collectAssetIds(page)) referenced.add(id);
-  });
-  await db.notebooks.each((nb) => {
-    for (const id of collectNotebookAssetIds(nb)) referenced.add(id);
-  });
   const cutoff = Date.now() - minAgeMs;
-  const stale = (await db.assets.where('createdAt').below(cutoff).primaryKeys()).filter(
-    (id) => !referenced.has(id),
-  );
-  if (stale.length > 0) {
-    await db.assets.bulkDelete(stale);
-    forgetAssetIds(stale);
-  }
+  // One transaction: a page moved or brought back meanwhile must not lose its pictures
+  const stale = await db.transaction('rw', db.pages, db.notebooks, db.assets, async () => {
+    const referenced = new Set<string>();
+    await db.pages.each((page) => {
+      for (const id of collectAssetIds(page)) referenced.add(id);
+    });
+    await db.notebooks.each((nb) => {
+      for (const id of collectNotebookAssetIds(nb)) referenced.add(id);
+    });
+    const ids = (await db.assets.where('createdAt').below(cutoff).primaryKeys()).filter(
+      (id) => !referenced.has(id) && !isAssetHeld(id),
+    );
+    await db.assets.bulkDelete(ids);
+    return ids;
+  });
+  forgetAssetIds(stale);
   return stale.length;
 }
 
@@ -320,7 +338,7 @@ export async function applyRecompressedAssetsInDb(params: {
         await db.pages.each((page) => {
           for (const id of collectAssetIds(page)) stillReferenced.add(id);
         });
-        prunedAssetIds = [...replacements.keys()].filter((id) => !stillReferenced.has(id));
+        prunedAssetIds = [...replacements.keys()].filter((id) => !stillReferenced.has(id) && !isAssetHeld(id));
         if (prunedAssetIds.length > 0) {
           await db.assets.bulkDelete(prunedAssetIds);
         }
@@ -1113,8 +1131,16 @@ export async function applyRemotePageData(page: PageData): Promise<void> {
   await db.pages.put(await dehydratePage(page, localAssetStore));
 }
 
-export async function applyRemoteCustomSticker(sticker: StickerItem): Promise<void> {
-  await db.stickers.put(sticker);
+/** false: the sticker was changed or deleted on this device while the other one was downloaded */
+export async function applyRemoteCustomSticker(sticker: StickerItem): Promise<boolean> {
+  return db.transaction('rw', db.stickers, db.syncMeta, async () => {
+    const local = await db.stickers.get(sticker.id);
+    if (local && stickerVersion(local) >= stickerVersion(sticker)) return false;
+    const deletedAt = (await loadTombstonesInCurrentTx()).stickers[sticker.id] ?? 0;
+    if (deletedAt >= sticker.createdAt) return false;
+    await db.stickers.put(sticker);
+    return true;
+  });
 }
 
 export async function applyRemoteDeleteNotebook(notebookId: string): Promise<void> {

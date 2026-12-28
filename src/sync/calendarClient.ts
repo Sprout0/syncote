@@ -110,6 +110,7 @@ export function clearCachedCalendarEvents(): void {
   monthFailures.clear();
   // Answers still on their way belong to the account that was disconnected
   calendarVersion += 1;
+  calendarAccount += 1;
   // Last: the listeners read the cache again
   notifyMonthEvents();
 }
@@ -173,6 +174,8 @@ const monthRequests = new Map<string, { version: number; promise: Promise<Calend
 const monthFailures = new Map<string, { until: number; retry: boolean }>();
 /** Goes up when events change on Google by this app, or the account is disconnected */
 let calendarVersion = 0;
+/** Goes up when the events of an account are thrown away */
+let calendarAccount = 0;
 
 const MONTH_FRESH_MS = 5 * 60_000;
 const RETRY_AFTER_FAILURE_MS = 60_000;
@@ -187,6 +190,7 @@ export function subscribeMonthEvents(listener: () => void): () => void {
 }
 
 export const getCalendarVersion = (): number => calendarVersion;
+export const getCalendarAccount = (): number => calendarAccount;
 
 function readStoredMonths(): Record<string, MonthCacheEntry> {
   const out: Record<string, MonthCacheEntry> = {};

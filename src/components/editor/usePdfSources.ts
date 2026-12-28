@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PDFDocumentProxy } from 'pdfjs-dist/types/src/display/api';
 import { collectNotebookAssetIds } from '../../db/pageAssets.ts';
 import { getNotebookPdfBlob } from '../../db/storage.ts';
@@ -22,16 +22,19 @@ export function usePdfSources(notebook: NotebookMeta): {
   const lastSyncedAt = useAppStore((s) => s.lastSyncedAt);
   const [docs, setDocs] = useState<ReadonlyMap<string, PDFDocumentProxy>>(new Map());
 
+  const loadedRef = useRef(new Set<string>());
   const { id: notebookId, hasSourcePdf } = notebook;
   const pieceIds = collectNotebookAssetIds(notebook).join(' ');
   useEffect(() => {
     let active = true;
     const load = async (key: string, cacheKey: string, read: () => Promise<Blob | null | undefined>) => {
+      if (loadedRef.current.has(key)) return;
       try {
         const blob = await read();
         if (!blob || !active) return;
         const doc = await loadPdfDocument(cacheKey, blob);
         if (!active) return;
+        loadedRef.current.add(key);
         setDocs((prev) => (prev.get(key) === doc ? prev : new Map(prev).set(key, doc)));
       } catch {
         if (active) showToast('PDF 문서를 로드하지 못했습니다.');
