@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { useAppStore } from '../../store/useAppStore.ts';
 import {
-  listCalendarEventsForRange,
+  fetchMonthEvents,
+  getCalendarVersion,
   loadCachedMonthEvents,
-  saveCachedMonthEvents,
+  monthReadDelay,
+  subscribeMonthEvents,
 } from '../../sync/calendarClient.ts';
 import type { CalendarEventItem } from '../../types/schema.ts';
 import { getMonthGridRange, groupEventsByDate, type MonthKey } from '../../utils/calendarGrid.ts';
@@ -52,16 +54,12 @@ export function useMonthEvents(
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
       setLoadingKey(monthKey);
       try {
-        const token = await getValidGoogleToken({ interactive: false });
+        const events = await fetchMonthEvents(monthKey, () => getValidGoogleToken({ interactive: false }));
         if (cancelled) return;
-        if (!token) {
+        if (!events) {
           setErrorState({ monthKey, message: 'Google 인증 세션이 만료되었습니다.' });
           return;
         }
-        const { startKey, endKeyExclusive } = getMonthGridRange(monthKey);
-        const events = await listCalendarEventsForRange(token, startKey, endKeyExclusive);
-        if (cancelled) return;
-        saveCachedMonthEvents(monthKey, events);
         setLive({ monthKey, events });
         setErrorState(null);
       } catch (err) {
@@ -93,4 +91,51 @@ export function useMonthEvents(
     error: errorState?.monthKey === monthKey ? errorState.message : null,
     fromCache: !hasLive && cached !== null,
   };
+}
+
+/** Skips months of pages that are only passed by */
+const SETTLE_MS = 300;
+
+/**
+ * Events for a page of the diary, read only while the page is on the screen. Unlike an opened
+ * calendar it reads a month at most every 5 minutes, and says nothing when that fails.
+ */
+export function useDiaryMonthEvents(monthKey: MonthKey, onScreen: boolean): Record<string, CalendarEventItem[]> {
+  const connected = useAppStore((s) => s.googleConnected);
+  const enabled = useAppStore((s) => s.googleConnected && !s.googleSessionExpired) && onScreen;
+  const getValidGoogleToken = useAppStore((s) => s.getValidGoogleToken);
+  const events = useSyncExternalStore(subscribeMonthEvents, () => loadCachedMonthEvents(monthKey));
+  const version = useSyncExternalStore(subscribeMonthEvents, getCalendarVersion);
+
+  useEffect(() => {
+    if (!enabled) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const read = () => {
+      clearTimeout(timer);
+      if (cancelled || navigator.onLine === false || document.visibilityState === 'hidden') return;
+      const delay = monthReadDelay(monthKey);
+      if (delay === null) return;
+      if (delay > 0) {
+        timer = setTimeout(read, delay);
+        return;
+      }
+      // A failure sets the delay until the next try
+      fetchMonthEvents(monthKey, () => getValidGoogleToken({ interactive: false })).catch(read);
+    };
+    timer = setTimeout(read, SETTLE_MS);
+    window.addEventListener('online', read);
+    document.addEventListener('visibilitychange', read);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      window.removeEventListener('online', read);
+      document.removeEventListener('visibilitychange', read);
+    };
+  }, [enabled, monthKey, version, getValidGoogleToken]);
+
+  return useMemo(() => {
+    const { startKey, endKeyExclusive } = getMonthGridRange(monthKey);
+    return groupEventsByDate((connected && events) || [], startKey, endKeyExclusive);
+  }, [connected, events, monthKey]);
 }

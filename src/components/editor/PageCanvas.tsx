@@ -46,6 +46,7 @@ import type { ZoomBox } from '../../store/useAppStore.ts';
 import type {
   ActiveTool,
   ClipboardPayload,
+  DiaryTemplate,
   EraserMode,
   LassoSelection,
   MaskingTapeElement,
@@ -62,6 +63,7 @@ import type {
   TextElement,
 } from '../../types/schema.ts';
 import { createId, normalizePointToPage } from '../../utils/pageOps.ts';
+import { DiaryEventsLayer } from './DiaryEventsLayer.tsx';
 import { ElementsOverlay, type ElementLiveDrag } from './ElementsOverlay.tsx';
 import {
   getElementOpacity,
@@ -76,6 +78,8 @@ import { LassoSelectionOverlay } from './LassoSelectionOverlay.tsx';
 
 interface PageCanvasProps {
   pageRef: PageRef;
+  /** Set for notebooks made from the default diary */
+  diaryTemplate?: DiaryTemplate;
   pdfDoc: PDFDocumentProxy | null;
   cssWidth: number;
   cssHeight: number;
@@ -162,6 +166,7 @@ const SHAPE_HOLD_MS = 460;
 
 export function PageCanvas({
   pageRef,
+  diaryTemplate,
   pdfDoc,
   cssWidth,
   cssHeight,
@@ -1817,6 +1822,9 @@ export function PageCanvas({
     >
       <div className="page-visual-stack">
         <canvas ref={bgCanvasRef} className="page-layer-canvas" />
+        {diaryTemplate && isVisible && (
+          <DiaryEventsLayer template={diaryTemplate} page={pageRef} cssWidth={cssWidth} cssHeight={cssHeight} />
+        )}
         {/* Elements sent "below handwriting": painted over the page but under the ink */}
         <ElementsOverlay
           pageId={pageRef.pageId}

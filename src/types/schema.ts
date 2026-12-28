@@ -380,6 +380,8 @@ export interface AppSettings {
   shapeSnapEnabled: boolean;
   /** A quick zigzag over handwriting erases it instead of adding ink */
   scribbleEraseEnabled: boolean;
+  /** Google Calendar events on the pages of the default diary (display only) */
+  showDiaryEvents: boolean;
   sPenButtonAction: SPenButtonAction;
   zoomWindowScale: number;
   tapeColor: string;
