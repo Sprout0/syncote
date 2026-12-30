@@ -56,6 +56,7 @@ import { HabitManagerDialog, TrackerInsertDialog } from './TrackerDialogs.tsx';
 import { renderPageThumbnail, thumbnailKey } from '../../engine/pageThumbnail.ts';
 import { StickerDrawer } from './StickerDrawer.tsx';
 import { ZoomWindow } from './ZoomWindow.tsx';
+import { useNearbyPages } from './useNearbyPages.ts';
 import { usePdfSources } from './usePdfSources.ts';
 
 interface EditorViewProps {
@@ -388,6 +389,28 @@ export function EditorView({ notebook }: EditorViewProps) {
     const pairStart = Math.floor(currentIndex / 2) * 2;
     return notebook.pages.slice(pairStart, pairStart + 2);
   }, [notebook.pages, layoutMode, currentIndex, currentPage]);
+
+  // Vertical view: every page keeps its place, but only those near the screen are drawn.
+  // A page in use stays too, so scrolling away does not end what is being edited there.
+  const isVertical = layoutMode === 'vertical';
+  const nearbyPages = useNearbyPages(viewportRef, isVertical, notebook.pages);
+  const elementInUse = editingTextId ?? selectedElementId;
+  const elementPageId = useMemo(
+    () =>
+      isVertical && elementInUse
+        ? notebook.pages.find((p) =>
+            pagesData[p.pageId]?.elements?.some((el) => el.id === elementInUse),
+          )?.pageId
+        : undefined,
+    [isVertical, elementInUse, notebook.pages, pagesData],
+  );
+  const isPageDrawn = (pageId: string) =>
+    !isVertical ||
+    nearbyPages.has(pageId) ||
+    pageId === currentPage?.pageId ||
+    pageId === elementPageId ||
+    pageId === lassoSelection?.pageId ||
+    pageId === searchHighlight?.pageId;
 
   const jumpToPageByIndex = useCallback(
     (targetIdx: number, pushReturnFrom?: string) => {
@@ -1151,7 +1174,7 @@ export function EditorView({ notebook }: EditorViewProps) {
                 const strokes = pgData?.strokes ?? [];
                 const elements = pgData?.elements ?? [];
                 const isCurr = pg.pageId === currentPage?.pageId;
-                return (
+                const pageCanvas = !isPageDrawn(pg.pageId) ? null : (
                   <PageCanvas
                     key={pg.pageId}
                     pageRef={pg}
@@ -1195,7 +1218,6 @@ export function EditorView({ notebook }: EditorViewProps) {
                     isNightInverted={settings.pdfNightMode}
                     strokes={strokes}
                     elements={elements}
-                    lazyLoad={layoutMode === 'vertical'}
                     isCurrentPage={isCurr}
                     zoomWindowOpen={zoomWindowOpen}
                     zoomBox={zoomBox}
@@ -1233,8 +1255,20 @@ export function EditorView({ notebook }: EditorViewProps) {
                     onShowToast={showToast}
                     onNavigateLink={handleNavigateLink}
                     onLinkHoldStateChange={setLinkHoldPos}
-                    registerFrameRef={registerFrameRef}
+                    registerFrameRef={isVertical ? undefined : registerFrameRef}
                   />
+                );
+                if (!isVertical) return pageCanvas;
+                return (
+                  <div
+                    key={pg.pageId}
+                    ref={(el) => registerFrameRef(pg.pageId, el)}
+                    data-page-slot={pg.pageId}
+                    className={`page-slot ${settings.pdfNightMode ? 'is-night-inverted' : ''}`}
+                    style={{ width: cssWidth, height: cssHeight }}
+                  >
+                    {pageCanvas}
+                  </div>
                 );
               })}
             </div>

@@ -145,7 +145,6 @@ function renderPageCanvasElement(
       isNightInverted={false}
       strokes={[]}
       elements={[]}
-      lazyLoad={false}
       isCurrentPage={true}
       zoomWindowOpen={false}
       zoomBox={{ x: 0.08, y: 0.16, w: 0.34, h: 0.14 }}

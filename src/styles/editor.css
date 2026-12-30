@@ -358,6 +358,20 @@
   -webkit-touch-callout: none;
 }
 
+/* Vertical view: the place of a page, also while the page itself is not drawn */
+.page-slot {
+  position: relative;
+  flex-shrink: 0;
+  border-radius: 3px;
+}
+.page-slot:empty {
+  background: #ffffff;
+  box-shadow: var(--page-shadow);
+}
+.page-slot.is-night-inverted:empty {
+  background: #141414;
+}
+
 /* Invert only the PDF/ink canvases so below-ink images & stickers keep their real colors */
 .page-frame.is-night-inverted .page-layer-canvas {
   filter: invert(0.92) hue-rotate(180deg);

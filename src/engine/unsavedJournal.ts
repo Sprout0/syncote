@@ -25,15 +25,19 @@ const MAX_LENGTH = 300_000;
 
 const keyOf = (pageId: string) => `${PREFIX}${pageId}:${TAB}`;
 
-/** @param since when the first change that is not in the database yet was made */
+/**
+ * @param since when the first change that is not in the database yet was made
+ * @returns whether all of the change is safe here
+ */
 export function noteUnsaved(
   page: { notebookId: string; pageId: string; strokes: Stroke[]; elements: PageElement[]; deletedIds?: Record<string, number> },
   since: number,
-): void {
+): boolean {
   const isNew = (it: { updatedAt?: number }) => (it.updatedAt ?? 0) >= since;
   const strokes = page.strokes.filter(isNew);
-  if (strokes.reduce((n, s) => n + s.points.length, 0) > MAX_POINTS) return;
-  const elements = page.elements.filter(isNew).flatMap((el): PageElement[] => {
+  if (strokes.reduce((n, s) => n + s.points.length, 0) > MAX_POINTS) return false;
+  const changedElements = page.elements.filter(isNew);
+  const elements = changedElements.flatMap((el): PageElement[] => {
     if (!('dataUrl' in el) || !el.dataUrl) return [el];
     // The picture itself is in the database already, unless it was only just added
     return 'assetId' in el && el.assetId ? [{ ...el, dataUrl: '' } as PageElement] : [];
@@ -50,9 +54,12 @@ export function noteUnsaved(
   };
   try {
     const text = JSON.stringify(changes);
-    if (text.length <= MAX_LENGTH) localStorage.setItem(keyOf(page.pageId), text);
+    if (text.length > MAX_LENGTH) return false;
+    localStorage.setItem(keyOf(page.pageId), text);
+    return elements.length === changedElements.length;
   } catch {
     // No room or not allowed: the database save still follows
+    return false;
   }
 }
 

@@ -281,3 +281,44 @@ describe('saving fails', () => {
     expect(app().saveProblem).toBe('failed');
   });
 });
+
+describe('a page with a lot of writing', () => {
+  const full = Array.from({ length: 700 }, (_, i) =>
+    stroke(`f${i}`, { updatedAt: 1, points: Array.from({ length: 20 }, (_, k) => ({ x: k / 40, y: 0.5, p: 0.5, t: k })) }),
+  );
+  const open = async () => {
+    const { id, pageId } = await openNewNotebook();
+    await savePageData(id, pageId, full, [], {});
+    await app().openNotebook(id);
+    useAppStore.setState({ activeNotebookId: null });
+    await app().openNotebook(id);
+    expect(shown(pageId)).toHaveLength(700);
+    return pageId;
+  };
+
+  it('is written to the database in a pause, and safe until then', async () => {
+    const pageId = await open();
+    app().commitNewStroke(pageId, stroke('one'));
+    await wait(450);
+    app().commitNewStroke(pageId, stroke('two'));
+    await wait(450);
+    expect(await stored(pageId)).toHaveLength(700);
+    await restartApp();
+    expect(await stored(pageId)).toEqual(expect.arrayContaining(['one', 'two']));
+    expect(await stored(pageId)).toHaveLength(702);
+  });
+
+  it('is written after the pause without any restart', async () => {
+    const pageId = await open();
+    app().commitNewStroke(pageId, stroke('one'));
+    await wait(1500);
+    expect(await stored(pageId)).toHaveLength(701);
+  });
+
+  it('is written soon when the change is too big to be kept safe otherwise', async () => {
+    const pageId = await open();
+    app().commitNewStroke(pageId, stroke('huge', { points: Array.from({ length: 4100 }, (_, k) => ({ x: k / 5000, y: 0.5, p: 0.5, t: k })) }));
+    await wait(700);
+    expect(await stored(pageId)).toHaveLength(701);
+  });
+});

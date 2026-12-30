@@ -18,7 +18,7 @@ import {
   stepSPenHoverMove,
   type SPenHoverState,
 } from '../../engine/gestures.ts';
-import { computeStrokeBBox, renderStrokeToCanvas } from '../../engine/inkRenderer.ts';
+import { computeStrokeBBox, renderStrokeToCanvas, strokesToAdd } from '../../engine/inkRenderer.ts';
 import {
   createVectorStickerFromStrokes,
   findHitElementAtPoint,
@@ -27,7 +27,7 @@ import {
   type Point2D,
 } from '../../engine/lasso.ts';
 import { renderPaperTemplateToCanvas } from '../../engine/paperTemplates.ts';
-import { extractPdfLinks, renderPdfPageToCanvas } from '../../engine/pdfLoader.ts';
+import { cancelPdfRender, extractPdfLinks, renderPdfPageToCanvas } from '../../engine/pdfLoader.ts';
 import { getCanvasDpr } from '../../engine/zoomAnchor.ts';
 import {
   MIN_SAMPLE_ALPHA,
@@ -114,7 +114,6 @@ interface PageCanvasProps {
   isNightInverted: boolean;
   strokes: Stroke[];
   elements: PageElement[];
-  lazyLoad: boolean;
   isCurrentPage: boolean;
   zoomWindowOpen: boolean;
   zoomBox: ZoomBox;
@@ -197,7 +196,6 @@ export function PageCanvas({
   isNightInverted,
   strokes,
   elements,
-  lazyLoad,
   isCurrentPage,
   zoomWindowOpen,
   zoomBox,
@@ -237,8 +235,14 @@ export function PageCanvas({
   const bgCanvasRef = useRef<HTMLCanvasElement>(null);
   const inkCanvasRef = useRef<HTMLCanvasElement>(null);
   const liveCanvasRef = useRef<HTMLCanvasElement>(null);
+  /** What the ink canvas shows now, so that a new stroke does not redraw all the others */
+  const drawnInkRef = useRef<{
+    size: string;
+    strokes: Stroke[];
+    /** Drawn the moment the pen went up, before they reached `strokes` */
+    ahead: Stroke[];
+  } | null>(null);
 
-  const [observedVisible, setObservedVisible] = useState(!lazyLoad);
   const [links, setLinks] = useState<PdfLinkAnnotation[]>([]);
   // Shared live move/resize/opacity preview for the below-ink and above-ink element layers
   const [elementLiveDrag, setElementLiveDrag] = useState<ElementLiveDrag | null>(null);
@@ -247,8 +251,7 @@ export function PageCanvas({
   const [debouncedDims, setDebouncedDims] = useState({ w: cssWidth, h: cssHeight });
   const [activeLassoPath, setActiveLassoPath] = useState<Point2D[]>([]);
 
-  const isVisible = !lazyLoad || observedVisible;
-  const pdfLinks = pageRef.sourceType === 'pdf' && pdfDoc && isVisible ? links : [];
+  const pdfLinks = pageRef.sourceType === 'pdf' && pdfDoc ? links : [];
   // User links: link areas are always tappable (hand / read-only mode); linked images,
   // text and stickers only in read-only mode so the hand tool can still move them
   const userLinks: PdfLinkAnnotation[] = elements
@@ -340,24 +343,8 @@ export function PageCanvas({
   }, [cssWidth, cssHeight, zoom]);
 
   useEffect(() => {
-    if (!lazyLoad || observedVisible) return;
-    const el = frameRef.current;
-    if (!el || typeof IntersectionObserver === 'undefined') return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          setObservedVisible(true);
-        }
-      },
-      { rootMargin: '420px 0px' },
-    );
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [lazyLoad, observedVisible]);
-
-  useEffect(() => {
     let cancelled = false;
-    if (pageRef.sourceType !== 'pdf' || !pdfDoc || !pageRef.pdfPageNumber || !isVisible) {
+    if (pageRef.sourceType !== 'pdf' || !pdfDoc || !pageRef.pdfPageNumber) {
       return;
     }
     void extractPdfLinks(pdfDoc, pageRef.pdfPageNumber, pageRef.rotation)
@@ -370,10 +357,9 @@ export function PageCanvas({
     return () => {
       cancelled = true;
     };
-  }, [pageRef.sourceType, pageRef.pdfPageNumber, pageRef.rotation, pdfDoc, isVisible]);
+  }, [pageRef.sourceType, pageRef.pdfPageNumber, pageRef.rotation, pdfDoc]);
 
   useEffect(() => {
-    if (!isVisible) return;
     const canvas = bgCanvasRef.current;
     if (!canvas) return;
     const dpr = getCanvasDpr(debouncedDims.w, debouncedDims.h);
@@ -404,7 +390,6 @@ export function PageCanvas({
       pageRef.paperColor,
     );
   }, [
-    isVisible,
     pageRef.sourceType,
     pageRef.pdfPageNumber,
     pageRef.template,
@@ -415,25 +400,69 @@ export function PageCanvas({
     debouncedDims.h,
   ]);
 
-  useEffect(() => {
+  /** Paint `list` on the ink canvas: only the added strokes when the rest is already there */
+  const paintInk = (list: Stroke[]) => {
     const canvas = inkCanvasRef.current;
     if (!canvas) return;
     const dpr = getCanvasDpr(cssWidth, cssHeight);
     const targetW = Math.max(1, Math.round(cssWidth * dpr));
     const targetH = Math.max(1, Math.round(cssHeight * dpr));
+    const ctx = canvas.getContext('2d', { alpha: true });
+    if (!ctx) return;
+    const size = `${cssWidth}x${cssHeight}@${dpr}`;
+    const drawn = drawnInkRef.current;
+    const added = drawn?.size === size ? strokesToAdd(drawn.strokes, list) : null;
+    drawnInkRef.current = { size, strokes: list, ahead: [] };
+    // Strokes drawn ahead must be the first added ones, or something would be missing or left over
+    if (drawn && added && drawn.ahead.every((s, i) => added[i] === s)) {
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      for (const stroke of added.slice(drawn.ahead.length)) {
+        renderStrokeToCanvas(ctx, stroke, cssWidth, cssHeight, isNightInverted);
+      }
+      return;
+    }
     if (canvas.width !== targetW || canvas.height !== targetH) {
       canvas.width = targetW;
       canvas.height = targetH;
     }
-    const ctx = canvas.getContext('2d', { alpha: true });
-    if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, cssWidth, cssHeight);
-
-    for (const stroke of strokes) {
+    for (const stroke of list) {
       renderStrokeToCanvas(ctx, stroke, cssWidth, cssHeight, isNightInverted);
     }
+  };
+  const paintInkRef = useRef(paintInk);
+  const strokesRef = useRef(strokes);
+  useEffect(() => {
+    paintInkRef.current = paintInk;
+    strokesRef.current = strokes;
+  });
+
+  useEffect(() => {
+    paintInkRef.current(strokes);
   }, [strokes, cssWidth, cssHeight, isNightInverted]);
+
+  // The browser can take a canvas back (tablet in the background): draw it all again
+  useEffect(() => {
+    const canvases = [bgCanvasRef.current, inkCanvasRef.current, liveCanvasRef.current];
+    const ink = inkCanvasRef.current;
+    const redrawAll = () => {
+      drawnInkRef.current = null;
+      paintInkRef.current(strokesRef.current);
+    };
+    ink?.addEventListener('contextrestored', redrawAll);
+    return () => {
+      ink?.removeEventListener('contextrestored', redrawAll);
+      // Safari keeps the memory of a removed canvas for a while unless it is made empty
+      drawnInkRef.current = null;
+      for (const canvas of canvases) {
+        if (!canvas) continue;
+        cancelPdfRender(canvas);
+        canvas.width = 0;
+        canvas.height = 0;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const live = liveCanvasRef.current;
@@ -612,24 +641,7 @@ export function PageCanvas({
     ctx.restore();
   };
 
-  const redrawWorkingStrokesPreview = (list: Stroke[]) => {
-    const canvas = inkCanvasRef.current;
-    if (!canvas) return;
-    const dpr = getCanvasDpr(cssWidth, cssHeight);
-    const targetW = Math.max(1, Math.round(cssWidth * dpr));
-    const targetH = Math.max(1, Math.round(cssHeight * dpr));
-    if (canvas.width !== targetW || canvas.height !== targetH) {
-      canvas.width = targetW;
-      canvas.height = targetH;
-    }
-    const ctx = canvas.getContext('2d', { alpha: true });
-    if (!ctx) return;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, cssWidth, cssHeight);
-    for (const stroke of list) {
-      renderStrokeToCanvas(ctx, stroke, cssWidth, cssHeight, isNightInverted);
-    }
-  };
+  const redrawWorkingStrokesPreview = paintInk;
 
   const handlePointerLeave = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (
@@ -1663,6 +1675,7 @@ export function PageCanvas({
         const dpr = getCanvasDpr(cssWidth, cssHeight);
         inkCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
         renderStrokeToCanvas(inkCtx, finalized, cssWidth, cssHeight, isNightInverted);
+        drawnInkRef.current?.ahead.push(finalized);
       }
       drawLiveStroke(null);
       onCommitStroke(pageRef.pageId, finalized);
@@ -1823,7 +1836,7 @@ export function PageCanvas({
     >
       <div className="page-visual-stack">
         <canvas ref={bgCanvasRef} className="page-layer-canvas" />
-        {diaryTemplate && isVisible && (
+        {diaryTemplate && (
           <DiaryEventsLayer template={diaryTemplate} page={pageRef} cssWidth={cssWidth} cssHeight={cssHeight} />
         )}
         {/* Elements sent "below handwriting": painted over the page but under the ink */}

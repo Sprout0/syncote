@@ -286,3 +286,10 @@ export function getStrokeSvgPath(stroke: Stroke, widthPt: number, heightPt: numb
   }
   return pointsToSvgPath(outline);
 }
+
+/** Strokes to draw on top when `next` only adds to what is already drawn; null: draw it all again */
+export function strokesToAdd(drawn: Stroke[], next: Stroke[]): Stroke[] | null {
+  if (next.length < drawn.length) return null;
+  for (let i = 0; i < drawn.length; i += 1) if (drawn[i] !== next[i]) return null;
+  return next.slice(drawn.length);
+}

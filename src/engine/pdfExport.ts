@@ -142,7 +142,7 @@ async function embedDataUrlImage(doc: PDFDocument, dataUrl: string): Promise<PDF
 function getFontCssStack(fontFamily: TextElement['fontFamily']): string {
   if (fontFamily === 'serif') return 'Georgia, "Noto Serif KR", serif';
   if (fontFamily === 'mono') return '"JetBrains Mono", "Fira Code", monospace';
-  return '"Pretendard", -apple-system, BlinkMacSystemFont, "Noto Sans KR", sans-serif';
+  return '"Pretendard Variable", -apple-system, BlinkMacSystemFont, "Noto Sans KR", sans-serif';
 }
 
 function wrapCanvasTextLines(
@@ -187,15 +187,21 @@ async function renderTextElementToPngBytes(
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
 
+  const fontPx = Math.max(10, (el.fontSize / 1000) * pageWidthPt * scale);
+  const weight = el.bold ? '700' : '500';
+  const style = el.italic ? 'italic' : 'normal';
+  const font = `${style} ${weight} ${fontPx}px ${getFontCssStack(el.fontFamily)}`;
+  // A canvas does not wait for a web font: without this, text not shown on screen yet
+  // would be exported in the device's own font
+  const text = el.mode === 'checklist' ? el.checklist.map((i) => i.text).join('') : el.text;
+  await document.fonts?.load(font, text || ' ').catch(() => []);
+
   if (el.backgroundColor && el.backgroundColor !== 'transparent') {
     ctx.fillStyle = el.backgroundColor;
     ctx.fillRect(0, 0, pxW, pxH);
   }
 
-  const fontPx = Math.max(10, (el.fontSize / 1000) * pageWidthPt * scale);
-  const weight = el.bold ? '700' : '500';
-  const style = el.italic ? 'italic' : 'normal';
-  ctx.font = `${style} ${weight} ${fontPx}px ${getFontCssStack(el.fontFamily)}`;
+  ctx.font = font;
   ctx.fillStyle = el.color;
   ctx.textBaseline = 'top';
 

@@ -41,7 +41,7 @@ function Harness() {
       eraserMode="stroke" eraserSize={24} highlighterOnlyEraser={false} straightLineHighlighter shapeSnapEnabled={false}
       sPenButtonAction="off" tapeColor="#f00" tapePattern="solid" textDefaults={DEFAULT_SETTINGS.textDefaults}
       palmRejection isNightInverted={false} strokes={s.pagesData.pg.strokes} elements={s.pagesData.pg.elements ?? []}
-      lazyLoad={false} isCurrentPage zoomWindowOpen={false} zoomBox={{ x: 0, y: 0, w: 0.1, h: 0.1 }}
+      isCurrentPage zoomWindowOpen={false} zoomBox={{ x: 0, y: 0, w: 0.1, h: 0.1 }}
       lassoSelection={s.lassoSelection} editingTextId={s.editingTextId} selectedElementId={s.selectedElementId}
       onCommitStroke={(p, st) => s.applyPageSnapshot(p, [...S().pagesData.pg.strokes, st], els(), true)}
       onEraseStrokes={noop} onToggleSPenEraser={noop} onApplyPageSnapshot={s.applyPageSnapshot}
