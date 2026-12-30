@@ -18,6 +18,19 @@ if (typeof window !== 'undefined') {
 const documentCache = new Map<string, PDFDocumentProxy>();
 const loadingCache = new Map<string, Promise<PDFDocumentProxy>>();
 const activeRenderTasks = new WeakMap<HTMLCanvasElement, RenderTask>();
+/** Newest drawing request per canvas: older ones stop when they notice */
+const renderRequests = new WeakMap<HTMLCanvasElement, object>();
+
+/** Stop drawing into a canvas (its page left the screen) */
+export function cancelPdfRender(canvas: HTMLCanvasElement): void {
+  renderRequests.delete(canvas);
+  try {
+    activeRenderTasks.get(canvas)?.cancel();
+  } catch {
+    // Ignore already settled tasks
+  }
+  activeRenderTasks.delete(canvas);
+}
 
 /** One worker for all PDF pieces: a notebook can have many of them, each only a few pages */
 let pieceWorker: pdfjsLib.PDFWorker | null = null;
@@ -197,17 +210,12 @@ export async function renderPdfPageToCanvas(
   extraRotation: 0 | 90 | 180 | 270,
   dpr: number,
 ): Promise<PDFPageProxy> {
-  const previousTask = activeRenderTasks.get(canvas);
-  if (previousTask) {
-    try {
-      previousTask.cancel();
-    } catch {
-      // Ignore already settled tasks
-    }
-    activeRenderTasks.delete(canvas);
-  }
+  cancelPdfRender(canvas);
+  const request = {};
+  renderRequests.set(canvas, request);
 
   const page = await pdfDoc.getPage(pdfPageNumber);
+  if (renderRequests.get(canvas) !== request) return page;
   const totalRotation = (page.rotate + extraRotation) % 360;
   const baseVp = page.getViewport({ scale: 1, rotation: totalRotation });
   const safeWidth = Math.max(40, cssWidth);

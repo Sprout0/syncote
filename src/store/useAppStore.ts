@@ -642,6 +642,14 @@ export async function flushPendingPageSaves(): Promise<boolean> {
   return saved.every(Boolean);
 }
 
+const SAVE_DELAY_MS = 260;
+/**
+ * The whole page is written each time, which briefly blocks the pen when there is a lot on it.
+ * Such a page is written in a longer pause, provided the change is safe in the journal till then.
+ */
+const FULL_PAGE_SAVE_DELAY_MS = 1200;
+const FULL_PAGE_POINTS = 8000;
+
 function schedulePageSave(
   notebookId: string,
   pageId: string,
@@ -655,7 +663,8 @@ function schedulePageSave(
   const entry: PendingSaveEntry = { notebookId, pageId, strokes, elements, deletedIds, since };
   pendingSavePayloads.set(pageId, entry);
   newestSaves.set(pageId, entry);
-  noteUnsaved(entry, since);
+  const isSafe = noteUnsaved(entry, since);
+  const isFull = strokes.reduce((n, s) => n + s.points.length, 0) > FULL_PAGE_POINTS;
   const timer = setTimeout(() => {
     saveTimers.delete(pageId);
     pendingSavePayloads.delete(pageId);
@@ -664,7 +673,7 @@ function schedulePageSave(
       if (runningPageSaves.get(pageId) === running) runningPageSaves.delete(pageId);
     });
     runningPageSaves.set(pageId, running);
-  }, 260);
+  }, isSafe && isFull ? FULL_PAGE_SAVE_DELAY_MS : SAVE_DELAY_MS);
   saveTimers.set(pageId, timer);
 }
 
