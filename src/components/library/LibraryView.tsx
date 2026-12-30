@@ -249,8 +249,8 @@ export function LibraryView() {
           >
             <Sparkles size={20} />
             <span>
-              <strong>2027 기본 다이어리로 시작</strong>
-              <span>오늘 페이지를 한 번에 열 수 있어요</span>
+              <strong>2027 다이어리 시작</strong>
+              <span>오늘 페이지를 바로 열기</span>
             </span>
           </button>
         )}
