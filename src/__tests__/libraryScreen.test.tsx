@@ -145,6 +145,9 @@ describe('서재 위쪽 줄', () => {
     render({ syncStatus: 'idle', googleSessionExpired: true });
     expect(label()).toBe('동기화 상태: 다시 연결 필요');
     expect(dot()).toContain('is-error');
+    render({ syncStatus: 'error', googleSessionExpired: false });
+    expect(label()).toBe('동기화 상태: 동기화 실패');
+    expect(dot()).toContain('is-error');
   });
 });
 

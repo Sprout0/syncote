@@ -52,6 +52,7 @@ import {
 import { clearCachedCalendarEvents, markMonthEventsStale } from '../sync/calendarClient.ts';
 import { DriveApiError } from '../sync/driveClient.ts';
 import {
+  GoogleUnreachableError,
   clearGoogleSession,
   fetchGoogleUserProfile,
   getConfiguredClientId,
@@ -196,6 +197,10 @@ export interface SearchHighlight {
 export interface AppState {
   initialized: boolean;
   loading: boolean;
+  /** The notebooks could not be read at the start */
+  loadFailed: boolean;
+  /** Starts the app again with a new version, once there is one */
+  applyUpdate: (() => void) | null;
   toastMessage: string | null;
   /** Optional button on the toast (e.g. 되돌리기) */
   toastAction: ToastAction | null;
@@ -537,6 +542,10 @@ function scheduleAutoSync(delayMs = 2500): void {
     }
   }, delayMs);
 }
+
+/** Waits after a sync that failed, longer each time; the last one repeats */
+const SYNC_RETRY_MS = [15_000, 60_000, 300_000];
+let failedSyncs = 0;
 
 const SAVE_RETRY_MS = 5000;
 let saveRetryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1007,7 +1016,7 @@ function requestSilentToken(clientId: string, stored: GoogleSession | null) {
 async function ensureValidAccessToken(
   get: () => AppState,
   set: (partial: Partial<AppState>) => void,
-  opts?: { interactive?: boolean },
+  opts?: { interactive?: boolean; throwIfUnreachable?: boolean },
 ): Promise<string | null> {
   const stored = loadStoredGoogleSession();
   const clientId = getConfiguredClientId(get().settings.googleClientId) || stored?.clientId || '';
@@ -1082,6 +1091,11 @@ async function ensureValidAccessToken(
     });
     return tokenRes.accessToken;
   } catch (err) {
+    // The sign-in may still be good: not a reason to ask for a new one
+    if (err instanceof GoogleUnreachableError && !opts?.interactive) {
+      if (opts?.throwIfUnreachable && !isSuperseded()) throw err;
+      return null;
+    }
     if (stored && !isSuperseded()) {
       set({
         googleUser: stored.user,
@@ -1202,6 +1216,8 @@ const DEFAULT_ZOOM_BOX: ZoomBox = { x: 0.08, y: 0.16, w: 0.34, h: 0.14 };
 export const useAppStore = create<AppState>((set, get) => ({
   initialized: false,
   loading: false,
+  loadFailed: false,
+  applyUpdate: null,
   toastMessage: null,
   toastAction: null,
   openTabIds: [],
@@ -1273,7 +1289,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   initApp: async () => {
     if (get().initialized || get().loading) return;
-    set({ loading: true });
+    set({ loading: true, loadFailed: false });
     try {
       for (const { changes, remove } of readUnsaved()) {
         try {
@@ -1285,9 +1301,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
       const [loadedSettings, folders, notebooks, stickers, pendingSyncCount, driveRoot] =
         await Promise.all([
-          loadAppSettings().catch(() => DEFAULT_SETTINGS),
-          listFolders().catch(() => []),
-          listNotebooks().catch(() => []),
+          // If these cannot be read, the app must not look empty or go back to default settings
+          loadAppSettings(),
+          listFolders(),
+          listNotebooks(),
           listStickers().catch(() => DEFAULT_STICKERS),
           countSyncQueue().catch(() => 0),
           getSyncMeta<DriveRootMeta>(DRIVE_ROOT_META_KEY).catch(() => undefined),
@@ -1355,8 +1372,9 @@ export const useAppStore = create<AppState>((set, get) => ({
           }
         }, 400);
       }
-    } catch {
-      set({ initialized: true, loading: false });
+    } catch (err) {
+      console.error('Could not read the notebooks', err);
+      set({ loading: false, loadFailed: true });
     }
   },
 
@@ -1489,8 +1507,15 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ eyedropperTarget: null, ...(leaving.toastAction ? { toastAction: null } : {}) });
     await flushPendingPageSaves();
 
-    const loadedPages = await loadNotebookPages(notebookId);
+    const loadedPages = await loadNotebookPages(notebookId).catch((err: unknown) => {
+      console.error('Could not read a notebook', err);
+      return null;
+    });
     if (seq !== openNotebookSeq) return;
+    if (!loadedPages) {
+      get().showToast('노트를 읽지 못했습니다. 잠시 후 다시 열어 주세요.');
+      return;
+    }
     const pagesRecord: Record<string, PageData> = Object.fromEntries(loadedPages);
     // What could not be saved is not in the database, but must not look lost
     for (const { notebookId: id, pageId, strokes, elements, deletedIds } of newestSaves.values()) {
@@ -2825,7 +2850,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ syncStatus: 'syncing', syncError: null });
     try {
       await flushPendingPageSaves();
-      const accessToken = await ensureValidAccessToken(get, set, { interactive: false });
+      const accessToken = await ensureValidAccessToken(get, set, {
+        interactive: false,
+        throwIfUnreachable: true,
+      });
       if (!accessToken) {
         const msg = 'Google 로그인 세션이 만료되었습니다. 설정에서 다시 연결해 주세요.';
         set({
@@ -2842,6 +2870,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const result = await runIncrementalSync(accessToken);
       const pendingSyncCount = await reloadLocalDataAfterSync(get, set);
       const lastSyncSummary = formatSyncSummary(result);
+      failedSyncs = 0;
 
       set({
         syncStatus: 'idle',
@@ -2882,7 +2911,16 @@ export const useAppStore = create<AppState>((set, get) => ({
         return false;
       }
       const msg = err instanceof Error ? err.message : '동기화 중 오류가 발생했습니다.';
-      set({ syncStatus: 'error', pendingSyncCount, syncError: msg });
+      const willRetry = get().settings.autoSyncEnabled;
+      set({
+        syncStatus: 'error',
+        pendingSyncCount,
+        syncError: willRetry ? `${msg} 잠시 후 자동으로 다시 시도합니다.` : msg,
+      });
+      if (willRetry) {
+        scheduleAutoSync(SYNC_RETRY_MS[Math.min(failedSyncs, SYNC_RETRY_MS.length - 1)]);
+        failedSyncs += 1;
+      }
       if (!opts?.silent) {
         get().showToast(msg);
       }

@@ -782,6 +782,101 @@ summary.settings-row {
   opacity: 0.6;
 }
 
+/* In place of a screen that cannot be shown (yet) */
+.trouble-screen {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 240px;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  text-align: center;
+  word-break: keep-all;
+  color: var(--text-secondary);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.trouble-screen h2 {
+  margin: 0;
+  font-size: 18px;
+  color: var(--text-primary);
+}
+
+.trouble-screen p {
+  margin: 0;
+  max-width: 420px;
+}
+
+.trouble-screen code {
+  max-width: min(560px, 100%);
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--bg-hover, rgba(0, 0, 0, 0.05));
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.trouble-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin: 6px 0;
+}
+
+.trouble-actions button {
+  min-height: 44px;
+  padding: 0 18px;
+}
+
+.update-banner {
+  position: fixed;
+  bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 280;
+  width: max-content;
+  max-width: calc(100vw - 24px);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 8px 8px 18px;
+  border-radius: 14px;
+  background: #1e293b;
+  color: #fff;
+  box-shadow: var(--popover-shadow);
+  font-size: 14px;
+}
+
+.update-banner span {
+  margin-right: 8px;
+}
+
+.update-banner button {
+  min-height: 40px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.update-banner #btn-apply-update {
+  background: #fff;
+  color: #1e293b;
+}
+
 /* Long-press ring animation */
 @keyframes linkHoldGrow {
   from {
