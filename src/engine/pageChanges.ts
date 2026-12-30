@@ -4,6 +4,8 @@ import type { PageElement, Stroke } from '../types/schema.ts';
 export const DELETED_ID_RETENTION_MS = 120 * 24 * 60 * 60 * 1000;
 /** Hard cap on deletion records kept per page (most recent first). */
 export const MAX_DELETED_IDS_PER_PAGE = 4000;
+/** …but never one this recent: the page may not be saved yet, and saving needs it (addUnseenChanges) */
+const KEEP_DELETED_IDS_MS = 60 * 1000;
 
 interface Identified {
   id: string;
@@ -26,7 +28,8 @@ export function pruneDeletedIds(
   );
   if (entries.length > MAX_DELETED_IDS_PER_PAGE) {
     entries.sort((a, b) => b[1] - a[1]);
-    entries.length = MAX_DELETED_IDS_PER_PAGE;
+    const recent = entries.findIndex(([, ts]) => now - ts > KEEP_DELETED_IDS_MS);
+    entries.length = Math.max(MAX_DELETED_IDS_PER_PAGE, recent < 0 ? entries.length : recent);
   }
   return Object.fromEntries(entries);
 }

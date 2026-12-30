@@ -48,7 +48,8 @@ import {
   type AssetStore,
 } from './pageAssets.ts';
 import { LOCAL_DB_NAME } from '../utils/appChannel.ts';
-import { stickerVersion } from '../sync/conflictMerge.ts';
+import { addUnseenChanges, stickerVersion } from '../sync/conflictMerge.ts';
+import type { UnsavedChanges } from '../engine/unsavedJournal.ts';
 // Pure layout data only (no pdf-lib), so it stays in the main chunk cheaply
 import { DIARY_YEAR, templateElementsForPage } from '../engine/sampleDiaryLayout.ts';
 
@@ -170,6 +171,11 @@ export async function dehydratePageForStorage(page: PageData): Promise<PageData>
 /** Pages ready for the editor (image bytes restored). */
 export async function hydratePageFromStorage(page: PageData): Promise<PageData> {
   return hydratePage(page, localAssetStore);
+}
+
+export async function loadStoredPage(pageId: string): Promise<PageData | null> {
+  const row = await db.pages.get(pageId);
+  return row ? hydratePage(row, localAssetStore) : null;
 }
 
 export async function findMissingLocalAssetIds(ids: string[]): Promise<string[]> {
@@ -876,6 +882,34 @@ export async function createSampleDiaryNotebook(
   });
 }
 
+/** The built-in blocks of a default diary's page, or nothing */
+function untouchedPage(nb: NotebookMeta, ref: PageRef): PageData | null {
+  const elements = nb.diaryTemplate ? templateElementsForPage(nb.diaryTemplate, ref) : [];
+  if (elements.length === 0) return null;
+  return {
+    schemaVersion: SYNCOTE_SCHEMA_VERSION,
+    pageId: ref.pageId,
+    notebookId: nb.id,
+    revision: 0,
+    updatedAt: 0,
+    strokes: [],
+    elements,
+  };
+}
+
+/** Saves what the app could not save before it ended. Notebooks and pages that are gone are skipped. */
+export async function saveLeftoverChanges(changes: UnsavedChanges): Promise<void> {
+  const { notebookId, pageId } = changes;
+  const nb = await db.notebooks.get(notebookId);
+  const ref = nb?.pages.find((p) => p.pageId === pageId);
+  if (!nb || !ref) return;
+  // A page without a row still shows the diary's blocks: they belong to it now
+  const saved = (await db.pages.get(pageId)) ?? untouchedPage(nb, ref);
+  const left: PageData = { schemaVersion: SYNCOTE_SCHEMA_VERSION, revision: 0, updatedAt: 0, ...changes };
+  const page = saved ? addUnseenChanges(saved, left) : left;
+  if (page) await savePageData(notebookId, pageId, page.strokes, page.elements, page.deletedIds ?? {});
+}
+
 export async function loadNotebookPages(notebookId: string): Promise<Map<string, PageData>> {
   const rows = await db.pages.where('notebookId').equals(notebookId).toArray();
   const map = new Map<string, PageData>();
@@ -892,17 +926,8 @@ export async function loadNotebookPages(notebookId: string): Promise<Map<string,
   if (nb?.diaryTemplate) {
     for (const ref of nb.pages) {
       if (map.has(ref.pageId)) continue;
-      const elements = templateElementsForPage(nb.diaryTemplate, ref);
-      if (elements.length === 0) continue;
-      map.set(ref.pageId, {
-        schemaVersion: SYNCOTE_SCHEMA_VERSION,
-        pageId: ref.pageId,
-        notebookId,
-        revision: 0,
-        updatedAt: 0,
-        strokes: [],
-        elements,
-      });
+      const page = untouchedPage(nb, ref);
+      if (page) map.set(ref.pageId, page);
     }
   }
   return map;
@@ -916,6 +941,10 @@ export async function listAllPagesForNotebook(notebookId: string): Promise<PageD
   }));
 }
 
+/**
+ * With `deletedIds`, changes in the stored page that these contents were made without (another
+ * tab, a sync) are kept; the result then has other `strokes` than the ones passed in.
+ */
 export async function savePageData(
   notebookId: string,
   pageId: string,
@@ -923,33 +952,36 @@ export async function savePageData(
   elements: PageElement[] = [],
   deletedIds?: Record<string, number>,
 ): Promise<PageData> {
-  const existing = await db.pages.get(pageId);
   const now = Date.now();
-  const nextDeletedIds = deletedIds ?? existing?.deletedIds;
-  const nextData: PageData = await dehydratePage(
+  const contents: PageData = await dehydratePage(
     {
       schemaVersion: SYNCOTE_SCHEMA_VERSION,
       pageId,
       notebookId,
-      revision: (existing?.revision ?? 0) + 1,
+      revision: 1,
       updatedAt: now,
       strokes,
       elements,
-      ...(nextDeletedIds && Object.keys(nextDeletedIds).length > 0
-        ? { deletedIds: nextDeletedIds }
-        : {}),
     },
     localAssetStore,
   );
-  await db.transaction('rw', db.pages, db.notebooks, db.syncQueue, async () => {
+  return db.transaction('rw', db.pages, db.notebooks, db.syncQueue, async () => {
+    const existing = await db.pages.get(pageId);
+    const nextDeletedIds = deletedIds ?? existing?.deletedIds;
+    const mine: PageData = {
+      ...contents,
+      revision: (existing?.revision ?? 0) + 1,
+      ...(nextDeletedIds && Object.keys(nextDeletedIds).length > 0 ? { deletedIds: nextDeletedIds } : {}),
+    };
+    const nextData = (deletedIds && existing && addUnseenChanges(mine, existing)) || mine;
     await db.pages.put(nextData);
     await db.notebooks.update(notebookId, { updatedAt: now });
     await db.syncQueue.bulkPut([
       pageQueueOp(notebookId, pageId, now),
       indexQueueOp(now),
     ]);
+    return nextData;
   });
-  return nextData;
 }
 
 export async function savePageStrokes(
@@ -1126,9 +1158,24 @@ export async function applyRemotePdfBlob(
   await db.pdfBlobs.put({ notebookId, blob, updatedAt });
 }
 
-export async function applyRemotePageData(page: PageData): Promise<void> {
+/** @param seen the local page that `page` was made from; what was written since is kept */
+export async function applyRemotePageData(page: PageData, seen?: PageData): Promise<void> {
   // Remote pages from older app versions may still carry inline images
-  await db.pages.put(await dehydratePage(page, localAssetStore));
+  const next = await dehydratePage(page, localAssetStore);
+  await db.transaction('rw', db.pages, async () => {
+    const current = await db.pages.get(page.pageId);
+    const written = current && current.updatedAt !== seen?.updatedAt ? addUnseenChanges(next, current) : null;
+    await db.pages.put(
+      written && current
+        ? {
+            ...written,
+            revision: Math.max(next.revision, current.revision) + 1,
+            // Newer than what was synced, so the next sync uploads it
+            updatedAt: Math.max(next.updatedAt, current.updatedAt) + 1,
+          }
+        : next,
+    );
+  });
 }
 
 /** false: the sticker was changed or deleted on this device while the other one was downloaded */

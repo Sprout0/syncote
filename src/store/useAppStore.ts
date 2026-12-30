@@ -11,16 +11,19 @@ import {
   deleteStickers,
   getNotebookMeta,
   getSyncMeta,
+  hydratePageFromStorage,
   importPdfNotebook,
   listFolders,
   listNotebooks,
   listStickers,
   loadAppSettings,
   loadNotebookPages,
+  loadStoredPage,
   migrateInlinePageImages,
   pruneUnusedAssets,
   renameFolder,
   saveAppSettings,
+  saveLeftoverChanges,
   savePageData,
   setPrimaryDiary,
   setFolderColor,
@@ -37,6 +40,9 @@ import {
   type BatchRecompressReport,
 } from '../engine/storageDiagnostics.ts';
 import { stampPageChanges } from '../engine/pageChanges.ts';
+import { forgetUnsaved, noteUnsaved, readUnsaved } from '../engine/unsavedJournal.ts';
+import { addUnseenChanges } from '../sync/conflictMerge.ts';
+import { tellOtherTabs, type TabChange } from '../utils/otherTabs.ts';
 import {
   moveElementInStack,
   setElementBelowInk,
@@ -420,6 +426,13 @@ export interface AppState {
   lastSyncSummary: string | null;
   syncError: string | null;
 
+  /** Writing that could not be saved: the device is full, or another error. Retried until it works */
+  saveProblem: 'full' | 'failed' | null;
+  /** @returns true if everything is saved now */
+  retryFailedSaves: () => Promise<boolean>;
+  /** Another browser tab saved something */
+  applyOtherTabChange: (change: TabChange) => Promise<void>;
+
   setCalendarDrawerOpen: (open: boolean) => void;
   setGoogleClientId: (clientId: string) => void;
   setAutoSyncEnabled: (enabled: boolean) => void;
@@ -439,6 +452,8 @@ interface PendingSaveEntry {
   strokes: Stroke[];
   elements: PageElement[];
   deletedIds?: Record<string, number>;
+  /** When the first change that is not saved yet was made */
+  since: number;
 }
 
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
@@ -523,18 +538,88 @@ function scheduleAutoSync(delayMs = 2500): void {
   }, delayMs);
 }
 
+const SAVE_RETRY_MS = 5000;
+let saveRetryTimer: ReturnType<typeof setTimeout> | null = null;
+
+const isStorageFull = (err: unknown): boolean => {
+  const { name, inner } = (err ?? {}) as { name?: string; inner?: { name?: string } };
+  return name === 'QuotaExceededError' || inner?.name === 'QuotaExceededError';
+};
+
+function reportSaveProblem(err: unknown): void {
+  useAppStore.setState({ saveProblem: isStorageFull(err) ? 'full' : 'failed' });
+  saveRetryTimer ??= setTimeout(() => {
+    saveRetryTimer = null;
+    void useAppStore.getState().retryFailedSaves();
+  }, SAVE_RETRY_MS);
+}
+
 /** A failed save stays pending, unless newer contents are waiting. @returns false if it failed */
 async function writePageSave(entry: PendingSaveEntry): Promise<boolean> {
   const { notebookId, pageId, strokes, elements, deletedIds } = entry;
-  const saved = await savePageData(notebookId, pageId, strokes, elements, deletedIds).then(
-    () => true,
-    () => false,
-  );
+  let page: PageData | undefined;
+  let saved = true;
+  try {
+    page = await savePageData(notebookId, pageId, strokes, elements, deletedIds);
+  } catch (err) {
+    saved = false;
+    reportSaveProblem(err);
+  }
   if (newestSaves.get(pageId) === entry) {
-    if (saved) newestSaves.delete(pageId);
-    else pendingSavePayloads.set(pageId, entry);
+    if (saved) {
+      newestSaves.delete(pageId);
+      forgetUnsaved(pageId);
+    } else pendingSavePayloads.set(pageId, entry);
+  }
+  if (saved) {
+    // Every unsaved page is one entry: with the last one written, the problem is over
+    if (newestSaves.size === 0 && useAppStore.getState().saveProblem) {
+      useAppStore.setState({ saveProblem: null });
+    }
+    tellOtherTabs({ notebookId, pageIds: [pageId] });
+    if (page && page.strokes !== strokes) await showStoredChanges(page);
   }
   return saved;
+}
+
+/** Adds what the stored page has and the page on screen does not (from another tab or a sync) */
+async function showStoredChanges(stored: PageData): Promise<void> {
+  const page = await hydratePageFromStorage(stored);
+  useAppStore.setState((s) => {
+    if (s.activeNotebookId !== page.notebookId) return s;
+    const mine = s.pagesData[page.pageId];
+    const next = mine ? addUnseenChanges(mine, page) : page;
+    if (!next) return s;
+    // Undoing would take the other changes away as well
+    const historyByPage = { ...s.historyByPage };
+    delete historyByPage[page.pageId];
+    return { pagesData: { ...s.pagesData, [page.pageId]: next }, historyByPage };
+  });
+}
+
+/**
+ * Pages just read from the database, for the open notebook. What was written since `before` (the
+ * pages on screen when reading began) may be missing in them and is added.
+ */
+function withNewerWriting(
+  loaded: ReadonlyMap<string, PageData>,
+  before: Record<string, PageData>,
+): Record<string, PageData> {
+  const out = Object.fromEntries(loaded);
+  for (const [pageId, mine] of Object.entries(useAppStore.getState().pagesData)) {
+    if (mine === before[pageId] && !newestSaves.has(pageId)) continue;
+    out[pageId] = out[pageId] ? (addUnseenChanges(mine, out[pageId]) ?? mine) : mine;
+  }
+  return out;
+}
+
+/** Test hook: the app ended, and nothing of its unsaved pages is in memory any more */
+export function resetPageSavesForTests(): void {
+  for (const timer of saveTimers.values()) clearTimeout(timer);
+  if (saveRetryTimer) clearTimeout(saveRetryTimer);
+  saveRetryTimer = null;
+  clearAutoSyncTimer();
+  for (const map of [saveTimers, pendingSavePayloads, newestSaves, runningPageSaves]) map.clear();
 }
 
 /** @returns false if something could not be saved */
@@ -566,9 +651,11 @@ function schedulePageSave(
 ): void {
   const existing = saveTimers.get(pageId);
   if (existing) clearTimeout(existing);
-  const entry: PendingSaveEntry = { notebookId, pageId, strokes, elements, deletedIds };
+  const since = newestSaves.get(pageId)?.since ?? useAppStore.getState().pagesData[pageId]?.updatedAt ?? Date.now();
+  const entry: PendingSaveEntry = { notebookId, pageId, strokes, elements, deletedIds, since };
   pendingSavePayloads.set(pageId, entry);
   newestSaves.set(pageId, entry);
+  noteUnsaved(entry, since);
   const timer = setTimeout(() => {
     saveTimers.delete(pageId);
     pendingSavePayloads.delete(pageId);
@@ -588,6 +675,7 @@ async function settlePageSave(pageId: string): Promise<void> {
   saveTimers.delete(pageId);
   pendingSavePayloads.delete(pageId);
   newestSaves.delete(pageId);
+  forgetUnsaved(pageId);
   await runningPageSaves.get(pageId);
 }
 
@@ -614,6 +702,8 @@ async function patchNotebook(
     notebooks: s.notebooks.map((n) => (n.id === notebookId ? { ...n, ...changes } : n)),
     ...extra?.(s),
   }));
+  // Covers are drawn by each tab itself
+  if (fields.some((f) => f !== 'thumbnailDataUrl')) tellOtherTabs({ notebookId });
   scheduleAutoSync();
   return updated;
 }
@@ -757,6 +847,7 @@ async function showStoredPages(
     };
   });
   for (const nb of newCovers) void redrawCover(nb);
+  for (const id of notebookIds) tellOtherTabs({ notebookId: id });
   scheduleAutoSync();
 }
 
@@ -1039,17 +1130,14 @@ async function reloadLocalDataAfterSync(
       return pendingSyncCount;
     }
 
+    const before = get().pagesData;
     const loadedPages = await loadNotebookPages(activeId).catch(() => null);
-    const nextPagesData: Record<string, PageData> = loadedPages
-      ? Object.fromEntries(loadedPages.entries())
-      : { ...get().pagesData };
-
-    for (const pid of pendingSavePayloads.keys()) {
-      const localInMem = get().pagesData[pid];
-      if (localInMem) {
-        nextPagesData[pid] = localInMem;
-      }
+    // Another notebook was opened meanwhile: it was read after the sync
+    if (get().activeNotebookId !== activeId) {
+      set({ folders, notebooks, stickers: stickers.length > 0 ? stickers : DEFAULT_STICKERS, pendingSyncCount });
+      return pendingSyncCount;
     }
+    const nextPagesData = loadedPages ? withNewerWriting(loadedPages, before) : get().pagesData;
 
     const prevPageId = get().currentPageId;
     const nextPageId =
@@ -1154,10 +1242,38 @@ export const useAppStore = create<AppState>((set, get) => ({
   lastSyncSummary: null,
   syncError: null,
 
+  saveProblem: null,
+
+  retryFailedSaves: async () => {
+    const saved = await flushPendingPageSaves();
+    if (saved && get().saveProblem) set({ saveProblem: null });
+    return saved;
+  },
+
+  applyOtherTabChange: async ({ notebookId, pageIds }) => {
+    if (!pageIds) {
+      await reloadLocalDataAfterSync(get, set);
+      return;
+    }
+    if (get().activeNotebookId !== notebookId) return;
+    for (const pageId of pageIds) {
+      const page = await loadStoredPage(pageId);
+      if (page) await showStoredChanges(page);
+    }
+  },
+
   initApp: async () => {
     if (get().initialized || get().loading) return;
     set({ loading: true });
     try {
+      for (const { changes, remove } of readUnsaved()) {
+        try {
+          if (changes) await saveLeftoverChanges(changes);
+          remove();
+        } catch {
+          // Still kept for the next start
+        }
+      }
       const [loadedSettings, folders, notebooks, stickers, pendingSyncCount, driveRoot] =
         await Promise.all([
           loadAppSettings().catch(() => DEFAULT_SETTINGS),
@@ -1366,9 +1482,22 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     const loadedPages = await loadNotebookPages(notebookId);
     if (seq !== openNotebookSeq) return;
-    const pagesRecord: Record<string, PageData> = {};
-    for (const [k, v] of loadedPages.entries()) {
-      pagesRecord[k] = v;
+    const pagesRecord: Record<string, PageData> = Object.fromEntries(loadedPages);
+    // What could not be saved is not in the database, but must not look lost
+    for (const { notebookId: id, pageId, strokes, elements, deletedIds } of newestSaves.values()) {
+      if (id !== notebookId) continue;
+      const row = pagesRecord[pageId];
+      const mine: PageData = {
+        schemaVersion: 1,
+        pageId,
+        notebookId,
+        revision: row?.revision ?? 0,
+        updatedAt: Date.now(),
+        strokes,
+        elements,
+        deletedIds,
+      };
+      pagesRecord[pageId] = (row && addUnseenChanges(mine, row)) || mine;
     }
     const session = sessionStash.take(notebookId);
     const hasPage = (pid: string | null | undefined): pid is string =>
@@ -1602,6 +1731,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (entry.notebookId === notebookId) await settlePageSave(entry.pageId);
     }
     await deleteNotebook(notebookId);
+    tellOtherTabs({ notebookId });
     const closingActive = get().activeNotebookId === notebookId;
     set((s) => ({
       notebooks: s.notebooks.filter((n) => n.id !== notebookId),
@@ -2361,9 +2491,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       ]);
       const activeId = get().activeNotebookId;
       if (activeId) {
+        const before = get().pagesData;
         const loadedPages = await loadNotebookPages(activeId).catch(() => null);
-        if (loadedPages) {
-          const nextPagesData = Object.fromEntries(loadedPages.entries());
+        if (loadedPages && get().activeNotebookId === activeId) {
+          const nextPagesData = withNewerWriting(loadedPages, before);
           const nextHistoryByPage = pruneStaleHistoryByPage(
             get().pagesData,
             nextPagesData,

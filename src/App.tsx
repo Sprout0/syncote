@@ -4,6 +4,8 @@ import { flushPendingPageSaves, useAppStore } from './store/useAppStore.ts';
 import { ensurePersistentStorage } from './utils/storagePersistence.ts';
 import { SESSION_STORAGE_KEY } from './sync/googleAuth.ts';
 import { IS_BETA } from './utils/appChannel.ts';
+import { onOtherTabChange } from './utils/otherTabs.ts';
+import { SaveProblemBanner } from './components/common/SaveProblemBanner.tsx';
 import { NotebookTabs } from './components/editor/NotebookTabs.tsx';
 
 // Code splitting: the editor (pdf.js, ink engine, toolbars) and settings load on first use
@@ -67,7 +69,11 @@ export default function App() {
       useAppStore.getState().handleOnlineStatusChange();
     };
     const onVisibilityChange = () => {
-      if (document.visibilityState !== 'visible') return;
+      if (document.visibilityState !== 'visible') {
+        // On a tablet this is often the last thing an app hears before it is stopped
+        void flushPendingPageSaves();
+        return;
+      }
       const st = useAppStore.getState();
       if (
         !st.googleConnected ||
@@ -91,20 +97,29 @@ export default function App() {
     const onPageHide = () => {
       void flushPendingPageSaves();
     };
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      onPageHide();
+      // The browser asks before it closes a page with writing that could not be saved
+      if (useAppStore.getState().saveProblem) e.preventDefault();
+    };
+    const stopListening = onOtherTabChange((change) => {
+      void useAppStore.getState().applyOtherTabChange(change);
+    });
 
     window.addEventListener('online', onOnlineStatus);
     window.addEventListener('offline', onOnlineStatus);
     document.addEventListener('visibilitychange', onVisibilityChange);
     window.addEventListener('storage', onStorage);
     window.addEventListener('pagehide', onPageHide);
-    window.addEventListener('beforeunload', onPageHide);
+    window.addEventListener('beforeunload', onBeforeUnload);
     return () => {
       window.removeEventListener('online', onOnlineStatus);
       window.removeEventListener('offline', onOnlineStatus);
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('storage', onStorage);
       window.removeEventListener('pagehide', onPageHide);
-      window.removeEventListener('beforeunload', onPageHide);
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      stopListening();
     };
   }, []);
 
@@ -156,6 +171,8 @@ export default function App() {
           BETA
         </div>
       )}
+
+      <SaveProblemBanner />
 
       {toastMessage && (
         <div

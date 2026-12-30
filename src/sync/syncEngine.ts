@@ -917,7 +917,7 @@ async function executeIncrementalSync(accessToken: string): Promise<SyncRunResul
         let finalFileId = remotePgRes.fileId;
 
         if (mergeResult.outcome === 'remote' || mergeResult.outcome === 'merged') {
-          await applyRemotePageData(mergeResult.merged);
+          await applyRemotePageData(mergeResult.merged, localPg);
           await fetchMissingAssets(collectAssetIds(mergeResult.merged));
           downloadedCount += 1;
         }

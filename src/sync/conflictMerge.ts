@@ -289,3 +289,29 @@ export function mergePageData(
     hadConflict: true,
   };
 }
+
+/**
+ * `mine` is about to replace `stored`. If the stored page holds changes that `mine` was made
+ * without (from another tab, or from a sync that ran meanwhile), returns both together;
+ * null if there are none, the usual case.
+ */
+export function addUnseenChanges(mine: PageData, stored: PageData): PageData | null {
+  const erasedHere = mine.deletedIds ?? {};
+  const erasedThere = stored.deletedIds ?? {};
+  const hasUnseen = (own: { id: string; updatedAt?: number }[], other: { id: string; updatedAt?: number }[]) => {
+    const ownById = new Map(own.map((it) => [it.id, it]));
+    return (
+      other.some((it) => {
+        const at = it.updatedAt ?? 0;
+        const same = ownById.get(it.id);
+        return same ? at > (same.updatedAt ?? 0) : !(it.id in erasedHere) || at > erasedHere[it.id];
+      }) || own.some((it) => it.id in erasedThere && erasedThere[it.id] >= (it.updatedAt ?? 0))
+    );
+  };
+  if (!hasUnseen(mine.strokes, stored.strokes) && !hasUnseen(mine.elements ?? [], stored.elements ?? [])) {
+    return null;
+  }
+  // An item without a time counts as old, so that a dated change of it wins
+  const { merged } = mergePageData({ ...mine, updatedAt: 1 }, { ...stored, updatedAt: 1 }, 0);
+  return { ...merged, updatedAt: Math.max(mine.updatedAt, stored.updatedAt) };
+}

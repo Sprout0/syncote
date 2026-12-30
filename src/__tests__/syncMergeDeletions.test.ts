@@ -94,10 +94,13 @@ describe('stampPageChanges', () => {
       fresh: now - 5,
     });
     const many: Record<string, number> = {};
-    for (let i = 0; i < MAX_DELETED_IDS_PER_PAGE + 10; i++) many[`id${i}`] = now - i;
+    for (let i = 0; i < MAX_DELETED_IDS_PER_PAGE + 10; i++) many[`id${i}`] = now - 120_000 - i;
     const pruned = pruneDeletedIds(many, now);
     expect(Object.keys(pruned)).toHaveLength(MAX_DELETED_IDS_PER_PAGE);
-    expect(pruned.id0).toBe(now); // newest kept
+    expect(pruned.id0).toBe(now - 120_000); // newest kept
+    // Just erased, perhaps not saved yet: all kept
+    const recent = Object.fromEntries(Object.keys(many).map((id) => [id, now - 1000]));
+    expect(Object.keys(pruneDeletedIds(recent, now))).toHaveLength(MAX_DELETED_IDS_PER_PAGE + 10);
     expect(mergeDeletedIds({ x: 5 }, { x: 9, y: 1 }, 10)).toEqual({ x: 9, y: 1 });
   });
 });
