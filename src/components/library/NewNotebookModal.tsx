@@ -6,6 +6,7 @@ import type { Folder, PaperTemplate } from '../../types/schema.ts';
 interface NewNotebookModalProps {
   folders: Folder[];
   defaultFolderId: string | null;
+  defaultCoverColor: string;
   onClose: () => void;
   onCreateTemplate: (params: {
     title: string;
@@ -22,13 +23,14 @@ const TEMPLATES: PaperTemplate[] = ['lined', 'grid', 'dot', 'blank', 'cornell'];
 export function NewNotebookModal({
   folders,
   defaultFolderId,
+  defaultCoverColor,
   onClose,
   onCreateTemplate,
   onImportPdf,
 }: NewNotebookModalProps) {
   const [title, setTitle] = useState('새 노트북');
   const [template, setTemplate] = useState<PaperTemplate>('lined');
-  const [coverColor, setCoverColor] = useState(COVER_PALETTE[0]);
+  const [coverColor, setCoverColor] = useState(defaultCoverColor);
   const [folderId, setFolderId] = useState<string>(defaultFolderId ?? '');
   const [tagsInput, setTagsInput] = useState('');
   const [dragOver, setDragOver] = useState(false);

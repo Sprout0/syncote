@@ -1318,11 +1318,12 @@ describe('Milestone 3: conflictMerge, Drive incremental sync, Google Calendar & 
     const libEl = mountEl(createElement(LibraryView));
     const libSyncBtn = libEl.querySelector('#btn-library-sync') as HTMLButtonElement;
     expect(libSyncBtn).toBeTruthy();
-    expect(libSyncBtn.textContent).toContain('Google 동기화');
+    expect(libSyncBtn.getAttribute('aria-label')).toBe('동기화 상태: 연결 안 됨');
     act(() => {
       libSyncBtn.click();
     });
     expect(useAppStore.getState().settingsOpen).toBe(true);
+    expect(useAppStore.getState().settingsTab).toBe('sync');
 
     // 2. SettingsModal persists Google Client ID and toggles auto-sync
     const settingsEl = mountEl(createElement(SettingsModal));

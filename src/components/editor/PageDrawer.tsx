@@ -1,24 +1,21 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
-  ArrowDown,
-  ArrowUp,
-  Bookmark,
-  CalendarPlus,
+  Calendar,
   CalendarSearch,
-  LayoutGrid,
-  List,
-  ListChecks,
+  ChevronDown,
+  ChevronUp,
   Copy,
   FolderInput,
-  FilePlus2,
-  RotateCw,
+  LayoutGrid,
+  List,
+  Plus,
   Trash2,
   X,
 } from 'lucide-react';
 import type { PDFDocumentProxy } from 'pdfjs-dist/types/src/display/api';
 import { TEMPLATE_LABELS } from '../../db/defaults.ts';
 import { autoDetectPdfDates, buildSequentialDateMap } from '../../engine/dateDetect.ts';
-import { getPageSummaryLabel } from '../../utils/pageOps.ts';
+import { PageList } from './PageList.tsx';
 import { PageSearchPanel } from './PageSearchPanel.tsx';
 import { PageTransferModal } from './PageTransferModal.tsx';
 import { PageThumbnailGrid } from './PageThumbnailGrid.tsx';
@@ -57,14 +54,9 @@ export function PageDrawer({
   const {
     currentPageId,
     setPageDrawerOpen,
-    togglePageBookmark,
-    mapPageToTodayDate,
     mergeDateMap,
     insertTemplatePage,
-    duplicatePage,
-    rotatePage,
     movePageOrder,
-    deletePage,
     deletePages,
     showToast,
   } = useAppStore();
@@ -80,18 +72,19 @@ export function PageDrawer({
     }
   };
   const [tab, setTab] = useState<'pages' | 'bookmarks' | 'outline' | 'search'>('pages');
-  const [selectedTemplate, setSelectedTemplate] = useState<PaperTemplate>('lined');
+  const [footerPanel, setFooterPanel] = useState<'dates' | 'add' | null>(null);
+  const toggleFooterPanel = (panel: 'dates' | 'add') => setFooterPanel((v) => (v === panel ? null : panel));
   const [seqStartDate, setSeqStartDate] = useState<string>(getTodayDateKey());
   const [detecting, setDetecting] = useState(false);
 
-  // Choosing several pages (preview grid); belongs to one notebook
+  // Choosing several pages; belongs to one notebook
   const [selection, setSelection] = useState<{ notebookId: string; ids: ReadonlySet<string> } | null>(null);
   const [transferMode, setTransferMode] = useState<'move' | 'copy' | null>(null);
   if (selection && selection.notebookId !== notebook.id) {
     setSelection(null);
     setTransferMode(null);
   }
-  const selecting = Boolean(selection) && tab === 'pages' && pageView === 'grid';
+  const selecting = Boolean(selection) && tab === 'pages';
   // In page order; without pages that are gone by now
   const selectedIds = notebook.pages.map((p) => p.pageId).filter((id) => selection?.ids.has(id));
   const allSelected = selectedIds.length === notebook.pages.length;
@@ -101,9 +94,22 @@ export function PageDrawer({
     setTransferMode(null);
   };
 
-  const bookmarkedPages = notebook.pages
-    .map((p, idx) => ({ page: p, idx }))
-    .filter((item) => item.page.bookmarked);
+  const toggleSelected = (id: string) =>
+    select(selectedIds.includes(id) ? selectedIds.filter((s) => s !== id) : [...selectedIds, id]);
+
+  const bookmarkedPages = notebook.pages.filter((p) => p.bookmarked);
+
+  // Start at the page on screen, not at the first one
+  const bodyRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const body = bodyRef.current;
+    const pageId = useAppStore.getState().currentPageId;
+    const item = [...(body?.querySelectorAll<HTMLElement>('[data-page-id]') ?? [])].find(
+      (el) => el.dataset.pageId === pageId,
+    );
+    if (!body || !item) return;
+    body.scrollTop += item.getBoundingClientRect().top - body.getBoundingClientRect().top - 4;
+  }, [tab, pageView]);
 
   const currentIdx = Math.max(
     0,
@@ -117,7 +123,7 @@ export function PageDrawer({
       const detected = await autoDetectPdfDates(docFor, notebook.pages);
       const count = Object.keys(detected).length;
       if (count === 0) {
-        showToast('PDF 텍스트에서 날짜를 찾지 못했습니다. 아래 연속 매핑을 이용해 보세요.');
+        showToast('PDF 텍스트에서 날짜를 찾지 못했습니다. 아래 하루씩 연결을 이용해 보세요.');
       } else {
         await mergeDateMap(notebook.id, detected);
         showToast(`${count}개의 날짜 페이지를 자동으로 연결했습니다.`);
@@ -139,266 +145,113 @@ export function PageDrawer({
   return (
     <>
     <aside
-      className={`page-drawer ${tab === 'pages' && pageView === 'grid' ? 'is-grid' : ''}`}
+      className={`page-drawer is-pages ${tab === 'pages' && pageView === 'grid' ? 'is-grid' : ''}`}
       aria-label="페이지 관리 서랍"
     >
-      <div className="page-drawer-header">
-        <strong style={{ fontSize: 14 }}>페이지 · 목차 · 날짜</strong>
+      <div className="page-drawer-tabs">
+        {(
+          [
+            ['pages', '페이지'],
+            ['bookmarks', '북마크'],
+            ['outline', '목차'],
+            ['search', '검색'],
+          ] as const
+        ).map(([value, label]) => (
+          <button
+            key={value}
+            type="button"
+            id={`tab-page-${value}`}
+            className={`page-drawer-tab ${tab === value ? 'is-active' : ''}`}
+            aria-pressed={tab === value}
+            onClick={() => setTab(value)}
+          >
+            {label}
+          </button>
+        ))}
         <button
           type="button"
-          className="icon-btn"
-          style={{ width: 28, height: 28 }}
+          className="icon-btn bar-btn"
           onClick={() => setPageDrawerOpen(false)}
           aria-label="페이지 서랍 닫기"
         >
-          <X size={16} />
+          <X size={20} />
         </button>
       </div>
 
-      <div className="page-drawer-tabs">
-        <button
-          type="button"
-          className={`page-drawer-tab ${tab === 'pages' ? 'is-active' : ''}`}
-          onClick={() => setTab('pages')}
-        >
-          페이지 ({notebook.pages.length})
-        </button>
-        <button
-          type="button"
-          className={`page-drawer-tab ${tab === 'bookmarks' ? 'is-active' : ''}`}
-          onClick={() => setTab('bookmarks')}
-        >
-          북마크 ({bookmarkedPages.length})
-        </button>
-        <button
-          type="button"
-          className={`page-drawer-tab ${tab === 'outline' ? 'is-active' : ''}`}
-          onClick={() => setTab('outline')}
-        >
-          목차 ({outline.length})
-        </button>
-        <button
-          type="button"
-          id="tab-page-search"
-          className={`page-drawer-tab ${tab === 'search' ? 'is-active' : ''}`}
-          onClick={() => setTab('search')}
-        >
-          검색
-        </button>
-      </div>
-
-      <div className="page-drawer-body">
-        {tab === 'pages' && (
-          <>
-            <div className="drawer-view-toggle" role="group" aria-label="페이지 보기 방식">
+      {tab === 'pages' && (
+        <div className="page-drawer-tools">
+          <span className="page-drawer-count">전체 {notebook.pages.length}쪽</span>
+          <button
+            type="button"
+            id="btn-select-pages"
+            className={`page-drawer-select ${selecting ? 'is-active' : ''}`}
+            aria-pressed={selecting}
+            onClick={() => (selecting ? endSelection() : select([]))}
+          >
+            선택
+          </button>
+          <div className="drawer-view-toggle" role="group" aria-label="페이지 보기 방식">
+            {(
+              [
+                ['list', '목록으로 보기', List],
+                ['grid', '미리보기로 보기', LayoutGrid],
+              ] as const
+            ).map(([value, label, Icon]) => (
               <button
+                key={value}
                 type="button"
-                id="btn-page-view-list"
-                className={pageView === 'list' ? 'is-active' : ''}
-                aria-pressed={pageView === 'list'}
-                onClick={() => setPageView('list')}
+                id={`btn-page-view-${value}`}
+                className={pageView === value ? 'is-active' : ''}
+                aria-pressed={pageView === value}
+                aria-label={label}
+                title={label}
+                onClick={() => setPageView(value)}
               >
-                <List size={13} /> 목록
+                <Icon size={18} />
               </button>
-              <button
-                type="button"
-                id="btn-page-view-grid"
-                className={pageView === 'grid' ? 'is-active' : ''}
-                aria-pressed={pageView === 'grid'}
-                onClick={() => setPageView('grid')}
-              >
-                <LayoutGrid size={13} /> 미리보기
-              </button>
-              {pageView === 'grid' && (
-                <button
-                  type="button"
-                  id="btn-select-pages"
-                  className={selecting ? 'is-active' : ''}
-                  aria-pressed={selecting}
-                  onClick={() => (selecting ? endSelection() : select([]))}
-                >
-                  <ListChecks size={13} /> 선택
-                </button>
-              )}
-            </div>
-            {/* External PDF Diary Date Mapping Box */}
-            <div className="drawer-date-box">
-              <div style={{ fontSize: 12, fontWeight: 650, color: 'var(--text-secondary)' }}>
-                다이어리 날짜 연결 ({Object.keys(notebook.dateMap).length}일 매핑됨)
-              </div>
-              {notebook.hasSourcePdf && (
-                <button
-                  type="button"
-                  id="btn-auto-detect-dates"
-                  className="btn"
-                  style={{ height: 32, fontSize: 12 }}
-                  disabled={detecting || !notebook.pages.some((p) => docFor(p))}
-                  onClick={() => void handleAutoDetectDates()}
-                >
-                  <CalendarSearch size={14} />
-                  {detecting ? '날짜 탐색 중...' : 'PDF 텍스트 날짜 자동 탐색'}
-                </button>
-              )}
-              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                <input
-                  type="date"
-                  className="text-input"
-                  style={{ height: 30, fontSize: 11.5, padding: '0 6px', flex: 1 }}
-                  value={seqStartDate}
-                  onChange={(e) => setSeqStartDate(e.target.value)}
-                  aria-label="연속 날짜 시작일"
-                />
-                <button
-                  type="button"
-                  id="btn-seq-map-dates"
-                  className="btn"
-                  style={{ height: 30, fontSize: 11.5, padding: '0 8px' }}
-                  onClick={() => void handleSequentialMap()}
-                  title="현재 페이지부터 하루씩 연속 날짜 지정"
-                >
-                  연속 매핑
-                </button>
-              </div>
-            </div>
+            ))}
+          </div>
+        </div>
+      )}
 
-            {pageView === 'grid' && (
-              <PageThumbnailGrid
-                notebook={notebook}
-                docFor={docFor}
-                pagesData={pagesData}
-                currentPageId={currentPageId}
-                onJumpToPageId={onJumpToPageId}
-                onMovePage={(from, to) => void movePageOrder(from, to)}
-                selected={selecting ? selection?.ids : null}
-                onToggleSelect={(id) =>
-                  select(selectedIds.includes(id) ? selectedIds.filter((s) => s !== id) : [...selectedIds, id])
-                }
-              />
-            )}
-
-            {pageView === 'list' && notebook.pages.map((pg, idx) => {
-              const isCurrent = pg.pageId === currentPageId;
-              return (
-                <div
-                  key={pg.pageId}
-                  className={`drawer-page-item ${isCurrent ? 'is-current' : ''}`}
-                >
-                  <div className="drawer-page-top">
-                    <button
-                      type="button"
-                      className="drawer-page-jump"
-                      onClick={() => onJumpToPageId(pg.pageId)}
-                    >
-                      {getPageSummaryLabel(pg, idx)}
-                    </button>
-                    <button
-                      type="button"
-                      className={`icon-btn ${pg.bookmarked ? 'is-active' : ''}`}
-                      style={{ width: 26, height: 26 }}
-                      onClick={() => void togglePageBookmark(pg.pageId)}
-                      title="북마크"
-                      aria-label="북마크 토글"
-                    >
-                      <Bookmark
-                        size={13}
-                        fill={pg.bookmarked ? 'currentColor' : 'none'}
-                      />
-                    </button>
-                  </div>
-
-                  <div className="drawer-page-controls">
-                    <div style={{ display: 'flex', gap: 2 }}>
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        style={{ width: 26, height: 26 }}
-                        disabled={idx === 0}
-                        onClick={() => void movePageOrder(idx, idx - 1)}
-                        title="위로 이동"
-                        aria-label="위로 이동"
-                      >
-                        <ArrowUp size={13} />
-                      </button>
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        style={{ width: 26, height: 26 }}
-                        disabled={idx === notebook.pages.length - 1}
-                        onClick={() => void movePageOrder(idx, idx + 1)}
-                        title="아래로 이동"
-                        aria-label="아래로 이동"
-                      >
-                        <ArrowDown size={13} />
-                      </button>
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        style={{ width: 26, height: 26 }}
-                        onClick={() => void rotatePage(pg.pageId)}
-                        title="90° 회전"
-                        aria-label="90도 회전"
-                      >
-                        <RotateCw size={13} />
-                      </button>
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        style={{ width: 26, height: 26 }}
-                        onClick={() => void duplicatePage(pg.pageId)}
-                        title="페이지 복제"
-                        aria-label="페이지 복제"
-                      >
-                        <Copy size={13} />
-                      </button>
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        style={{ width: 26, height: 26 }}
-                        onClick={() => void mapPageToTodayDate(pg.pageId)}
-                        title="이 페이지를 오늘 다이어리 날짜로 연결"
-                        aria-label="오늘 날짜로 연결"
-                      >
-                        <CalendarPlus size={13} />
-                      </button>
-                    </div>
-
-                    <button
-                      type="button"
-                      className="icon-btn"
-                      style={{ width: 26, height: 26, color: 'var(--danger)' }}
-                      disabled={notebook.pages.length <= 1}
-                      onClick={() => void deletePage(pg.pageId)}
-                      title="페이지 삭제"
-                      aria-label="페이지 삭제"
-                    >
-                      <Trash2 size={13} />
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </>
-        )}
+      <div className="page-drawer-body" ref={bodyRef}>
+        {tab === 'pages' &&
+          (pageView === 'grid' ? (
+            <PageThumbnailGrid
+              notebook={notebook}
+              docFor={docFor}
+              pagesData={pagesData}
+              currentPageId={currentPageId}
+              onJumpToPageId={onJumpToPageId}
+              onMovePage={(from, to) => void movePageOrder(from, to)}
+              selected={selecting ? selection?.ids : null}
+              onToggleSelect={toggleSelected}
+            />
+          ) : (
+            <PageList
+              notebook={notebook}
+              pages={notebook.pages}
+              docFor={docFor}
+              onJumpToPageId={onJumpToPageId}
+              canReorder
+              selected={selecting ? selection?.ids : null}
+              onToggleSelect={toggleSelected}
+            />
+          ))}
 
         {tab === 'bookmarks' &&
           (bookmarkedPages.length === 0 ? (
-            <div style={{ fontSize: 13, color: 'var(--text-muted)', padding: '16px 6px' }}>
-              북마크된 페이지가 없습니다. 하단 바 또는 페이지 목록에서 북마크 아이콘을 눌러 추가해 보세요.
-            </div>
+            <p className="page-drawer-empty">
+              북마크한 페이지가 없습니다. 화면 아래 이동 바나 페이지 목록에서 북마크를 눌러 추가해 보세요.
+            </p>
           ) : (
-            bookmarkedPages.map(({ page, idx }) => (
-              <button
-                key={page.pageId}
-                type="button"
-                className={`drawer-page-item ${
-                  page.pageId === currentPageId ? 'is-current' : ''
-                }`}
-                style={{ textAlign: 'left', fontWeight: 600, fontSize: 13 }}
-                onClick={() => onJumpToPageId(page.pageId)}
-              >
-                {getPageSummaryLabel(page, idx)}
-              </button>
-            ))
+            <PageList
+              notebook={notebook}
+              pages={bookmarkedPages}
+              docFor={docFor}
+              onJumpToPageId={onJumpToPageId}
+              canReorder={false}
+            />
           ))}
 
         {tab === 'search' && (
@@ -411,9 +264,9 @@ export function PageDrawer({
 
         {tab === 'outline' &&
           (outline.length === 0 ? (
-            <div style={{ fontSize: 13, color: 'var(--text-muted)', padding: '16px 6px' }}>
-              이 PDF에는 내장 목차(Outline)가 없습니다. PDF 내부 하이퍼링크 탭이나 페이지 목록을 이용해 이동해 주세요.
-            </div>
+            <p className="page-drawer-empty">
+              이 노트에는 목차가 없습니다. 페이지 목록이나 페이지 안의 링크로 이동해 주세요.
+            </p>
           ) : (
             outline.map((item) => (
               <button
@@ -424,7 +277,7 @@ export function PageDrawer({
                 onClick={() => onJumpToPdfPageNumber(item.targetPdfPageNumber)}
               >
                 {item.title}
-                <span style={{ color: 'var(--text-muted)', marginLeft: 6, fontSize: 11.5 }}>
+                <span style={{ color: 'var(--text-muted)', marginLeft: 6, fontSize: 12.5 }}>
                   p.{item.targetPdfPageNumber}
                 </span>
               </button>
@@ -483,29 +336,85 @@ export function PageDrawer({
           </div>
         </div>
       )}
-      <div className="page-drawer-footer" hidden={selecting}>
-        <select
-          className="select-input"
-          style={{ height: 34, fontSize: 12.5 }}
-          value={selectedTemplate}
-          onChange={(e) => setSelectedTemplate(e.target.value as PaperTemplate)}
-          aria-label="추가할 속지 종류"
-        >
-          {TEMPLATES.map((tpl) => (
-            <option key={tpl} value={tpl}>
-              {TEMPLATE_LABELS[tpl]}
-            </option>
-          ))}
-        </select>
-        <button
-          type="button"
-          id="btn-add-template-page"
-          className="btn btn-primary"
-          onClick={() => void insertTemplatePage(selectedTemplate)}
-        >
-          <FilePlus2 size={15} /> + 속지 페이지 추가
-        </button>
-      </div>
+      {tab === 'pages' && !selecting && (
+        <div className="page-drawer-footer">
+          {footerPanel === 'dates' && (
+            <div className="drawer-date-tools">
+              {notebook.hasSourcePdf && (
+                <button
+                  type="button"
+                  id="btn-auto-detect-dates"
+                  className="btn"
+                  disabled={detecting || !notebook.pages.some((p) => docFor(p))}
+                  onClick={() => void handleAutoDetectDates()}
+                >
+                  <CalendarSearch size={16} />
+                  {detecting ? '날짜 찾는 중...' : 'PDF 글자에서 날짜 자동으로 찾기'}
+                </button>
+              )}
+              <div className="drawer-date-help">
+                지금 쪽({currentIdx + 1}쪽)부터 하루에 한 쪽씩 붙입니다. 첫날을 고르세요.
+              </div>
+              <div className="drawer-date-row">
+                <input
+                  type="date"
+                  className="text-input"
+                  value={seqStartDate}
+                  onChange={(e) => setSeqStartDate(e.target.value)}
+                  aria-label="연속 날짜 시작일"
+                />
+                <button
+                  type="button"
+                  id="btn-seq-map-dates"
+                  className="btn"
+                  onClick={() => void handleSequentialMap()}
+                >
+                  하루씩 연결
+                </button>
+              </div>
+            </div>
+          )}
+          <button
+            type="button"
+            id="btn-date-link"
+            className="drawer-date-link"
+            aria-expanded={footerPanel === 'dates'}
+            onClick={() => toggleFooterPanel('dates')}
+          >
+            <Calendar size={18} />
+            <span>날짜 연결</span>
+            <span className="drawer-date-count">{Object.keys(notebook.dateMap).length}일 연결됨</span>
+            {footerPanel === 'dates' ? <ChevronDown size={16} /> : <ChevronUp size={16} />}
+          </button>
+          {footerPanel === 'add' && (
+            <div className="add-page-choices" role="group" aria-label="추가할 속지">
+              {TEMPLATES.map((tpl) => (
+                <button
+                  key={tpl}
+                  type="button"
+                  id={`add-page-${tpl}`}
+                  className="template-choice-btn"
+                  onClick={() => {
+                    setFooterPanel(null);
+                    void insertTemplatePage(tpl);
+                  }}
+                >
+                  {TEMPLATE_LABELS[tpl].replace(/ \(.*\)$/, '')}
+                </button>
+              ))}
+            </div>
+          )}
+          <button
+            type="button"
+            id="btn-add-template-page"
+            className="btn btn-primary"
+            aria-expanded={footerPanel === 'add'}
+            onClick={() => toggleFooterPanel('add')}
+          >
+            <Plus size={18} /> 페이지 추가
+          </button>
+        </div>
+      )}
     </aside>
     {selecting && transferMode && (
       <PageTransferModal

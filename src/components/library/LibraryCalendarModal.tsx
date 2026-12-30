@@ -33,7 +33,7 @@ function AccountCalendarModal({ notebooks, onClose }: LibraryCalendarModalProps)
   const googleConnected = useAppStore((s) => s.googleConnected);
   const googleSessionExpired = useAppStore((s) => s.googleSessionExpired);
   const openNotebook = useAppStore((s) => s.openNotebook);
-  const setSettingsOpen = useAppStore((s) => s.setSettingsOpen);
+  const openSettingsTab = useAppStore((s) => s.openSettingsTab);
   const connectGoogleAccount = useAppStore((s) => s.connectGoogleAccount);
 
   const todayKey = getTodayDateKey();
@@ -168,7 +168,7 @@ function AccountCalendarModal({ notebooks, onClose }: LibraryCalendarModalProps)
                   className="btn btn-primary"
                   onClick={() => {
                     onClose();
-                    setSettingsOpen(true);
+                    openSettingsTab('sync');
                   }}
                 >
                   Google 계정 연결하기

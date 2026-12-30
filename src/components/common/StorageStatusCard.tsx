@@ -161,13 +161,13 @@ export function StorageStatusCard() {
             type="button"
             id="btn-refresh-storage"
             className="icon-btn"
-            style={{ width: 26, height: 26 }}
+            style={{ width: 40, height: 40 }}
             disabled={loadingBreakdown || optimizing || pruning}
             onClick={() => void refreshDiagnostics()}
             title="저장소 용량 다시 계산"
             aria-label="저장소 용량 다시 계산"
           >
-            <RefreshCw size={13} className={loadingBreakdown ? 'sync-spin' : ''} />
+            <RefreshCw size={16} className={loadingBreakdown ? 'sync-spin' : ''} />
           </button>
         )}
       </div>
@@ -191,7 +191,7 @@ export function StorageStatusCard() {
           </div>
           <div
             style={{
-              fontSize: 11.5,
+              fontSize: 13,
               color: 'var(--text-muted)',
               fontWeight: 400,
               lineHeight: 1.45,
@@ -204,7 +204,7 @@ export function StorageStatusCard() {
               : '꺼져 있으면 브라우저가 공간 부족·장기 미사용 시 노트를 지울 수 있습니다. 홈 화면 설치와 Drive 동기화를 함께 권장합니다.'}
           </div>
           {message && (
-            <div style={{ fontSize: 11.5, marginTop: 4, color: 'var(--text-secondary)' }}>
+            <div style={{ fontSize: 13, marginTop: 4, color: 'var(--text-secondary)' }}>
               {message}
             </div>
           )}
@@ -352,7 +352,7 @@ export function StorageStatusCard() {
                   type="button"
                   id={`btn-batch-quality-${presetKey}`}
                   className={`segmented-btn ${targetPreset === presetKey ? 'is-active' : ''}`}
-                  style={{ flex: 1, whiteSpace: 'nowrap', fontSize: 11.5 }}
+                  style={{ flex: 1, whiteSpace: 'nowrap' }}
                   disabled={optimizing}
                   onClick={() => setPresetOverride({ base: defaultPreset, value: presetKey })}
                 >

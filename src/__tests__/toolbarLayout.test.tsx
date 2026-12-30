@@ -105,7 +105,7 @@ describe('customisable editor toolbar', () => {
       readOnlyMode: false,
       clipboard: null,
       settingsOpen: false,
-      settingsTab: 'general',
+      settingsTab: null,
       stickerDrawerOpen: false,
     });
   });
@@ -210,8 +210,8 @@ describe('customisable editor toolbar', () => {
     expect(useAppStore.getState().settings.toolbarLayout).toEqual(DEFAULT_TOOLBAR_LAYOUT);
     expect($('#btn-tool-text')).toBeNull();
 
-    // General tab still holds the existing settings
-    act(() => (settingsHost.querySelector('#tab-settings-general') as HTMLButtonElement).click());
+    // The screen section holds the existing settings
+    act(() => (settingsHost.querySelector('#tab-settings-display') as HTMLButtonElement).click());
     expect(settingsHost.textContent).toContain('화면 테마');
     act(() => settingsRoot.unmount());
     settingsHost.remove();
