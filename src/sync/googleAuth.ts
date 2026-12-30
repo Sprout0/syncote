@@ -1,5 +1,11 @@
 import type { GoogleUserProfile } from '../types/schema.ts';
 import { channelStorageKey } from '../utils/appChannel.ts';
+import { fetchWithTimeout } from './fetchWithTimeout.ts';
+
+/** Google could not be asked at all; says nothing about whether the sign-in is still good */
+export class GoogleUnreachableError extends Error {}
+
+const SILENT_TOKEN_TIMEOUT_MS = 45_000;
 
 export const GOOGLE_OAUTH_SCOPES = [
   'https://www.googleapis.com/auth/drive.file',
@@ -131,7 +137,7 @@ export async function ensureGsiLoaded(timeoutMs = 10_000): Promise<void> {
     );
     const timer = setTimeout(() => {
       gsiLoadPromise = null;
-      reject(new Error('Google 로그인 스크립트 로드가 시간 초과되었습니다.'));
+      reject(new GoogleUnreachableError('Google 로그인 스크립트 로드가 시간 초과되었습니다.'));
     }, timeoutMs);
 
     const onReady = () => {
@@ -147,7 +153,7 @@ export async function ensureGsiLoaded(timeoutMs = 10_000): Promise<void> {
     const onErr = () => {
       clearTimeout(timer);
       gsiLoadPromise = null;
-      reject(new Error('오프라인 상태이거나 Google 로그인 스크립트를 불러올 수 없습니다.'));
+      reject(new GoogleUnreachableError('오프라인 상태이거나 Google 로그인 스크립트를 불러올 수 없습니다.'));
     };
 
     if (existing) {
@@ -186,6 +192,14 @@ export async function requestGoogleAccessToken(
 
   return new Promise((resolve, reject) => {
     let settled = false;
+    // Without a window to sign in, nobody can end the wait
+    if (!opts?.prompt) {
+      setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        reject(new GoogleUnreachableError('Google이 응답하지 않습니다.'));
+      }, SILENT_TOKEN_TIMEOUT_MS);
+    }
     const client = oauth2.initTokenClient({
       client_id: trimmedId,
       scope: GOOGLE_OAUTH_SCOPES,
@@ -227,7 +241,7 @@ export async function requestGoogleAccessToken(
 }
 
 export async function fetchGoogleUserProfile(accessToken: string): Promise<GoogleUserProfile> {
-  const res = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+  const res = await fetchWithTimeout('https://www.googleapis.com/oauth2/v3/userinfo', {
     headers: {
       Authorization: `Bearer ${accessToken}`,
     },
@@ -263,7 +277,7 @@ export async function revokeGoogleToken(accessToken: string): Promise<void> {
       return;
     }
   }
-  await fetch('https://oauth2.googleapis.com/revoke', {
+  await fetchWithTimeout('https://oauth2.googleapis.com/revoke', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/x-www-form-urlencoded',

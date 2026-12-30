@@ -1,3 +1,5 @@
+import { fetchWithTimeout } from './fetchWithTimeout.ts';
+
 const DRIVE_FILES_API = 'https://www.googleapis.com/drive/v3/files';
 const DRIVE_UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3/files';
 const FOLDER_MIME = 'application/vnd.google-apps.folder';
@@ -68,7 +70,7 @@ export async function findDriveItem(
     spaces: 'drive',
   });
 
-  const res = await fetch(`${DRIVE_FILES_API}?${qs.toString()}`, {
+  const res = await fetchWithTimeout(`${DRIVE_FILES_API}?${qs.toString()}`, {
     headers: {
       Authorization: `Bearer ${accessToken}`,
     },
@@ -85,7 +87,7 @@ export async function verifyDriveItemExists(
   accessToken: string,
   fileId: string,
 ): Promise<boolean> {
-  const res = await fetch(
+  const res = await fetchWithTimeout(
     `${DRIVE_FILES_API}/${encodeURIComponent(fileId)}?fields=id,trashed`,
     {
       headers: {
@@ -121,7 +123,7 @@ export async function ensureDriveFolder(
     body.parents = [parentId];
   }
 
-  const res = await fetch(`${DRIVE_FILES_API}?fields=id`, {
+  const res = await fetchWithTimeout(`${DRIVE_FILES_API}?fields=id`, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${accessToken}`,
@@ -142,7 +144,7 @@ export async function uploadDriveJsonFile(
 ): Promise<string> {
   const payload = JSON.stringify(params.data);
   if (params.fileId) {
-    const res = await fetch(
+    const res = await fetchWithTimeout(
       `${DRIVE_UPLOAD_API}/${encodeURIComponent(params.fileId)}?uploadType=media&fields=id`,
       {
         method: 'PATCH',
@@ -178,7 +180,7 @@ export async function uploadDriveJsonFile(
     `--${boundary}--`,
   ].join('\r\n');
 
-  const res = await fetch(`${DRIVE_UPLOAD_API}?uploadType=multipart&fields=id`, {
+  const res = await fetchWithTimeout(`${DRIVE_UPLOAD_API}?uploadType=multipart&fields=id`, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${accessToken}`,
@@ -204,7 +206,7 @@ export async function uploadDriveBinaryFile(
   },
 ): Promise<string> {
   if (params.fileId) {
-    const res = await fetch(
+    const res = await fetchWithTimeout(
       `${DRIVE_UPLOAD_API}/${encodeURIComponent(params.fileId)}?uploadType=media&fields=id`,
       {
         method: 'PATCH',
@@ -239,7 +241,7 @@ export async function uploadDriveBinaryFile(
     type: `multipart/related; boundary=${boundary}`,
   });
 
-  const res = await fetch(`${DRIVE_UPLOAD_API}?uploadType=multipart&fields=id`, {
+  const res = await fetchWithTimeout(`${DRIVE_UPLOAD_API}?uploadType=multipart&fields=id`, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${accessToken}`,
@@ -258,7 +260,7 @@ export async function downloadDriveJsonFile<T>(
   accessToken: string,
   fileId: string,
 ): Promise<T> {
-  const res = await fetch(
+  const res = await fetchWithTimeout(
     `${DRIVE_FILES_API}/${encodeURIComponent(fileId)}?alt=media`,
     {
       headers: {
@@ -276,7 +278,7 @@ export async function downloadDriveBlobFile(
   accessToken: string,
   fileId: string,
 ): Promise<Blob> {
-  const res = await fetch(
+  const res = await fetchWithTimeout(
     `${DRIVE_FILES_API}/${encodeURIComponent(fileId)}?alt=media`,
     {
       headers: {
@@ -291,7 +293,7 @@ export async function downloadDriveBlobFile(
 }
 
 export async function trashDriveFile(accessToken: string, fileId: string): Promise<void> {
-  const res = await fetch(`${DRIVE_FILES_API}/${encodeURIComponent(fileId)}`, {
+  const res = await fetchWithTimeout(`${DRIVE_FILES_API}/${encodeURIComponent(fileId)}`, {
     method: 'PATCH',
     headers: {
       Authorization: `Bearer ${accessToken}`,

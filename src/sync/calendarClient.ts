@@ -2,6 +2,7 @@ import type { CalendarEventItem, TextChecklistItem } from '../types/schema.ts';
 import { createId } from '../utils/pageOps.ts';
 import { channelStorageKey } from '../utils/appChannel.ts';
 import { getMonthGridRange } from '../utils/calendarGrid.ts';
+import { fetchWithTimeout } from './fetchWithTimeout.ts';
 
 const CALENDAR_API_BASE = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';
 const CALENDAR_CACHE_KEY = channelStorageKey('syncote_cal_cache_v1');
@@ -137,7 +138,7 @@ export async function listCalendarEventsForRange(
       maxResults: '250',
     });
     if (pageToken) qs.set('pageToken', pageToken);
-    const res = await fetch(`${CALENDAR_API_BASE}?${qs.toString()}`, {
+    const res = await fetchWithTimeout(`${CALENDAR_API_BASE}?${qs.toString()}`, {
       headers: { Authorization: `Bearer ${accessToken}` },
     });
     if (!res.ok) {
@@ -315,7 +316,7 @@ export async function listCalendarEventsForDate(
     maxResults: '50',
   });
 
-  const res = await fetch(`${CALENDAR_API_BASE}?${qs.toString()}`, {
+  const res = await fetchWithTimeout(`${CALENDAR_API_BASE}?${qs.toString()}`, {
     headers: {
       Authorization: `Bearer ${accessToken}`,
     },
@@ -380,7 +381,7 @@ export async function createCalendarEvent(
     };
   }
 
-  const res = await fetch(CALENDAR_API_BASE, {
+  const res = await fetchWithTimeout(CALENDAR_API_BASE, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${accessToken}`,
@@ -408,7 +409,7 @@ export async function deleteCalendarEvent(
   accessToken: string,
   eventId: string,
 ): Promise<void> {
-  const res = await fetch(
+  const res = await fetchWithTimeout(
     `${CALENDAR_API_BASE}/${encodeURIComponent(eventId)}`,
     {
       method: 'DELETE',

@@ -783,6 +783,11 @@
     padding-bottom: 96px;
   }
 
+  /* Above the floating button */
+  .update-banner {
+    bottom: calc(92px + env(safe-area-inset-bottom, 0px));
+  }
+
   .library-create {
     position: fixed;
     right: 16px;

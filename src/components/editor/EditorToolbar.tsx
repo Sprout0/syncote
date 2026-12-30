@@ -414,9 +414,11 @@ export function EditorToolbar({
       ? 'Google 인증 만료 — 클릭하여 재연결'
       : syncStatus === 'syncing'
         ? 'Google Drive 동기화 중...'
-        : pendingSyncCount > 0
-          ? `Google Drive 동기화 (대기 ${pendingSyncCount}건)`
-          : 'Google Drive 지금 동기화';
+        : syncStatus === 'error'
+          ? 'Google Drive 동기화 실패 — 클릭하여 다시 시도'
+          : pendingSyncCount > 0
+            ? `Google Drive 동기화 (대기 ${pendingSyncCount}건)`
+            : 'Google Drive 지금 동기화';
 
   /** Single-action items, rendered as a bar icon or as a menu row */
   const simpleItem = (id: ToolbarItemId): SimpleToolbarItem | null => {
