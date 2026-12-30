@@ -3,6 +3,8 @@
 **Local-First Cross-Platform PDF Handwriting & Digital Diary PWA**  
 아이패드(Apple Pencil), 갤럭시탭/안드로이드(S Pen), PC를 모두 아우르는 로컬 우선 PDF 필기 및 디지털 다이어리 웹앱입니다.
 
+**바로 써보기**: https://sprout0.github.io/syncote/
+
 ---
 
 ## 주요 기능 (Milestone 1)
