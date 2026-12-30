@@ -545,7 +545,8 @@ describe('열려 있는 노트에서', () => {
     await S().transferSelectedPages({ targetId: 'to', pageIds: ['b'], position: { at: 'start' }, mode: 'move' });
     const [first] = await ids('to');
     await expect.poll(async () => (await stored('to')).thumbnailDataUrl).toBe(`${first}:2`);
-    expect(S().notebooks.find((n) => n.id === 'to')!.thumbnailDataUrl).toBe(`${first}:2`);
+    // The screen follows the database a moment later
+    await expect.poll(() => S().notebooks.find((n) => n.id === 'to')!.thumbnailDataUrl).toBe(`${first}:2`);
     S().toastAction!.run();
     await expect.poll(async () => (await stored('to')).thumbnailDataUrl).toBe('x:0');
   });
