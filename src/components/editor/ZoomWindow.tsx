@@ -839,12 +839,13 @@ export function ZoomWindow({ pageRef, pdfDoc, strokes }: ZoomWindowProps) {
     <section className="zoom-window-dock" aria-label="확대 필기창">
       <div className="zoom-window-header">
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <strong style={{ fontSize: 12.5 }}>확대 필기창</strong>
+          <strong className="zoom-window-word" style={{ fontSize: 12.5 }}>
+            확대 필기창
+          </strong>
           <button
             type="button"
             id="btn-zoom-win-left"
             className="icon-btn"
-            style={{ width: 26, height: 26 }}
             onClick={() => shiftBox(-0.35, 0)}
             title="왼쪽으로 이동"
           >
@@ -854,7 +855,6 @@ export function ZoomWindow({ pageRef, pdfDoc, strokes }: ZoomWindowProps) {
             type="button"
             id="btn-zoom-win-right"
             className="icon-btn"
-            style={{ width: 26, height: 26 }}
             onClick={() => shiftBox(0.35, 0)}
             title="오른쪽으로 이동"
           >
@@ -864,16 +864,16 @@ export function ZoomWindow({ pageRef, pdfDoc, strokes }: ZoomWindowProps) {
             type="button"
             id="btn-zoom-win-return"
             className="btn"
-            style={{ height: 26, padding: '0 8px', fontSize: 11.5 }}
+            style={{ height: 36, padding: '0 10px', fontSize: 12.5 }}
             onClick={carriageReturn}
             title="다음 줄 처음으로 이동"
           >
-            <CornerDownLeft size={13} /> 줄바꿈
+            <CornerDownLeft size={13} /> <span className="zoom-window-word">줄바꿈</span>
           </button>
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11.5 }}>
+          <label className="zoom-window-option">
             <input
               type="checkbox"
               checked={autoAdvance}
@@ -881,10 +881,11 @@ export function ZoomWindow({ pageRef, pdfDoc, strokes }: ZoomWindowProps) {
             />
             자동 넘김
           </label>
-          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11.5 }}>
-            배율
+          <label className="zoom-window-option">
+            <span className="zoom-window-word">배율</span>
             <input
               type="range"
+              aria-label="배율"
               min={1.6}
               max={3.5}
               step={0.2}
@@ -897,7 +898,6 @@ export function ZoomWindow({ pageRef, pdfDoc, strokes }: ZoomWindowProps) {
             type="button"
             id="btn-zoom-win-close"
             className="icon-btn"
-            style={{ width: 26, height: 26 }}
             onClick={() => setZoomWindowOpen(false)}
             aria-label="확대 필기창 닫기"
           >

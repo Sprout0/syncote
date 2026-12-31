@@ -1356,7 +1356,6 @@ export function EditorView({ notebook }: EditorViewProps) {
               type="button"
               id="btn-prev-page"
               className="icon-btn"
-              style={{ width: 28, height: 28 }}
               disabled={currentIndex <= 0}
               onClick={() => jumpToPageByIndex(currentIndex - pageStep)}
               title="이전 페이지"
@@ -1375,7 +1374,6 @@ export function EditorView({ notebook }: EditorViewProps) {
               type="button"
               id="btn-next-page"
               className="icon-btn"
-              style={{ width: 28, height: 28 }}
               disabled={currentIndex >= notebook.pages.length - 1}
               onClick={() => jumpToPageByIndex(currentIndex + pageStep)}
               title="다음 페이지"
@@ -1389,7 +1387,6 @@ export function EditorView({ notebook }: EditorViewProps) {
                 type="button"
                 id="btn-hud-bookmark"
                 className={`icon-btn ${currentPage.bookmarked ? 'is-active' : ''}`}
-                style={{ width: 28, height: 28 }}
                 onClick={() => void togglePageBookmark(currentPage.pageId)}
                 title="현재 페이지 북마크"
                 aria-label="북마크 토글"
@@ -1407,7 +1404,6 @@ export function EditorView({ notebook }: EditorViewProps) {
               type="button"
               id="btn-zoom-out"
               className="icon-btn"
-              style={{ width: 28, height: 28 }}
               onClick={() => zoomAroundViewportCenter(zoom - 0.15)}
               title="축소"
               aria-label="축소"
@@ -1428,7 +1424,6 @@ export function EditorView({ notebook }: EditorViewProps) {
               type="button"
               id="btn-zoom-in"
               className="icon-btn"
-              style={{ width: 28, height: 28 }}
               onClick={() => zoomAroundViewportCenter(zoom + 0.15)}
               title="확대"
               aria-label="확대"

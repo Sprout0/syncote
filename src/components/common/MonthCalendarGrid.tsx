@@ -54,7 +54,6 @@ export function MonthCalendarGrid({
         <button
           type="button"
           className="icon-btn"
-          style={{ width: 28, height: 28 }}
           onClick={() => onChangeMonth(monthKey, -1)}
           aria-label="이전 달"
           title="이전 달"
@@ -68,7 +67,6 @@ export function MonthCalendarGrid({
         <button
           type="button"
           className="icon-btn"
-          style={{ width: 28, height: 28 }}
           onClick={() => onChangeMonth(monthKey, 1)}
           aria-label="다음 달"
           title="다음 달"

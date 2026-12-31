@@ -56,7 +56,7 @@ button:disabled {
   align-items: center;
   justify-content: center;
   gap: 7px;
-  height: 36px;
+  height: 40px;
   padding: 0 14px;
   border-radius: var(--radius-sm);
   font-size: 13.5px;
@@ -108,12 +108,20 @@ button:disabled {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 34px;
-  height: 34px;
+  width: 36px;
+  height: 36px;
   border-radius: var(--radius-sm);
   color: var(--text-secondary);
   transition: background var(--transition-fast), color var(--transition-fast), transform var(--transition-fast);
   flex-shrink: 0;
+  position: relative;
+}
+
+/* Fingers need about 40px: the target is larger than the picture */
+.icon-btn::after {
+  content: '';
+  position: absolute;
+  inset: -2px;
 }
 
 .icon-btn:hover:not(:disabled) {
@@ -687,7 +695,7 @@ summary.settings-row {
 .text-input,
 .select-input {
   width: 100%;
-  height: 38px;
+  height: 40px;
   padding: 0 12px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-strong);
@@ -695,6 +703,16 @@ summary.settings-row {
   font-size: 14px;
   outline: none;
   transition: border-color var(--transition-fast);
+}
+
+.text-input::placeholder,
+.select-input::placeholder {
+  color: var(--text-muted);
+  opacity: 1;
+}
+
+input[type='range'] {
+  height: 32px;
 }
 
 .text-input:focus,
@@ -930,7 +948,7 @@ summary.settings-row {
   background: rgba(220, 38, 38, 0.1);
   border: 1px solid rgba(220, 38, 38, 0.25);
   color: #dc2626;
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.45;
 }
 
@@ -945,7 +963,7 @@ summary.settings-row {
   border-radius: 999px;
   background: #b45309;
   color: #fff;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 750;
   letter-spacing: 0.08em;
   pointer-events: auto;
@@ -992,9 +1010,9 @@ summary.settings-row {
 }
 
 .month-cal-today-btn {
-  height: 28px;
-  padding: 0 8px;
-  font-size: 11.5px;
+  height: 36px;
+  padding: 0 10px;
+  font-size: 12px;
 }
 
 .month-cal-grid {
@@ -1005,7 +1023,7 @@ summary.settings-row {
 
 .month-cal-weekday {
   text-align: center;
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 650;
   color: var(--text-muted);
   padding: 2px 0 4px;
@@ -1042,8 +1060,15 @@ summary.settings-row {
   background: var(--bg-hover);
 }
 
-.month-cal-cell.is-outside {
-  opacity: 0.38;
+/* Days of the next or last month: quiet, but still readable */
+.month-cal-cell.is-outside .month-cal-day {
+  color: var(--text-muted);
+  font-weight: 450;
+}
+
+.month-cal-cell.is-outside .month-cal-day-row > :not(.month-cal-day),
+.month-cal-cell.is-outside > :not(.month-cal-day-row) {
+  opacity: 0.5;
 }
 
 .month-cal-cell.is-selected {
@@ -1065,7 +1090,7 @@ summary.settings-row {
   align-items: center;
   justify-content: center;
   border-radius: var(--radius-full);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
 }
 
@@ -1145,7 +1170,7 @@ summary.settings-row {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  font-size: 10.5px;
+  font-size: 12px;
   line-height: 1.35;
   padding: 0 4px;
   border-radius: 4px;
@@ -1159,7 +1184,7 @@ summary.settings-row {
 }
 
 .month-cal-more {
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 650;
   color: var(--text-secondary);
   padding-left: 4px;
@@ -1172,7 +1197,7 @@ summary.settings-row {
 }
 
 .cal-view-toggle .segmented-btn {
-  height: 24px;
+  height: 32px;
   padding: 0 9px;
 }
 
@@ -1214,7 +1239,7 @@ summary.settings-row {
 .library-calendar-page-btn {
   justify-content: flex-start;
   height: auto;
-  min-height: 34px;
+  min-height: 40px;
   text-align: left;
 }
 
@@ -1227,7 +1252,7 @@ summary.settings-row {
 }
 
 .library-calendar-page-hint {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--accent);
   font-weight: 650;
 }
@@ -1281,7 +1306,7 @@ summary.settings-row {
   display: flex;
   align-items: flex-end;
   gap: 2px;
-  height: 34px;
+  height: 39px;
   padding: 0 6px;
   flex-shrink: 0;
   background: var(--desk-bg, var(--bg-app));
@@ -1301,10 +1326,10 @@ summary.settings-row {
 .notebook-tab {
   display: flex;
   align-items: center;
-  height: 29px;
+  height: 35px;
   max-width: 190px;
   min-width: 90px;
-  padding: 0 4px 0 2px;
+  padding: 0 0 0 2px;
   border-radius: 8px 8px 0 0;
   color: var(--text-secondary);
   flex-shrink: 0;
@@ -1343,9 +1368,9 @@ summary.settings-row {
 .notebook-tab-close {
   display: grid;
   place-items: center;
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
+  width: 32px;
+  height: 100%;
+  border-radius: 8px;
   color: var(--text-muted);
   flex-shrink: 0;
 }
@@ -1356,8 +1381,8 @@ summary.settings-row {
 .notebook-tab-add {
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
+  width: 36px;
+  height: 35px;
   margin-bottom: 1px;
   border-radius: 8px;
   color: var(--text-secondary);
@@ -1379,7 +1404,7 @@ summary.settings-row {
 .backup-last,
 .backup-help {
   margin: 0;
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.5;
   color: var(--text-muted);
 }
@@ -1646,7 +1671,7 @@ summary.settings-row {
   font-size: 14px;
 }
 .sample-diary-option small {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-muted);
   line-height: 1.35;
 }

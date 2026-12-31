@@ -708,7 +708,6 @@ export function EditorToolbar({
         type="button"
         id="btn-add-fav-pen"
         className="icon-btn"
-        style={{ width: 26, height: 26 }}
         onClick={() => addCurrentPenToFavorites()}
         title="현재 펜을 즐겨찾기에 추가"
         aria-label="즐겨찾기 펜 추가"
@@ -1063,7 +1062,6 @@ export function EditorToolbar({
             <button
               type="button"
               className="icon-btn"
-              style={{ width: 26, height: 26 }}
               onClick={() => setOpenPopover(null)}
               aria-label="설정 닫기"
             >
@@ -1171,8 +1169,8 @@ export function EditorToolbar({
                     }}
                     title="커스텀 색상 선택"
                     style={{
-                      width: 28,
-                      height: 28,
+                      width: 32,
+                      height: 32,
                       padding: 0,
                       border: 'none',
                       borderRadius: '50%',
@@ -1282,7 +1280,6 @@ export function EditorToolbar({
             <button
               type="button"
               className="icon-btn"
-              style={{ width: 26, height: 26 }}
               onClick={() => setOpenPopover(null)}
               aria-label="닫기"
             >
@@ -1335,7 +1332,7 @@ export function EditorToolbar({
               <button
                 type="button"
                 className="btn"
-                style={{ flex: 1, height: 32, fontSize: 12 }}
+                style={{ flex: 1 }}
                 onClick={() => {
                   setAllTapesRevealed(currentPageId, false);
                   setOpenPopover(null);
@@ -1346,7 +1343,7 @@ export function EditorToolbar({
               <button
                 type="button"
                 className="btn"
-                style={{ flex: 1, height: 32, fontSize: 12 }}
+                style={{ flex: 1 }}
                 onClick={() => {
                   setAllTapesRevealed(currentPageId, true);
                   setOpenPopover(null);
@@ -1371,7 +1368,6 @@ export function EditorToolbar({
             <button
               type="button"
               className="icon-btn"
-              style={{ width: 26, height: 26 }}
               onClick={() => setOpenPopover(null)}
               aria-label="닫기"
             >

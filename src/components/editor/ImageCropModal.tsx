@@ -293,8 +293,8 @@ export function ImageCropModal({
           </button>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-          <div className="segmented-control">
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+          <div className="segmented-control crop-modes">
             <button
               type="button"
               className={`segmented-btn ${cropMode === 'rect' ? 'is-active' : ''}`}
@@ -320,7 +320,7 @@ export function ImageCropModal({
             <button
               type="button"
               className="btn"
-              style={{ height: 30, fontSize: 12 }}
+              style={{ height: 38, fontSize: 13 }}
               onClick={() => setRotation((r) => (((r + 90) % 360) as 0 | 90 | 180 | 270))}
             >
               <RotateCw size={13} /> 90°
@@ -328,7 +328,7 @@ export function ImageCropModal({
             <button
               type="button"
               className="btn"
-              style={{ height: 30, fontSize: 12 }}
+              style={{ height: 38, fontSize: 13 }}
               onClick={() => {
                 setRectBox({ x: 0, y: 0, w: 1, h: 1 });
                 setFreePoly([]);
@@ -347,7 +347,7 @@ export function ImageCropModal({
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerUp}
           />
-          <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+          <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
             {cropMode === 'rect'
               ? '드래그하여 자를 영역을 지정하거나 "전체" 상태로 바로 삽입하세요.'
               : '올가미처럼 자유롭게 그려 이미지 일부만 오려낼 수 있습니다.'}
