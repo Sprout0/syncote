@@ -6,6 +6,7 @@ import {
   AlignRight,
   ArrowDown,
   ArrowUp,
+  Blend,
   CheckSquare,
   Copy,
   Crop,
@@ -466,7 +467,7 @@ export function ElementsOverlay({
         )}
         <span className="el-bar-sep" />
         <label className="el-opacity-control" title="투명도">
-          <span className="el-opacity-label">투명도</span>
+          <Blend size={14} aria-hidden />
           <input
             type="range"
             className="el-opacity-range"

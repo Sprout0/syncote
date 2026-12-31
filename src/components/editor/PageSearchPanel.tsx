@@ -122,7 +122,6 @@ export function PageSearchPanel({ notebook, docFor, onJumpToPageId }: PageSearch
           <button
             type="button"
             className="icon-btn"
-            style={{ width: 24, height: 24 }}
             onClick={() => {
               setQuery('');
               inputRef.current?.focus();

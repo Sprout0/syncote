@@ -155,7 +155,6 @@ export function StickerDrawer({ currentPageId }: StickerDrawerProps) {
         <button
           type="button"
           className="icon-btn"
-          style={{ width: 28, height: 28 }}
           onClick={() => setStickerDrawerOpen(false)}
           aria-label="스티커북 닫기"
         >

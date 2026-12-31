@@ -359,7 +359,6 @@ function AccountCalendarDrawer({
               type="button"
               id="btn-calendar-refresh"
               className="icon-btn"
-              style={{ width: 28, height: 28 }}
               disabled={loadingEvents}
               onClick={() => {
                 markMonthEventsStale();
@@ -376,7 +375,6 @@ function AccountCalendarDrawer({
             type="button"
             id="btn-calendar-close"
             className="icon-btn"
-            style={{ width: 28, height: 28 }}
             onClick={() => setCalendarDrawerOpen(false)}
             aria-label="캘린더 서랍 닫기"
           >
@@ -421,7 +419,6 @@ function AccountCalendarDrawer({
           type="button"
           id="btn-calendar-prev-day"
           className="icon-btn"
-          style={{ width: 28, height: 28 }}
           onClick={() => setSelectedDate((prev) => shiftDateKey(prev, -1))}
           title="이전 날짜"
           aria-label="이전 날짜"
@@ -444,7 +441,6 @@ function AccountCalendarDrawer({
           type="button"
           id="btn-calendar-next-day"
           className="icon-btn"
-          style={{ width: 28, height: 28 }}
           onClick={() => setSelectedDate((prev) => shiftDateKey(prev, 1))}
           title="다음 날짜"
           aria-label="다음 날짜"
@@ -456,7 +452,7 @@ function AccountCalendarDrawer({
           type="button"
           id="btn-calendar-today"
           className="btn"
-          style={{ height: 28, padding: '0 8px', fontSize: 11.5 }}
+          style={{ height: 36, padding: '0 10px', fontSize: 12.5 }}
           onClick={() => setSelectedDate(getTodayDateKey())}
         >
           오늘
@@ -477,7 +473,7 @@ function AccountCalendarDrawer({
             type="button"
             id="btn-calendar-jump-page"
             className="btn"
-            style={{ width: '100%', height: 30, fontSize: 12 }}
+            style={{ width: '100%', height: 38, fontSize: 12.5 }}
             onClick={() => onJumpToPageId(mappedTargetPageId)}
           >
             이 날짜 페이지로 이동
@@ -526,7 +522,7 @@ function AccountCalendarDrawer({
                 type="button"
                 id="btn-calendar-new-event"
                 className="btn"
-                style={{ flex: 1, height: 30, fontSize: 12 }}
+                style={{ flex: 1, height: 38, fontSize: 12.5 }}
                 onClick={() => setQuickAddOpen((v) => !v)}
               >
                 <Plus size={14} /> 새 일정
@@ -538,7 +534,7 @@ function AccountCalendarDrawer({
                   id="btn-calendar-insert-all"
                   title="이날 일정을 체크리스트로 페이지에 넣기"
                   className="btn btn-primary"
-                  style={{ flex: 1.4, height: 30, fontSize: 12 }}
+                  style={{ flex: 1.4, height: 38, fontSize: 12.5 }}
                   onClick={() =>
                     insertEventsChecklist(
                       events,
@@ -561,7 +557,6 @@ function AccountCalendarDrawer({
                   id="input-cal-title"
                   type="text"
                   className="text-input"
-                  style={{ height: 32, fontSize: 12.5 }}
                   placeholder="일정 제목 입력..."
                   value={newSummary}
                   onChange={(e) => setNewSummary(e.target.value)}
@@ -582,7 +577,7 @@ function AccountCalendarDrawer({
                       id="input-cal-start"
                       type="time"
                       className="text-input"
-                      style={{ height: 30, fontSize: 12, padding: '0 8px' }}
+                      style={{ padding: '0 8px' }}
                       value={newStartTime}
                       onChange={(e) => setNewStartTime(e.target.value)}
                     />
@@ -591,7 +586,7 @@ function AccountCalendarDrawer({
                       id="input-cal-end"
                       type="time"
                       className="text-input"
-                      style={{ height: 30, fontSize: 12, padding: '0 8px' }}
+                      style={{ padding: '0 8px' }}
                       value={newEndTime}
                       onChange={(e) => setNewEndTime(e.target.value)}
                     />
@@ -601,7 +596,6 @@ function AccountCalendarDrawer({
                   <button
                     type="button"
                     className="btn"
-                    style={{ height: 28, fontSize: 11.5 }}
                     onClick={() => setQuickAddOpen(false)}
                   >
                     취소
@@ -610,7 +604,6 @@ function AccountCalendarDrawer({
                     type="submit"
                     id="btn-cal-submit-event"
                     className="btn btn-primary"
-                    style={{ height: 28, fontSize: 11.5 }}
                     disabled={submittingEvent || !newSummary.trim()}
                   >
                     {submittingEvent ? '저장 중...' : '저장'}
@@ -645,7 +638,7 @@ function AccountCalendarDrawer({
                         <button
                           type="button"
                           className="btn"
-                          style={{ height: 24, padding: '0 7px', fontSize: 11 }}
+                          style={{ height: 36, padding: '0 9px', fontSize: 12 }}
                           onClick={() =>
                             insertEventsChecklist([ev], `"${ev.summary}" 일정을 페이지에 넣었습니다.`)
                           }
@@ -659,7 +652,6 @@ function AccountCalendarDrawer({
                             target="_blank"
                             rel="noopener noreferrer"
                             className="icon-btn"
-                            style={{ width: 24, height: 24 }}
                             title="Google 캘린더에서 열기"
                             aria-label="Google 캘린더에서 열기"
                           >
@@ -669,7 +661,7 @@ function AccountCalendarDrawer({
                         <button
                           type="button"
                           className="icon-btn"
-                          style={{ width: 24, height: 24, color: 'var(--danger, #dc2626)' }}
+                          style={{ color: 'var(--danger, #dc2626)' }}
                           onClick={() => void handleDeleteEvent(ev)}
                           title="일정 삭제"
                           aria-label="일정 삭제"

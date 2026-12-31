@@ -335,7 +335,6 @@ export function LibraryView() {
             <div style={{ display: 'flex', gap: '6px', padding: '4px 6px' }}>
               <input
                 className="text-input"
-                style={{ height: 32, fontSize: 13 }}
                 value={newFolderName}
                 onChange={(e) => setNewFolderName(e.target.value)}
                 placeholder="폴더 이름"
@@ -347,7 +346,7 @@ export function LibraryView() {
               <button
                 type="button"
                 className="btn btn-primary"
-                style={{ height: 32, padding: '0 10px', fontSize: 12 }}
+                style={{ padding: '0 12px' }}
                 onClick={() => void handleCreateFolder()}
               >
                 추가
@@ -620,7 +619,7 @@ export function LibraryView() {
                   type="button"
                   id="btn-empty-trash"
                   className="btn btn-trash-purge"
-                  style={{ flex: 'none', height: 30, padding: '0 12px' }}
+                  style={{ flex: 'none', padding: '0 12px' }}
                   onClick={() => {
                     if (
                       window.confirm(

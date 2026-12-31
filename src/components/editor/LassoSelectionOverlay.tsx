@@ -438,7 +438,7 @@ export function LassoSelectionOverlay({
                     key={`${i}-${c}`}
                     type="button"
                     className="el-color-dot"
-                    style={{ backgroundColor: c, width: 20, height: 20 }}
+                    style={{ backgroundColor: c }}
                     onClick={() => {
                       onRecolor(c);
                       setPaletteOpen(false);
