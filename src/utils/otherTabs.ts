@@ -2,7 +2,8 @@ import { channelStorageKey } from './appChannel.ts';
 
 /** Tells other tabs of the app that something was saved, so they do not show an old version */
 export interface TabChange {
-  notebookId: string;
+  /** Without it, the library: notebooks or folders were added, removed or changed */
+  notebookId?: string;
   /** Pages whose contents changed; without it, the notebook itself (its pages, title, …) */
   pageIds?: string[];
 }

@@ -169,7 +169,7 @@ export function EditorView({ notebook }: EditorViewProps) {
   const { mainDoc, docFor } = usePdfSources(notebook);
   const [outline, setOutline] = useState<PdfOutlineItem[]>([]);
   // Usable area of the page viewport (inside its padding), for fitting pages
-  const [viewportBox, setViewportBox] = useState({ w: 920, h: 1100 });
+  const [viewportBox, setViewportBox] = useState({ w: 920, h: 1100, measured: false });
   const [exportOpen, setExportOpen] = useState(false);
   const [linkHoldPos, setLinkHoldPos] = useState<{
     x: number;
@@ -223,6 +223,13 @@ export function EditorView({ notebook }: EditorViewProps) {
     viewport.scrollLeft += dx;
     viewport.scrollTop += dy;
   }, []);
+
+  /** Content point at the top of the screen, kept there when the pages change their size */
+  const topAnchorRef = useRef<ZoomAnchor | null>(null);
+  const rememberTop = useCallback(() => {
+    const r = viewportRef.current?.getBoundingClientRect();
+    topAnchorRef.current = r ? captureZoomAnchor(r.left + r.width / 2, r.top) : null;
+  }, [captureZoomAnchor]);
 
   const clearStagePreview = useCallback(() => {
     const stage = stageRef.current;
@@ -359,7 +366,10 @@ export function EditorView({ notebook }: EditorViewProps) {
       const padY = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
       const w = (el.clientWidth || 920) - padX;
       const h = (el.clientHeight || 1100) - padY;
-      setViewportBox((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+      rememberTop(); // the pages still have their old size here
+      setViewportBox((prev) =>
+        prev.measured && prev.w === w && prev.h === h ? prev : { w, h, measured: true },
+      );
     };
     updateSize();
     if (typeof ResizeObserver === 'undefined') return;
@@ -367,7 +377,7 @@ export function EditorView({ notebook }: EditorViewProps) {
     ro.observe(el);
     return () => ro.disconnect();
     // The zoom dock changes the bottom padding
-  }, [zoomWindowOpen]);
+  }, [zoomWindowOpen, rememberTop]);
 
   // Two pages side by side do not fit a portrait screen: show one page at a time there
   const isPortraitViewport = viewportBox.h > viewportBox.w * 1.05;
@@ -404,6 +414,49 @@ export function EditorView({ notebook }: EditorViewProps) {
         : undefined,
     [isVertical, elementInUse, notebook.pages, pagesData],
   );
+  const verticalShownRef = useRef(false);
+
+  // Turning the screen or changing the fit resizes every page above: stay at the same place
+  useLayoutEffect(() => {
+    const anchor = topAnchorRef.current;
+    topAnchorRef.current = null;
+    const r = viewportRef.current?.getBoundingClientRect();
+    if (!anchor || !r || !verticalShownRef.current) return;
+    applyZoomAnchor({ ...anchor, targetX: r.left + r.width / 2, targetY: r.top });
+  }, [viewportBox, settings.pageFitMode, applyZoomAnchor]);
+
+  // Vertical view shows all pages, so the current one has to be brought into view: at once when
+  // the notebook opens or the view changes, later only if it was just added or is not on the
+  // screen already (writing on a page makes it the current one, and must not move it)
+  const isVerticalReady = isVertical && viewportBox.measured;
+  const knownPagesRef = useRef(notebook.pages);
+  const currentPageKey = currentPage?.pageId;
+  useLayoutEffect(() => {
+    const isNew = !knownPagesRef.current.some((p) => p.pageId === currentPageKey);
+    if (!isVerticalReady) {
+      verticalShownRef.current = false;
+      return;
+    }
+    const isStart = !verticalShownRef.current;
+    verticalShownRef.current = true;
+    const slot = frameRefsMap.current.get(currentPageKey ?? '');
+    const viewport = viewportRef.current;
+    if (!slot || !viewport) return;
+    if (isStart) {
+      // The first page is there anyway, with the margin above it
+      if (slot.previousElementSibling) slot.scrollIntoView({ block: 'start' });
+      return;
+    }
+    const page = slot.getBoundingClientRect();
+    const screen = viewport.getBoundingClientRect();
+    if (isNew || page.bottom <= screen.top || page.top >= screen.bottom) {
+      slot.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }, [isVerticalReady, currentPageKey]);
+  useLayoutEffect(() => {
+    knownPagesRef.current = notebook.pages; // after the effect above has compared
+  }, [notebook.pages]);
+
   const isPageDrawn = (pageId: string) =>
     !isVertical ||
     nearbyPages.has(pageId) ||
@@ -1388,6 +1441,7 @@ export function EditorView({ notebook }: EditorViewProps) {
               id="btn-fit-mode"
               className="hud-fit-btn"
               onClick={() => {
+                rememberTop();
                 setPageFitMode(settings.pageFitMode === 'page' ? 'width' : 'page');
                 setZoom(1);
               }}

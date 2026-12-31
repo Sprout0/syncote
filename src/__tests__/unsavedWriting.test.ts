@@ -322,3 +322,46 @@ describe('a page with a lot of writing', () => {
     expect(await stored(pageId)).toHaveLength(701);
   });
 });
+
+describe('other tabs hear about', () => {
+  /** What another tab is told while `work` runs */
+  const told = async (work: () => Promise<unknown>) => {
+    const other = new BroadcastChannel('syncote_changes');
+    const seen: unknown[] = [];
+    other.onmessage = (e) => seen.push(e.data);
+    await work();
+    await wait(60);
+    other.close();
+    return seen.filter((c) => !(c as { pageIds?: string[] }).pageIds).length > 0;
+  };
+
+  it('new, copied and deleted notebooks', async () => {
+    expect(await told(() => app().createNewNotebook({ title: '새 노트', template: 'lined', coverColor: '#2f6f62', folderId: null, tags: [] }))).toBe(true);
+    const id = app().notebooks[0].id;
+    expect(await told(() => app().duplicateNotebook(id))).toBe(true);
+    await app().trashNotebook(id);
+    expect(await told(() => app().emptyTrash())).toBe(true);
+  });
+
+  it('folders', async () => {
+    expect(await told(() => app().addFolder('폴더'))).toBe(true);
+    const { id } = app().folders[0];
+    expect(await told(() => app().editFolderName(id, '새 이름'))).toBe(true);
+    expect(await told(() => app().setFolderColor(id, '#2f6f62'))).toBe(true);
+    expect(await told(() => app().removeFolder(id))).toBe(true);
+  });
+
+  it('a restored backup', async () => {
+    expect(await told(() => app().reloadLibrary())).toBe(true);
+  });
+
+  it('and show it without opening anything else', async () => {
+    const { id, pageId } = await openNewNotebook();
+    app().commitNewStroke(pageId, stroke('mine'));
+    await storage.createTemplateNotebook({ title: '다른 탭의 노트', template: 'lined' });
+    await app().applyOtherTabChange({});
+    expect(app().notebooks.map((n) => n.title)).toContain('다른 탭의 노트');
+    expect(app().activeNotebookId).toBe(id);
+    expect(shown(pageId)).toEqual(['mine']);
+  });
+});
