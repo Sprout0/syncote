@@ -763,6 +763,7 @@ async function openQuickMemoPage(): Promise<void> {
     pageId = memo.pages[0].pageId;
     const created = memo;
     set((s) => ({ notebooks: [created, ...s.notebooks] }));
+    tellOtherTabs({});
     scheduleAutoSync();
   }
   await get().openNotebook(memo.id, pageId);
@@ -1403,6 +1404,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   addFolder: async (name) => {
     const created = await createFolder(name);
     set((s) => ({ folders: [...s.folders, created] }));
+    tellOtherTabs({});
     get().showToast(`폴더 "${created.name}" 생성됨`);
     scheduleAutoSync();
   },
@@ -1414,12 +1416,14 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((s) => ({
       folders: s.folders.map((f) => (f.id === folderId ? { ...f, name: trimmed } : f)),
     }));
+    tellOtherTabs({});
     scheduleAutoSync();
   },
 
   setFolderColor: async (folderId, color) => {
     await setFolderColor(folderId, color);
     set({ folders: await listFolders() });
+    tellOtherTabs({});
     scheduleAutoSync();
   },
 
@@ -1432,6 +1436,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       ),
       selectedFolderId: s.selectedFolderId === folderId ? null : s.selectedFolderId,
     }));
+    tellOtherTabs({});
     get().showToast('폴더를 삭제했습니다 (노트는 전체 목록으로 이동)');
     scheduleAutoSync();
   },
@@ -1439,6 +1444,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   createNewNotebook: async (params) => {
     const nb = await createTemplateNotebook(params);
     set((s) => ({ notebooks: [nb, ...s.notebooks] }));
+    tellOtherTabs({});
     await get().openNotebook(nb.id, nb.pages[0]?.pageId);
     scheduleAutoSync();
     return nb;
@@ -1456,6 +1462,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         markPrimaryIfNone: false,
       });
       set((s) => ({ notebooks: [nb, ...s.notebooks], loading: false }));
+      tellOtherTabs({});
       await get().openNotebook(nb.id, nb.pages[0]?.pageId);
       scheduleAutoSync();
       return nb;
@@ -1471,6 +1478,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     try {
       const nb = await createSampleDiaryNotebook(get().selectedFolderId, orientation, layout);
       set((s) => ({ notebooks: [nb, ...s.notebooks], loading: false }));
+      tellOtherTabs({});
       const todayKey = getTodayDateKey();
       const hasTodayPage = Boolean(nb.dateMap[todayKey]);
       const targetPageId = nb.dateMap[todayKey] ?? nb.pages[0]?.pageId;
@@ -1595,6 +1603,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     ]);
     applyThemeToDocument(settings.themeMode);
     set({ settings, folders, notebooks, stickers });
+    tellOtherTabs({});
     await get().refreshPendingSyncCount();
     scheduleAutoSync();
   },
@@ -1657,6 +1666,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         if (!(await flushPendingPageSaves())) throw new PageTransferError(UNSAVED_INK);
         const copy = await duplicateNotebook(notebookId);
         set((s) => ({ notebooks: [copy, ...s.notebooks] }));
+        tellOtherTabs({});
         scheduleAutoSync();
         get().showToast(`‘${copy.title}’ 노트를 만들었습니다.`);
       } catch (err) {
@@ -1797,6 +1807,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     for (const nb of trashed) {
       await deleteNotebook(nb.id);
     }
+    tellOtherTabs({});
     const closingActive =
       get().activeNotebookId !== null &&
       trashedIds.has(get().activeNotebookId as string);
@@ -2871,6 +2882,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const pendingSyncCount = await reloadLocalDataAfterSync(get, set);
       const lastSyncSummary = formatSyncSummary(result);
       failedSyncs = 0;
+      if (result.downloadedCount + result.mergedConflicts + result.deletedCount > 0) tellOtherTabs({});
 
       set({
         syncStatus: 'idle',

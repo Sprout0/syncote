@@ -126,6 +126,68 @@ describe('Vertical view', () => {
     vi.restoreAllMocks();
   });
 
+  /** Pages that were scrolled to, and how */
+  const scrolls: string[] = [];
+  const recordScrolls = () => {
+    scrolls.length = 0;
+    Element.prototype.scrollIntoView = function (this: HTMLElement, o) {
+      scrolls.push(`${this.dataset.pageSlot} ${(o as ScrollIntoViewOptions).behavior ?? 'instant'}`);
+    };
+  };
+  const reopen = async (currentPageId: string, viewMode = 'vertical') => {
+    await act(async () => root.unmount());
+    recordScrolls();
+    useAppStore.setState((s) => ({ currentPageId, notebooks: s.notebooks.map((n) => ({ ...n, viewMode }) as NotebookMeta) }));
+    root = createRoot(container);
+    const Shown = () => <EditorView notebook={useAppStore((s) => s.notebooks[0])} />;
+    await act(async () => root.render(<Shown />));
+  };
+
+  it('opens at the page last used, once', async () => {
+    await reopen('v12');
+    expect(scrolls).toEqual(['v12 instant']);
+    // Writing on it or changing anything else does not move the view again
+    await act(async () => useAppStore.setState({ zoom: 1.2 }));
+    expect(scrolls).toHaveLength(1);
+  });
+
+  it('stays at the top for the first page', async () => {
+    await reopen('v0');
+    expect(scrolls).toEqual([]);
+  });
+
+  it('goes to the current page when the view changes to vertical', async () => {
+    await reopen('v7', 'single');
+    expect(scrolls).toEqual([]);
+    await act(async () => useAppStore.setState((s) => ({ notebooks: s.notebooks.map((n) => ({ ...n, viewMode: 'vertical' as const })) })));
+    expect(scrolls).toEqual(['v7 instant']);
+  });
+
+  it('brings a new current page into view, unless it is on the screen already', async () => {
+    await reopen('v2');
+    scrolls.length = 0;
+    const rects = (tops: Record<string, number>) =>
+      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+        const top = tops[this.dataset.pageSlot ?? ''] ?? 0;
+        return { top, bottom: top + 800, left: 0, right: 600, width: 600, height: 800, x: 0, y: top } as DOMRect;
+      });
+    rects({ v3: 500, v20: 9000 });
+    await act(async () => useAppStore.setState({ currentPageId: 'v3' })); // e.g. written on
+    expect(scrolls).toEqual([]);
+    await act(async () => useAppStore.setState({ currentPageId: 'v20' })); // e.g. a page was added
+    expect(scrolls).toEqual(['v20 smooth']);
+    // A page just added is shown whole, even if its edge is on the screen
+    scrolls.length = 0;
+    rects({ v20: 0, added: 700 });
+    await act(async () =>
+      useAppStore.setState((s) => ({
+        currentPageId: 'added',
+        notebooks: s.notebooks.map((n) => ({ ...n, pages: n.pages.flatMap((p) => (p.pageId === 'v20' ? [p, page('added')] : [p])) })),
+      })),
+    );
+    expect(scrolls).toEqual(['added smooth']);
+  });
+
   const drawn = () =>
     [...container.querySelectorAll('.page-frame')].map((el) => el.getAttribute('data-page-id'));
 
