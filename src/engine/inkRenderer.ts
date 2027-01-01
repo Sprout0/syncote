@@ -5,7 +5,8 @@ function average(a: number, b: number): number {
   return (a + b) / 2;
 }
 
-function getToolStrokeOptions(tool: PenKind, pixelSize: number): StrokeOptions {
+/** `unit`: 1/1000 of the page width. The pointed ends are as long on the page at every zoom */
+function getToolStrokeOptions(tool: PenKind, pixelSize: number, unit: number): StrokeOptions {
   switch (tool) {
     case 'fountain':
       return {
@@ -15,8 +16,8 @@ function getToolStrokeOptions(tool: PenKind, pixelSize: number): StrokeOptions {
         streamline: 0.45,
         simulatePressure: true,
         easing: (t) => t,
-        start: { taper: 12, cap: true },
-        end: { taper: 16, cap: true },
+        start: { taper: 16 * unit, cap: true },
+        end: { taper: 21 * unit, cap: true },
       };
     case 'ballpoint':
       return {
@@ -35,8 +36,8 @@ function getToolStrokeOptions(tool: PenKind, pixelSize: number): StrokeOptions {
         smoothing: 0.65,
         streamline: 0.55,
         simulatePressure: true,
-        start: { taper: 20, cap: true },
-        end: { taper: 24, cap: true },
+        start: { taper: 27 * unit, cap: true },
+        end: { taper: 32 * unit, cap: true },
       };
     case 'highlighter':
       return {
@@ -181,7 +182,7 @@ export function buildStrokeOutline(
     inputPoints.push([x + 0.05, y + 0.05, p]);
   }
 
-  const options = getToolStrokeOptions(stroke.tool, pixelSize);
+  const options = getToolStrokeOptions(stroke.tool, pixelSize, scaleFactor);
   return getStroke(inputPoints, options);
 }
 

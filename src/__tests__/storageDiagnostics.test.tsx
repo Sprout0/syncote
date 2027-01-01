@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto';
+import * as ask from '../utils/askDialog.ts';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -310,7 +311,7 @@ describe('storageDiagnostics & batch image recompression', () => {
       optimizedBytes: 1200,
       mimeType: 'image/webp',
     });
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.spyOn(ask, 'askConfirm').mockResolvedValue(true);
 
     const nb = await createTemplateNotebook({ title: 'UI 테스트 노트', template: 'blank' });
     await db.pdfBlobs.put({

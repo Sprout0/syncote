@@ -18,6 +18,7 @@ import {
   requestPersistentStorage,
   type StorageStatus,
 } from '../../utils/storagePersistence.ts';
+import { askConfirm } from '../../utils/askDialog.ts';
 
 function hasIndexedDb(): boolean {
   return typeof indexedDB !== 'undefined';
@@ -116,9 +117,12 @@ export function StorageStatusCard() {
   const handleBatchOptimize = async () => {
     if (optimizing || pruning) return;
     const spec = IMAGE_QUALITY_PRESETS[targetPreset];
-    const confirmed = window.confirm(
-      `저장된 기존 이미지와 커스텀 스티커를 "${spec.label} (${spec.maxEdge}px)" 화질로 일괄 재압축할까요?\n\n• 이미 가볍게 저장된 이미지는 자동으로 건너뜁니다.\n• 원본 해상도로 되돌릴 수 없으므로 필요 시 미리 백업해 주세요.`,
-    );
+    const confirmed = await askConfirm({
+      title: '저장된 이미지를 모두 줄일까요?',
+      message: `이미지와 내 스티커를 "${spec.label} (${spec.maxEdge}px)" 화질로 바꿉니다. 이미 가벼운 이미지는 건너뜁니다.\n원래 화질로는 되돌릴 수 없으니, 필요하면 먼저 백업해 주세요.`,
+      confirmLabel: '줄이기',
+      danger: true,
+    });
     if (!confirmed) return;
 
     setOptimizing(true);

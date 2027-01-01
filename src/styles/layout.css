@@ -14,6 +14,9 @@ body,
   font-family: var(--font-sans);
   background-color: var(--bg-app);
   color: var(--text-primary);
+  /* The browser of a phone held sideways must not enlarge text on its own */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   overscroll-behavior: none;
@@ -102,6 +105,53 @@ button:disabled {
   color: var(--danger);
   border-color: transparent;
   background: var(--danger-soft);
+}
+
+.btn-danger-solid {
+  color: #fff;
+  border-color: transparent;
+  background: #dc2626;
+}
+
+.btn-danger-solid:hover:not(:disabled) {
+  border-color: transparent;
+  background: #b91c1c;
+}
+
+/* The app's own confirm / name dialog: over every other window */
+.ask-backdrop {
+  z-index: 450;
+}
+
+.ask-card {
+  max-width: 380px;
+}
+
+.ask-card form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ask-message {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.ask-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.ask-actions .btn {
+  height: 44px;
+  min-width: 84px;
 }
 
 .icon-btn {

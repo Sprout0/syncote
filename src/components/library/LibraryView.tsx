@@ -31,6 +31,7 @@ import { SampleDiaryModal } from './SampleDiaryModal.tsx';
 import { NotebookCard } from './NotebookCard.tsx';
 import { FOLDER_COLORS } from '../../db/defaults.ts';
 import { FolderGlyph } from './FolderGlyph.tsx';
+import { askConfirm } from '../../utils/askDialog.ts';
 
 const LibraryCalendarModal = lazy(() =>
   import('./LibraryCalendarModal.tsx').then((m) => ({ default: m.LibraryCalendarModal })),
@@ -432,10 +433,14 @@ export function LibraryView() {
                 <button
                   type="button"
                   className="icon-btn folder-tool-btn"
-                  onClick={() => {
-                    if (window.confirm(`"${fld.name}" 폴더를 삭제할까요?`)) {
-                      void removeFolder(fld.id);
-                    }
+                  onClick={async () => {
+                    const ok = await askConfirm({
+                      title: '폴더를 삭제할까요?',
+                      message: `"${fld.name}"\n안에 있는 노트는 지워지지 않고 전체 노트에 남습니다.`,
+                      confirmLabel: '폴더 삭제',
+                      danger: true,
+                    });
+                    if (ok) void removeFolder(fld.id);
                   }}
                   aria-label={`${fld.name} 폴더 삭제`}
                   title="폴더 삭제"
@@ -620,14 +625,14 @@ export function LibraryView() {
                   id="btn-empty-trash"
                   className="btn btn-trash-purge"
                   style={{ flex: 'none', padding: '0 12px' }}
-                  onClick={() => {
-                    if (
-                      window.confirm(
-                        `휴지통의 노트 ${trashedNotebooks.length}개를 모두 영구 삭제할까요?\n삭제 후에는 복구할 수 없습니다.`,
-                      )
-                    ) {
-                      void emptyTrash();
-                    }
+                  onClick={async () => {
+                    const ok = await askConfirm({
+                      title: '휴지통을 비울까요?',
+                      message: `노트 ${trashedNotebooks.length}개를 영구 삭제합니다.\n삭제하면 되돌릴 수 없습니다.`,
+                      confirmLabel: '모두 영구 삭제',
+                      danger: true,
+                    });
+                    if (ok) void emptyTrash();
                   }}
                 >
                   휴지통 비우기

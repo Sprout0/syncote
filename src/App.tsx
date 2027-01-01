@@ -9,6 +9,7 @@ import { ErrorBoundary } from './components/common/ErrorBoundary.tsx';
 import { UpdateBanner } from './components/common/UpdateBanner.tsx';
 import { reloadApp, takeRememberedNotebook } from './utils/reloadApp.ts';
 import { SaveProblemBanner } from './components/common/SaveProblemBanner.tsx';
+import { AskDialog } from './components/common/AskDialog.tsx';
 import { NotebookTabs } from './components/editor/NotebookTabs.tsx';
 
 // Code splitting: the editor (pdf.js, ink engine, toolbars) and settings load on first use
@@ -214,6 +215,7 @@ export default function App() {
         </div>
       )}
 
+      <AskDialog />
       <SaveProblemBanner />
       <UpdateBanner />
 

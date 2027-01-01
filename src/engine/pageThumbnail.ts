@@ -191,7 +191,7 @@ export async function renderPageThumbnail(
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
   if (!(page.sourceType === 'pdf' && pdfDoc)) {
-    renderPaperTemplateToCanvas(ctx, page.template ?? 'blank', w, h, page.paperColor);
+    renderPaperTemplateToCanvas(ctx, page.template ?? 'blank', w, h, page.paperColor, true);
   }
   await drawPageContent(ctx, data, w, h, loadImageForThumbnail, nb);
   try {

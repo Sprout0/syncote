@@ -237,6 +237,7 @@ export function EditorView({ notebook }: EditorViewProps) {
     stage.style.transform = '';
     stage.style.transformOrigin = '';
     stage.style.willChange = '';
+    delete stage.dataset.zooming;
   }, []);
 
   const beginZoomPreview = useCallback(
@@ -255,6 +256,8 @@ export function EditorView({ notebook }: EditorViewProps) {
       };
       stage.style.transformOrigin = `${clientX - rect.left}px ${clientY - rect.top}px`;
       stage.style.willChange = 'transform';
+      // Toolbars and handles would grow with the page until the fingers let go
+      stage.dataset.zooming = 'true';
     },
     [captureZoomAnchor],
   );

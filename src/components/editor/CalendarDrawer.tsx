@@ -33,6 +33,7 @@ import { channelStorageKey } from '../../utils/appChannel.ts';
 import { monthKeyOf, shiftDateKey, shiftMonthKey } from '../../utils/calendarGrid.ts';
 import { MonthCalendarGrid } from '../common/MonthCalendarGrid.tsx';
 import { useCalendarAccount, useMonthEvents } from '../common/useMonthEvents.ts';
+import { askConfirm } from '../../utils/askDialog.ts';
 
 type CalendarViewMode = 'day' | 'month';
 const CALENDAR_VIEW_KEY = channelStorageKey('syncote_cal_view_v1');
@@ -301,9 +302,13 @@ function AccountCalendarDrawer({
   };
 
   const handleDeleteEvent = async (ev: CalendarEventItem) => {
-    if (!window.confirm(`"${ev.summary}" 일정을 Google 캘린더에서 삭제할까요?`)) {
-      return;
-    }
+    const ok = await askConfirm({
+      title: '일정을 삭제할까요?',
+      message: `"${ev.summary}"\nGoogle 캘린더에서도 지워집니다.`,
+      confirmLabel: '일정 삭제',
+      danger: true,
+    });
+    if (!ok) return;
     const account = getCalendarAccount();
     try {
       const token = await getValidGoogleToken({ interactive: true });

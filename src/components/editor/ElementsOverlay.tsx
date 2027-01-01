@@ -27,7 +27,8 @@ import { useAppStore } from '../../store/useAppStore.ts';
 import { TrackerBlock } from './TrackerBlock.tsx';
 import { SelectionBarDock } from './SelectionBarDock.tsx';
 import { rotatedBounds, rotateHandleBelow } from '../../engine/selectionBar.ts';
-import { MAX_TEXT_SIZE, MIN_TEXT_SIZE, stepTextSize, textSizePx } from '../../engine/textSize.ts';
+import { PAGE_UNITS, PageScaled } from './PageScaled.tsx';
+import { MAX_TEXT_SIZE, MIN_TEXT_SIZE, stepTextSize } from '../../engine/textSize.ts';
 import { getStrokeSvgPath } from '../../engine/inkRenderer.ts';
 import { computeResizedElementBox } from '../../engine/lasso.ts';
 import {
@@ -729,6 +730,11 @@ export function ElementsOverlay({
           transform: effRot ? `rotate(${effRot}deg)` : undefined,
           pointerEvents: interactive ? 'auto' : 'none',
         };
+        const inPage = {
+          w: Math.round(effW * PAGE_UNITS),
+          h: Math.round((effH * PAGE_UNITS * cssHeight) / Math.max(1, cssWidth)),
+          pageWidth: cssWidth,
+        };
 
         if (el.kind === 'tape') {
           return (
@@ -771,9 +777,9 @@ export function ElementsOverlay({
                 />
               )}
               {!isGhost && (
-                <span className="tape-status-badge">
-                  {el.revealed ? <Eye size={12} /> : <EyeOff size={12} />}
-                </span>
+                <PageScaled {...inPage} className="page-el-tape-sign">
+                  <span className="tape-status-badge">{el.revealed ? <Eye size={15} /> : <EyeOff size={15} />}</span>
+                </PageScaled>
               )}
 
               {isSelected && locked && renderUnlockBar(el)}
@@ -845,9 +851,11 @@ export function ElementsOverlay({
               {isGhost ? null : (el.kind === 'image' ||
                 (el.kind === 'sticker' && el.stickerKind === 'image')) &&
               !el.dataUrl ? (
-                <div className="page-el-missing" role="img" aria-label="이미지 불러오는 중">
-                  이미지 동기화 대기 중
-                </div>
+                <PageScaled {...inPage}>
+                  <div className="page-el-missing" role="img" aria-label="이미지 불러오는 중">
+                    이미지 동기화 대기 중
+                  </div>
+                </PageScaled>
               ) : el.kind === 'image' ? (
                 <img
                   src={el.dataUrl}
@@ -1026,15 +1034,17 @@ export function ElementsOverlay({
               onLostPointerCapture={(e) => finishManipulation(e, el, false)}
             >
               {!isGhost && activeNotebook && (
-                <TrackerBlock
-                  el={el}
-                  pageId={pageId}
-                  notebook={activeNotebook}
-                  widthPx={effW * cssWidth}
-                  heightPx={effH * cssHeight}
-                  readOnly={readOnlyMode}
-                  onSetDate={(dateKey) => onUpdateElement(pageId, el.id, { dateKey }, true)}
-                />
+                <PageScaled {...inPage}>
+                  <TrackerBlock
+                    el={el}
+                    pageId={pageId}
+                    notebook={activeNotebook}
+                    width={inPage.w}
+                    height={inPage.h}
+                    readOnly={readOnlyMode}
+                    onSetDate={(dateKey) => onUpdateElement(pageId, el.id, { dateKey }, true)}
+                  />
+                </PageScaled>
               )}
               {isSelected && (
                 <>
@@ -1118,7 +1128,6 @@ export function ElementsOverlay({
         }
 
         // TextElement (Text or Checklist)
-        const fontSizePx = textSizePx(el.fontSize, cssWidth);
         return (
           <div
             key={el.id}
@@ -1129,12 +1138,6 @@ export function ElementsOverlay({
               // Background lives in .page-el-text-bg so opacity never fades the toolbar/handles
               backgroundColor: 'transparent',
               ['--el-content-opacity' as string]: effOpacity < 1 ? String(effOpacity) : undefined,
-              color: el.color,
-              fontFamily: getFontFamilyCss(el.fontFamily),
-              fontSize: `${fontSizePx}px`,
-              fontWeight: el.bold ? 700 : 450,
-              fontStyle: el.italic ? 'italic' : 'normal',
-              textAlign: el.align,
             }}
             onPointerDown={locked ? (e) => startManipulation(e, el, 'move') : undefined}
             onPointerUp={locked ? (e) => finishManipulation(e, el, false) : undefined}
@@ -1185,6 +1188,17 @@ export function ElementsOverlay({
               </>
             )}
 
+            <PageScaled
+              {...inPage}
+              style={{
+                color: el.color,
+                fontFamily: getFontFamilyCss(el.fontFamily),
+                fontSize: el.fontSize,
+                fontWeight: el.bold ? 700 : 450,
+                fontStyle: el.italic ? 'italic' : 'normal',
+                textAlign: el.align,
+              }}
+            >
             {el.mode === 'checklist' ? (
               <div
                 className="el-checklist"
@@ -1206,7 +1220,7 @@ export function ElementsOverlay({
                       aria-label="체크 토글"
                     >
                       <CheckSquare
-                        size={Math.max(4, Math.round(fontSizePx * 0.95 * 10) / 10)}
+                        size={Math.round(el.fontSize * 0.95 * 10) / 10}
                         color={item.checked ? '#0f766e' : el.color}
                       />
                     </button>
@@ -1287,6 +1301,7 @@ export function ElementsOverlay({
                 {el.text || '텍스트를 입력하세요...'}
               </div>
             )}
+            </PageScaled>
           </div>
         );
       })}

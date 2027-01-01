@@ -187,7 +187,7 @@ async function renderTextElementToPngBytes(
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
 
-  const fontPx = Math.max(10, (el.fontSize / 1000) * pageWidthPt * scale);
+  const fontPx = (el.fontSize / 1000) * pageWidthPt * scale;
   const weight = el.bold ? '700' : '500';
   const style = el.italic ? 'italic' : 'normal';
   const font = `${style} ${weight} ${fontPx}px ${getFontCssStack(el.fontFamily)}`;
@@ -205,36 +205,40 @@ async function renderTextElementToPngBytes(
   ctx.fillStyle = el.color;
   ctx.textBaseline = 'top';
 
-  const pad = 8 * scale;
+  // The same gaps as on the screen (.page-el-text): 1000 units are the page width
+  const unit = (pageWidthPt * scale) / 1000;
+  const padX = Math.min(10 * unit, fontPx * 0.6);
+  const padY = Math.min(8 * unit, fontPx * 0.5);
+  const signGap = Math.min(8 * unit, fontPx * 0.45);
   const lineH = fontPx * 1.42;
-  let y = pad;
+  let y = padY;
 
   if (el.mode === 'checklist') {
     for (const item of el.checklist) {
       if (y + lineH > pxH) break;
       const boxSize = Math.round(fontPx * 0.85);
       ctx.strokeStyle = item.checked ? '#0f766e' : el.color;
-      ctx.lineWidth = Math.max(1.5, 1.4 * scale);
-      ctx.strokeRect(pad, y + fontPx * 0.12, boxSize, boxSize);
+      ctx.lineWidth = fontPx * 0.09;
+      ctx.strokeRect(padX, y + fontPx * 0.12, boxSize, boxSize);
       if (item.checked) {
         ctx.beginPath();
-        ctx.moveTo(pad + boxSize * 0.2, y + fontPx * 0.55);
-        ctx.lineTo(pad + boxSize * 0.45, y + fontPx * 0.8);
-        ctx.lineTo(pad + boxSize * 0.82, y + fontPx * 0.28);
+        ctx.moveTo(padX + boxSize * 0.2, y + fontPx * 0.55);
+        ctx.lineTo(padX + boxSize * 0.45, y + fontPx * 0.8);
+        ctx.lineTo(padX + boxSize * 0.82, y + fontPx * 0.28);
         ctx.stroke();
       }
-      const lines = wrapCanvasTextLines(ctx, item.text, Math.max(20, pxW - pad * 2 - boxSize - 8 * scale));
+      const lines = wrapCanvasTextLines(ctx, item.text, Math.max(20, pxW - padX * 2 - boxSize - signGap));
       for (const line of lines) {
         if (y + lineH > pxH) break;
-        ctx.fillText(line, pad + boxSize + 6 * scale, y);
+        ctx.fillText(line, padX + boxSize + signGap, y);
         y += lineH;
       }
     }
   } else {
     ctx.textAlign = el.align;
     const anchorX =
-      el.align === 'center' ? pxW / 2 : el.align === 'right' ? pxW - pad : pad;
-    const lines = wrapCanvasTextLines(ctx, el.text, Math.max(20, pxW - pad * 2));
+      el.align === 'center' ? pxW / 2 : el.align === 'right' ? pxW - padX : padX;
+    const lines = wrapCanvasTextLines(ctx, el.text, Math.max(20, pxW - padX * 2));
     for (const line of lines) {
       if (y + lineH > pxH) break;
       ctx.fillText(line, anchorX, y);

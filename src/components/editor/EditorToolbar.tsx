@@ -72,6 +72,7 @@ import type {
   ToolbarDock,
   ViewMode,
 } from '../../types/schema.ts';
+import { askText } from '../../utils/askDialog.ts';
 
 interface EditorToolbarProps {
   notebook: NotebookMeta;
@@ -317,11 +318,9 @@ export function EditorToolbar({
     }
   };
 
-  const handleRenameTitle = () => {
-    const next = window.prompt('노트북 제목 변경', notebook.title);
-    if (next && next.trim()) {
-      void renameNotebook(notebook.id, next.trim());
-    }
+  const handleRenameTitle = async () => {
+    const next = await askText({ title: '노트 이름 바꾸기', initial: notebook.title, confirmLabel: '저장' });
+    if (next) void renameNotebook(notebook.id, next);
   };
 
   const isDark =

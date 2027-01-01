@@ -13,6 +13,7 @@ import {
 import type { Folder, NotebookMeta } from '../../types/schema.ts';
 import { getTrashRemainingDays } from '../../utils/pageOps.ts';
 import { FolderGlyph } from './FolderGlyph.tsx';
+import { askConfirm, askText } from '../../utils/askDialog.ts';
 
 const MENU_WIDTH = 224;
 
@@ -69,20 +70,22 @@ export function NotebookCard({
     return () => document.removeEventListener('mousedown', onDocClick);
   }, [menuOpen]);
 
-  const handleRename = () => {
+  const handleRename = async () => {
     setMenuOpen(false);
-    const next = window.prompt('새 노트북 이름', notebook.title);
-    if (next && next.trim()) {
-      onRename(notebook.id, next.trim());
-    }
+    const next = await askText({ title: '노트 이름 바꾸기', initial: notebook.title, confirmLabel: '저장' });
+    if (next) onRename(notebook.id, next);
   };
 
-  const handleEditTags = () => {
+  const handleEditTags = async () => {
     setMenuOpen(false);
-    const next = window.prompt(
-      '태그를 쉼표(,)로 구분해 입력하세요',
-      notebook.tags.join(', '),
-    );
+    const next = await askText({
+      title: '태그 편집',
+      message: '쉼표(,)로 나누어 적어 주세요. 모두 지우면 태그가 없어집니다.',
+      initial: notebook.tags.join(', '),
+      placeholder: '예: 일기, 2027',
+      allowEmpty: true,
+      confirmLabel: '저장',
+    });
     if (next !== null) {
       const parsed = next
         .split(',')
@@ -92,21 +95,25 @@ export function NotebookCard({
     }
   };
 
-  const handleTrash = () => {
+  const handleTrash = async () => {
     setMenuOpen(false);
-    if (window.confirm(`"${notebook.title}" 노트를 휴지통으로 이동할까요?`)) {
-      onTrash(notebook.id);
-    }
+    const ok = await askConfirm({
+      title: '노트를 휴지통으로 옮길까요?',
+      message: `"${notebook.title}"\n30일 안에는 휴지통에서 되돌릴 수 있습니다.`,
+      confirmLabel: '휴지통으로',
+      danger: true,
+    });
+    if (ok) onTrash(notebook.id);
   };
 
-  const handlePermanentDelete = () => {
-    if (
-      window.confirm(
-        `"${notebook.title}" 노트를 영구 삭제할까요?\n삭제 후에는 복구할 수 없습니다.`,
-      )
-    ) {
-      onPermanentDelete?.(notebook.id);
-    }
+  const handlePermanentDelete = async () => {
+    const ok = await askConfirm({
+      title: '노트를 영구 삭제할까요?',
+      message: `"${notebook.title}"\n삭제하면 되돌릴 수 없습니다.`,
+      confirmLabel: '영구 삭제',
+      danger: true,
+    });
+    if (ok) onPermanentDelete?.(notebook.id);
   };
 
   const dateText = new Date(notebook.updatedAt).toLocaleDateString('ko-KR', {

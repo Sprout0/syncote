@@ -804,6 +804,11 @@ label.tool-popover-row {
   box-shadow: none;
 }
 
+/* While two fingers change the zoom, only the page follows them */
+[data-zooming] :is(.selection-bar-dock, .el-handle-resize, .el-handle-rotate, .el-handle-move) {
+  visibility: hidden;
+}
+
 .page-el-text.is-ghost .el-text-display,
 .page-el-text.is-ghost .el-checklist {
   visibility: hidden;
@@ -812,7 +817,7 @@ label.tool-popover-row {
 .page-el-box {
   position: absolute;
   transform-origin: center center;
-  border-radius: 4px;
+  border-radius: calc(5 * var(--u, 1px));
   touch-action: none;
 }
 
@@ -832,14 +837,11 @@ label.tool-popover-row {
   height: 100%;
   object-fit: contain;
   display: block;
-  border-radius: 3px;
+  border-radius: calc(4 * var(--u, 1px));
 }
 
 .page-el-text {
-  /* Small text also gets smaller gaps */
-  padding: min(6px, 0.5em) min(8px, 0.6em);
   line-height: 1.42;
-  border-radius: 4px;
   cursor: text;
   overflow: visible;
 }
@@ -850,13 +852,13 @@ label.tool-popover-row {
   display: flex;
   align-items: center;
   justify-content: center;
-  border: 1.5px dashed var(--border-strong);
-  border-radius: 3px;
+  border: 2px dashed var(--border-strong);
+  border-radius: 4px;
   background: rgba(148, 163, 184, 0.12);
   color: var(--text-muted);
-  font-size: 12px;
+  font-size: 16px;
   text-align: center;
-  padding: 4px;
+  padding: 5px;
 }
 
 .page-el-text-bg {
@@ -866,11 +868,26 @@ label.tool-popover-row {
   pointer-events: none;
 }
 
-/* Positioned so they paint above .page-el-text-bg; opacity only fades the text itself */
-.page-el-text > .el-text-display,
-.page-el-text > .el-textarea,
-.page-el-text > .el-checklist {
-  position: relative;
+/*
+ * Content of a box on the page, laid out for a page 1000px wide and scaled to the page on the
+ * screen (PageScaled): px sizes in it are 1/1000 of the page width, not pixels of the screen.
+ */
+.page-scaled {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+}
+
+/* Small text also gets smaller gaps */
+.page-el-text > .page-scaled {
+  padding: min(8px, 0.5em) min(10px, 0.6em);
+}
+
+/* Opacity only fades the text itself */
+.page-el-text .el-text-display,
+.page-el-text .el-textarea,
+.page-el-text .el-checklist {
   opacity: var(--el-content-opacity, 1);
 }
 
@@ -899,18 +916,18 @@ label.tool-popover-row {
 .el-checklist {
   display: flex;
   flex-direction: column;
-  gap: min(5px, 0.4em);
+  gap: min(7px, 0.4em);
   width: 100%;
 }
 
 .el-checklist-row {
   display: flex;
   align-items: flex-start;
-  gap: min(6px, 0.45em);
+  gap: min(8px, 0.45em);
 }
 
 .el-checklist-toggle {
-  padding: min(2px, 0.15em) 0 0;
+  padding: min(3px, 0.15em) 0 0;
   display: inline-flex;
   align-items: center;
   flex-shrink: 0;
@@ -934,25 +951,29 @@ label.tool-popover-row {
 }
 
 .el-checklist-add {
-  padding-left: 20px;
+  padding-left: 1.4em;
   opacity: 0.8;
 }
 
 /* Masking Tape */
 .page-el-tape {
-  border-radius: 2px;
+  border-radius: calc(3 * var(--u, 1px));
   cursor: pointer;
+}
+
+.page-el-tape-sign {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  padding: 0 6px;
+  padding: 0 8px;
+  pointer-events: none;
 }
 
 .page-el-tape-fill {
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  box-shadow: 0 2px 5px rgba(15, 23, 42, 0.16);
+  box-shadow: 0 calc(3 * var(--u, 1px)) calc(7 * var(--u, 1px)) rgba(15, 23, 42, 0.16);
   pointer-events: none;
   transition: opacity var(--transition-fast);
 }
@@ -966,8 +987,9 @@ label.tool-popover-row {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 18px;
-  height: 18px;
+  width: 23px;
+  height: 23px;
+  flex-shrink: 0;
   border-radius: var(--radius-full);
   background: rgba(255, 255, 255, 0.72);
   color: #0f172a;
@@ -1952,12 +1974,12 @@ label.tool-popover-row {
 }
 .search-hit {
   position: absolute;
-  margin: -2px;
-  padding: 2px;
+  margin: calc(-3 * var(--u, 1px));
+  padding: calc(3 * var(--u, 1px));
   box-sizing: content-box;
-  border-radius: 3px;
+  border-radius: calc(4 * var(--u, 1px));
   background: rgba(255, 200, 0, 0.38);
-  box-shadow: 0 0 0 2px rgba(255, 170, 0, 0.85);
+  box-shadow: 0 0 0 calc(3 * var(--u, 1px)) rgba(255, 170, 0, 0.85);
   transform-origin: center;
 }
 @keyframes search-hit-fade {
@@ -1981,8 +2003,8 @@ label.tool-popover-row {
 
 /* ---- User page links ---- */
 .page-el-linkarea {
-  border: 1.5px dashed rgba(37, 99, 235, 0.55);
-  border-radius: 4px;
+  border: calc(2 * var(--u, 1px)) dashed rgba(37, 99, 235, 0.55);
+  border-radius: calc(5 * var(--u, 1px));
   background: rgba(37, 99, 235, 0.05);
 }
 .page-el-linkarea.is-selected {
@@ -1996,10 +2018,12 @@ label.tool-popover-row {
   z-index: 25;
 }
 .page-link-badge {
+  --size: calc(29 * var(--u, 1px));
   position: absolute;
-  width: 22px;
-  height: 22px;
-  margin: -11px 0 0 -11px;
+  width: var(--size);
+  height: var(--size);
+  padding: 0;
+  margin: calc(var(--size) / -2) 0 0 calc(var(--size) / -2);
   display: grid;
   place-items: center;
   border-radius: 50%;
@@ -2009,6 +2033,16 @@ label.tool-popover-row {
   pointer-events: auto;
   cursor: pointer;
   touch-action: manipulation;
+}
+.page-link-badge svg {
+  width: calc(var(--size) * 0.55);
+  height: calc(var(--size) * 0.55);
+}
+/* Small on a small page, but not harder to tap */
+.page-link-badge::after {
+  content: '';
+  position: absolute;
+  inset: min(0px, calc((var(--size) - 22px) / 2));
 }
 .page-link-badge:hover,
 .page-link-badge:focus-visible {
@@ -2513,7 +2547,7 @@ label.tool-popover-row {
 
 /* ---- Habit & mood tracker blocks ---- */
 .page-el-tracker {
-  border-radius: 6px;
+  border-radius: calc(8 * var(--u, 1px));
 }
 .page-el-tracker.is-selected {
   outline: 2px solid var(--accent);
@@ -2526,9 +2560,9 @@ label.tool-popover-row {
   flex-direction: column;
   gap: 0.45em;
   padding: 0.6em 0.7em;
-  border-radius: 6px;
+  border-radius: 8px;
   background: rgba(255, 255, 255, 0.82);
-  border: 1px solid rgba(30, 41, 59, 0.14);
+  border: 2px solid rgba(30, 41, 59, 0.14);
   color: #1e293b;
   overflow: hidden;
   line-height: 1.2;
@@ -2629,7 +2663,7 @@ label.tool-popover-row {
   gap: 0.3em;
   padding: 0.3em 0.7em;
   border-radius: 999px;
-  border: 1px dashed rgba(30, 41, 59, 0.35);
+  border: 2px dashed rgba(30, 41, 59, 0.35);
   font-size: 0.9em;
 }
 .tracker-nodate {
@@ -2642,7 +2676,7 @@ label.tool-popover-row {
 .tracker-date-input {
   font-size: 0.95em;
   padding: 0.2em 0.3em;
-  border: 1px solid rgba(30, 41, 59, 0.25);
+  border: 2px solid rgba(30, 41, 59, 0.25);
   border-radius: 4px;
   background: #fff;
   align-self: flex-start;
@@ -2683,7 +2717,7 @@ label.tool-popover-row {
   padding: 0;
   min-height: 0;
   border-radius: 0.2em;
-  border: 1px solid rgba(30, 41, 59, 0.16);
+  border: 2px solid rgba(30, 41, 59, 0.16);
   background: rgba(255, 255, 255, 0.6);
 }
 .hm-count {
@@ -2720,7 +2754,7 @@ label.tool-popover-row {
   min-width: 0;
   padding: 0;
   border-radius: 0.3em;
-  border: 1px solid rgba(30, 41, 59, 0.12);
+  border: 2px solid rgba(30, 41, 59, 0.12);
   background: rgba(255, 255, 255, 0.6);
   display: flex;
   align-items: center;
@@ -2769,7 +2803,7 @@ label.tool-popover-row {
   font-size: 0.8em;
   padding: 0.2em 0.5em;
   border-radius: 999px;
-  border: 1px solid rgba(30, 41, 59, 0.2);
+  border: 2px solid rgba(30, 41, 59, 0.2);
 }
 .mm-picker-close {
   margin-left: auto;
@@ -2887,7 +2921,7 @@ label.tool-popover-row {
 }
 .hw-mood {
   border-radius: 0.4em;
-  border: 1px dashed rgba(30, 41, 59, 0.25);
+  border: 2px dashed rgba(30, 41, 59, 0.25);
   background: transparent;
   display: grid;
   place-items: center;

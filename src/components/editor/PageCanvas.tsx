@@ -1823,7 +1823,8 @@ export function PageCanvas({
       className={`page-frame ${isNightInverted ? 'is-night-inverted' : ''} ${
         eyedropperActive ? 'is-eyedropper' : ''
       }`}
-      style={{ width: cssWidth, height: cssHeight }}
+      // --u: 1/1000 of the page width, for what keeps its proportion to the page (see PageScaled)
+      style={{ width: cssWidth, height: cssHeight, ['--u' as string]: `${cssWidth / 1000}px` }}
       onPointerDownCapture={(e) => {
         if (!eyedropperActive) return;
         // Buttons on the page (🔗 badges, element / lasso bars) keep working as buttons
@@ -1949,7 +1950,7 @@ export function PageCanvas({
                   if (el.linkPageId) onFollowPageLink?.(el.linkPageId, pageRef.pageId);
                 }}
               >
-                <Link2 size={11} />
+                <Link2 />
               </button>
             );
           })}
