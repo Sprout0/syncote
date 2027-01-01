@@ -5,6 +5,7 @@ import { getStrokeSvgPath } from '../../engine/inkRenderer.ts';
 import { useAppStore } from '../../store/useAppStore.ts';
 import type { StickerItem } from '../../types/schema.ts';
 import { createId } from '../../utils/pageOps.ts';
+import { askConfirm, askText } from '../../utils/askDialog.ts';
 
 interface StickerDrawerProps {
   currentPageId: string;
@@ -57,8 +58,8 @@ export function StickerDrawer({ currentPageId }: StickerDrawerProps) {
     });
 
   /** Asks for a category name; null when cancelled or not allowed */
-  const askCategoryName = (message: string, initial = ''): string | null => {
-    const name = window.prompt(message, initial)?.trim();
+  const askCategoryName = async (title: string, initial = ''): Promise<string | null> => {
+    const name = await askText({ title, initial, confirmLabel: '저장' });
     if (!name) return null;
     if (name === ALL || builtinCategories.has(name)) {
       showToast(`'${name}'은(는) 분류 이름으로 쓸 수 없습니다.`);
@@ -105,7 +106,7 @@ export function StickerDrawer({ currentPageId }: StickerDrawerProps) {
 
   const handleMove = async (target: string) => {
     if (!selected?.size) return;
-    const name = target === NEW_CATEGORY ? askCategoryName('새 분류 이름') : target;
+    const name = target === NEW_CATEGORY ? await askCategoryName('새 분류 이름') : target;
     if (!name) return;
     try {
       await moveStickersToCategory([...selected], name);
@@ -117,11 +118,15 @@ export function StickerDrawer({ currentPageId }: StickerDrawerProps) {
   };
 
   const handleRenameCategory = async () => {
-    const name = askCategoryName('분류 이름 변경', category);
+    const name = await askCategoryName('분류 이름 바꾸기', category);
     if (!name || name === category) return;
     if (
       categories.includes(name) &&
-      !window.confirm(`'${name}' 분류가 이미 있습니다. 두 분류를 하나로 합칠까요?`)
+      !(await askConfirm({
+        title: '두 분류를 하나로 합칠까요?',
+        message: `'${name}' 분류가 이미 있습니다.`,
+        confirmLabel: '합치기',
+      }))
     ) {
       return;
     }
@@ -135,9 +140,12 @@ export function StickerDrawer({ currentPageId }: StickerDrawerProps) {
 
   const handleDeleteSelected = async () => {
     if (!selected?.size) return;
-    const ok = window.confirm(
-      `스티커 ${selected.size}개를 스티커북에서 삭제할까요?\n이미 페이지에 붙인 스티커는 그대로 남습니다.`,
-    );
+    const ok = await askConfirm({
+      title: `스티커 ${selected.size}개를 삭제할까요?`,
+      message: '이미 페이지에 붙인 스티커는 그대로 남습니다.',
+      confirmLabel: '삭제',
+      danger: true,
+    });
     if (!ok) return;
     try {
       await removeCustomStickers([...selected]);

@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto';
+import * as ask from '../utils/askDialog.ts';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -93,7 +94,7 @@ describe('sticker book', () => {
   });
 
   it('moves selected stickers to a new category and leaves select mode', async () => {
-    vi.spyOn(window, 'prompt').mockReturnValue('여행');
+    vi.spyOn(ask, 'askText').mockResolvedValue('여행');
     await click('선택');
     await tapTile('a');
     await tapTile('c');
@@ -116,27 +117,27 @@ describe('sticker book', () => {
   });
 
   it('deletes selected stickers only after confirming', async () => {
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const confirm = vi.spyOn(ask, 'askConfirm').mockResolvedValue(false);
     await click('선택');
     await tapTile('a');
     await tapTile('b');
     await click('삭제');
     await settle();
-    expect(confirm.mock.calls[0][0]).toContain('이미 페이지에 붙인 스티커는 그대로 남습니다');
+    expect(confirm.mock.calls[0][0].message).toContain('이미 페이지에 붙인 스티커는 그대로 남습니다');
     expect(await mine()).toHaveLength(3);
-    confirm.mockReturnValue(true);
+    confirm.mockResolvedValue(true);
     await click('삭제');
     await settle();
     expect(await mine()).toEqual(['내 스티커/c']);
   });
 
   it('renames an own category; reserved names are refused', async () => {
-    const prompt = vi.spyOn(window, 'prompt').mockReturnValue('전체');
+    const prompt = vi.spyOn(ask, 'askText').mockResolvedValue('전체');
     await click('봄');
     await click('분류 이름 변경');
     await settle();
     expect(S().toastMessage).toBe("'전체'은(는) 분류 이름으로 쓸 수 없습니다.");
-    prompt.mockReturnValue('봄꽃');
+    prompt.mockResolvedValue('봄꽃');
     await click('분류 이름 변경');
     await settle();
     expect((await mine()).sort()).toEqual(['내 스티커/c', '봄꽃/a', '봄꽃/b']);
@@ -148,14 +149,14 @@ describe('sticker book', () => {
   });
 
   it('asks before a new name joins two categories', async () => {
-    vi.spyOn(window, 'prompt').mockReturnValue('내 스티커');
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    vi.spyOn(ask, 'askText').mockResolvedValue('내 스티커');
+    const confirm = vi.spyOn(ask, 'askConfirm').mockResolvedValue(false);
     await click('봄');
     await click('분류 이름 변경');
     await settle();
-    expect(confirm.mock.calls[0][0]).toContain("'내 스티커' 분류가 이미 있습니다");
+    expect(confirm.mock.calls[0][0].message).toContain("'내 스티커' 분류가 이미 있습니다");
     expect((await mine()).sort()).toEqual(['내 스티커/c', '봄/a', '봄/b']);
-    confirm.mockReturnValue(true);
+    confirm.mockResolvedValue(true);
     await click('분류 이름 변경');
     await settle();
     expect((await mine()).sort()).toEqual(['내 스티커/a', '내 스티커/b', '내 스티커/c']);

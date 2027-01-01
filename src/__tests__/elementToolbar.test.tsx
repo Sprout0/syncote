@@ -160,11 +160,11 @@ describe('글자 크기', () => {
   it('일정 글상자를 A-로 계속 줄이면 화면의 글자도 줄어든다', () => {
     openPage([text({ mode: 'checklist', checklist: [{ id: 'c', text: '회의', checked: false }], fontSize: 12 })], { selectedElementId: 't' });
     act(() => root.render(<Page width={800} />));
-    const size = () => parseFloat($('.page-el-text').style.fontSize);
+    const size = () => parseFloat($('.page-el-text > .page-scaled').style.fontSize);
     const icon = () => Number($('.el-checklist-toggle svg').getAttribute('width'));
     const [size0, icon0] = [size(), icon()];
     for (let i = 0; i < 5; i += 1) click($('[title="글자 작게"]'));
-    expect(size()).toBeCloseTo(5.6);
+    expect(size()).toBe(7); // on a page 1000 wide
     expect(size()).toBeLessThan(size0);
     expect(icon()).toBeLessThan(icon0);
     expect($('.el-font-size').textContent).toBe('7');

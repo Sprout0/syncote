@@ -24,6 +24,8 @@ export function renderPaperTemplateToCanvas(
   widthPx: number,
   heightPx: number,
   paperColor: string = PAPER_BG,
+  /** Small previews: lines that can still be seen, thicker than they are on the page */
+  legible = false,
 ): void {
   ctx.save();
   ctx.fillStyle = paperColor;
@@ -36,6 +38,7 @@ export function renderPaperTemplateToCanvas(
 
   // Scale spacing relative to A4 ~595pt reference width
   const unit = widthPx / 595.28;
+  const thick = (min: number, size: number) => Math.max(legible ? min : 0, size * unit);
 
   if (template === 'lined') {
     const step = 24 * unit;
@@ -43,7 +46,7 @@ export function renderPaperTemplateToCanvas(
     const marginX = 54 * unit;
 
     ctx.strokeStyle = LINE_COLOR;
-    ctx.lineWidth = Math.max(0.75, 0.8 * unit);
+    ctx.lineWidth = thick(0.75, 0.8);
     for (let y = topMargin; y <= heightPx - 36 * unit; y += step) {
       ctx.beginPath();
       ctx.moveTo(24 * unit, y);
@@ -52,7 +55,7 @@ export function renderPaperTemplateToCanvas(
     }
 
     ctx.strokeStyle = ACCENT_LINE_COLOR;
-    ctx.lineWidth = Math.max(1, 1.0 * unit);
+    ctx.lineWidth = thick(1, 1.0);
     ctx.beginPath();
     ctx.moveTo(marginX, 24 * unit);
     ctx.lineTo(marginX, heightPx - 24 * unit);
@@ -61,7 +64,7 @@ export function renderPaperTemplateToCanvas(
     const step = 18 * unit;
     const margin = 24 * unit;
     ctx.strokeStyle = LINE_COLOR;
-    ctx.lineWidth = Math.max(0.5, 0.65 * unit);
+    ctx.lineWidth = thick(0.5, 0.65);
 
     for (let x = margin; x <= widthPx - margin + 0.5; x += step) {
       ctx.beginPath();
@@ -78,7 +81,7 @@ export function renderPaperTemplateToCanvas(
   } else if (template === 'dot') {
     const step = 18 * unit;
     const margin = 28 * unit;
-    const radius = Math.max(0.8, 1.05 * unit);
+    const radius = thick(0.8, 1.05);
     ctx.fillStyle = DOT_COLOR;
 
     for (let y = margin; y <= heightPx - margin + 0.5; y += step) {
@@ -98,7 +101,7 @@ export function renderPaperTemplateToCanvas(
 
     // Header separator
     ctx.strokeStyle = '#94a3b8';
-    ctx.lineWidth = Math.max(1.2, 1.2 * unit);
+    ctx.lineWidth = thick(1.2, 1.2);
     ctx.beginPath();
     ctx.moveTo(margin, topLineY);
     ctx.lineTo(widthPx - margin, topLineY);
@@ -118,7 +121,7 @@ export function renderPaperTemplateToCanvas(
 
     // Horizontal notes lines in main section
     ctx.strokeStyle = LINE_COLOR;
-    ctx.lineWidth = Math.max(0.65, 0.7 * unit);
+    ctx.lineWidth = thick(0.65, 0.7);
     const step = 22 * unit;
     for (let y = topLineY + step; y < bottomSummaryY - 6 * unit; y += step) {
       ctx.beginPath();

@@ -32,10 +32,9 @@ interface TrackerBlockProps {
   el: TrackerElement;
   pageId: string;
   notebook: NotebookMeta;
-  /** Rendered width of the block in CSS px (text scales with it) */
-  widthPx: number;
-  /** Rendered height in CSS px (the weekly block shrinks its text to fit its rows) */
-  heightPx?: number;
+  /** Size of the block in page units (see PageScaled): its text grows and shrinks with it */
+  width: number;
+  height?: number;
   readOnly: boolean;
   onSetDate: (dateKey: string) => void;
 }
@@ -47,8 +46,8 @@ export function TrackerBlock({
   el,
   pageId,
   notebook,
-  widthPx,
-  heightPx,
+  width,
+  height = Infinity,
   readOnly,
   onSetDate,
 }: TrackerBlockProps) {
@@ -118,12 +117,9 @@ export function TrackerBlock({
 
   if (el.trackerType === 'habit-week') {
     const days = resolveTrackerWeek(el, notebook, pageId);
-    const fontPx = Math.max(
-      6,
-      Math.min(15, weekBlockFontSize(widthPx, heightPx ?? Infinity, habits.length)),
-    );
+    const fontSize = weekBlockFontSize(width, height, habits.length);
     return (
-      <div className="tracker-block tracker-habit-week" style={{ fontSize: fontPx }}>
+      <div className="tracker-block tracker-habit-week" style={{ fontSize }}>
         <div className="tracker-head">{formatTrackerWeek(days)}</div>
         <div className="hm-grid hw-grid" style={{ gridTemplateColumns: 'minmax(2.5em, 5em) repeat(7, minmax(0, 1fr))' }}>
           <span />
@@ -180,12 +176,9 @@ export function TrackerBlock({
 
   if (el.trackerType === 'today') {
     const dateKey = resolveTrackerDate(el, notebook, pageId);
-    const fontPx = Math.max(
-      7,
-      Math.min(20, todayBlockFontSize(widthPx, heightPx ?? Infinity, habits.length)),
-    );
+    const fontSize = todayBlockFontSize(width, height, habits.length);
     return (
-      <div className="tracker-block tracker-today" style={{ fontSize: fontPx }}>
+      <div className="tracker-block tracker-today" style={{ fontSize }}>
         {!dateKey ? (
           <div className="tracker-nodate">
             <span>이 페이지에 연결된 날짜가 없어요</span>
@@ -262,9 +255,9 @@ export function TrackerBlock({
   const days = daysOfMonth(month);
 
   if (el.trackerType === 'habit-month') {
-    const fontPx = Math.max(7, Math.min(15, widthPx / (days.length + 9)));
+    const fontSize = width / (days.length + 9);
     return (
-      <div className="tracker-block tracker-habit-month" style={{ fontSize: fontPx }}>
+      <div className="tracker-block tracker-habit-month" style={{ fontSize }}>
         <div className="tracker-head">{formatTrackerMonth(month)} 습관</div>
         {habits.length === 0 ? (
           addHabitButton
@@ -317,10 +310,10 @@ export function TrackerBlock({
   }
 
   // mood-month
-  const fontPx = Math.max(8, Math.min(16, widthPx / 18));
+  const fontSize = width / 18;
   const firstDow = new Date(`${days[0]}T12:00:00`).getDay();
   return (
-    <div className="tracker-block tracker-mood-month" style={{ fontSize: fontPx }}>
+    <div className="tracker-block tracker-mood-month" style={{ fontSize }}>
       <div className="tracker-head">{formatTrackerMonth(month)} 기분</div>
       <div className="mm-grid">
         {TRACKER_WEEKDAYS.map((w, i) => (

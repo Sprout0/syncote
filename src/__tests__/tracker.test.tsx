@@ -168,7 +168,7 @@ describe('tracker blocks and dialogs', () => {
   const renderBlock = (el: TrackerElement, readOnly = false) =>
     act(() =>
       root.render(
-        <TrackerBlock el={el} pageId="p1" notebook={current()} widthPx={300} readOnly={readOnly} onSetDate={() => {}} />,
+        <TrackerBlock el={el} pageId="p1" notebook={current()} width={300} readOnly={readOnly} onSetDate={() => {}} />,
       ),
     );
   const click = async (node: Element | null) => {

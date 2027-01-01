@@ -1,4 +1,5 @@
 import { act, createElement } from 'react';
+import * as ask from '../utils/askDialog.ts';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
@@ -1678,7 +1679,7 @@ describe('Milestone 3: conflictMerge, Drive incremental sync, Google Calendar & 
       await useAppStore.getState().trashNotebook('nb_keep');
     });
 
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.spyOn(ask, 'askConfirm').mockResolvedValue(true);
     const emptyBtn = container.querySelector('#btn-empty-trash') as HTMLButtonElement;
     expect(emptyBtn).toBeTruthy();
     await act(async () => {
